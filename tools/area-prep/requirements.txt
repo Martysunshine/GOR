@@ -1,0 +1,8 @@
+# Pinned direct dependencies of prepare_area.py (Python 3.13, Windows x64 wheels).
+# rasterio / numpy / shapely are the versions proven by tools/atlas-prep.
+# pyproj: local UTM transform. pillow: the preview PNG only (does not affect pack bytes).
+rasterio==1.5.2
+numpy==2.5.5
+shapely==2.2.0
+pyproj==3.7.2
+pillow==12.0.0

@@ -1,11 +1,12 @@
 //! Opening an atlas pack: verify every byte, then parse.
 
 use crate::layers::{AnyLayer, LineLayer, PointFeature, PointLayer, PolygonFeature, PolygonLayer, parse_layer};
-use crate::manifest::{AtlasManifest, Geometry};
+use crate::manifest::{AtlasManifest, Bounds, Geometry, ReliefDetailSpec};
 use crate::projection::{LonLat, Projection};
 use crate::relief::{Relief, ReliefGeoref};
 use crate::{
-    ATLAS_PACK_TYPE, ATLAS_SCHEMA_VERSION, DEFAULT_PACK_DIR, LAKES_LAYER, MANIFEST_FILE, PLACES_LAYER, RIVERS_LAYER,
+    ATLAS_PACK_TYPE, ATLAS_SCHEMA_VERSION, DEFAULT_PACK_DIR, LAKES_LAYER, MANIFEST_FILE, OBLASTS_LAYER, PLACES_LAYER,
+    RIVERS_LAYER, ROADS_LAYER, UKRAINE_ID,
 };
 use gor_core::pack::{PackError, PackLabel, PackSource, is_safe_relative_path, reinstall_remedy, verify_assets};
 use std::cell::RefCell;
@@ -101,10 +102,13 @@ pub struct AtlasPack {
     manifest: AtlasManifest,
     projection: Projection,
     relief: Relief,
+    relief_detail: Option<Relief>,
     countries: BTreeMap<String, PolygonLayer>,
     lakes: PolygonLayer,
     rivers: LineLayer,
     places: PointLayer,
+    oblasts: Option<PolygonLayer>,
+    roads: Option<LineLayer>,
     attribution_text: Option<String>,
 }
 
@@ -195,6 +199,27 @@ impl AtlasPack {
             }
         }
 
+        if let Some(detail) = &manifest.relief_detail {
+            let cells = u64::from(detail.cols) * u64::from(detail.rows);
+            for (asset, per_cell, what) in [(&detail.asset, 2, "int16 samples"), (&detail.mask_asset, 1, "mask bytes")] {
+                let entry = manifest
+                    .asset(asset)
+                    .ok_or_else(|| ctx.invalid(format!("manifest.json: '{asset}' is not listed in assets")))?;
+                if entry.bytes != cells * per_cell {
+                    return Err(ctx.corrupt(
+                        asset,
+                        format!(
+                            "size is {} bytes, but {} × {} {what} need {} bytes",
+                            entry.bytes,
+                            detail.cols,
+                            detail.rows,
+                            cells * per_cell
+                        ),
+                    ));
+                }
+            }
+        }
+
         let recording = Recording { inner: source, seen: RefCell::new(BTreeMap::new()) };
         verify_assets(&recording, &ctx.label, &manifest.assets, &manifest.content_hash, &ctx.remedy)?;
         let mut files = recording.seen.into_inner();
@@ -228,9 +253,16 @@ impl AtlasPack {
         )
         .ok_or_else(|| ctx.corrupt(&relief_spec.asset, "size does not match the grid shape"))?;
 
+        // Ukraine detail relief (optional).
+        let relief_detail = match &manifest.relief_detail {
+            Some(spec) => Some(read_detail_relief(spec, &mut take, &ctx)?),
+            None => None,
+        };
+
         // Vector layers.
         let mut countries = BTreeMap::new();
         let (mut lakes, mut rivers, mut places) = (None, None, None);
+        let (mut oblasts, mut roads) = (None, None);
         for spec in &manifest.layers {
             let bytes = take(&spec.asset)?;
             let (header, layer) = parse_layer(&bytes, &projection).map_err(|d| ctx.corrupt(&spec.asset, d))?;
@@ -258,6 +290,8 @@ impl AtlasPack {
                 (AnyLayer::Polygon(l), None, LAKES_LAYER) => lakes = Some(l),
                 (AnyLayer::Line(l), _, RIVERS_LAYER) => rivers = Some(l),
                 (AnyLayer::Point(l), _, PLACES_LAYER) => places = Some(l),
+                (AnyLayer::Polygon(l), None, OBLASTS_LAYER) => oblasts = Some(l),
+                (AnyLayer::Line(l), _, ROADS_LAYER) => roads = Some(l),
                 // Other layers are verified and parsed but not exposed yet.
                 _ => {}
             }
@@ -274,10 +308,13 @@ impl AtlasPack {
             manifest,
             projection,
             relief,
+            relief_detail,
             countries,
             lakes,
             rivers,
             places,
+            oblasts,
+            roads,
             attribution_text,
         })
     }
@@ -307,6 +344,62 @@ impl AtlasPack {
 
     pub fn relief(&self) -> &Relief {
         &self.relief
+    }
+
+    /// The finer relief over Ukraine (30 arc-second in the bundled pack), with
+    /// its own bounds and mask; `None` for a pack that has none. Draw it over
+    /// [`AtlasPack::relief`], which still covers the whole region.
+    pub fn relief_detail(&self) -> Option<&Relief> {
+        self.relief_detail.as_ref()
+    }
+
+    /// The finest relief with a cell at `p`: the detail relief inside its box,
+    /// else the regional one. Never returns the detail relief outside its box.
+    pub fn best_relief_at(&self, p: LonLat) -> &Relief {
+        self.relief_detail.as_ref().filter(|r| r.cell_of(p).is_some()).unwrap_or(&self.relief)
+    }
+
+    /// The first-level divisions of Ukraine (oblasts, Crimea, Kyiv City,
+    /// Sevastopol) in the pack's default boundary convention; `None` if the pack
+    /// has no such layer.
+    pub fn oblasts(&self) -> Option<&PolygonLayer> {
+        self.oblasts.as_ref()
+    }
+
+    /// The oblast containing `lonlat`, if the pack has oblasts.
+    pub fn oblast_at(&self, lonlat: LonLat) -> Option<&PolygonFeature> {
+        self.oblasts()?.feature_at(lonlat)
+    }
+
+    /// Coarse highways inside Ukraine (Natural Earth major and secondary
+    /// highways); `None` if the pack has no such layer.
+    pub fn roads(&self) -> Option<&LineLayer> {
+        self.roads.as_ref()
+    }
+
+    /// Bounding box of Ukraine in the default boundary convention (the `UKR`
+    /// feature of the default country layer); `None` when the pack has no
+    /// Ukraine feature (e.g. the synthetic test pack).
+    pub fn ukraine_bounds(&self) -> Option<Bounds> {
+        let f = self.countries(self.default_variant())?.features.iter().find(|f| self.is_ukraine(f))?;
+        Some(Bounds {
+            west_deg: f.bbox.0.lon,
+            east_deg: f.bbox.1.lon,
+            south_deg: f.bbox.0.lat,
+            north_deg: f.bbox.1.lat,
+        })
+    }
+
+    /// Whether a country feature is Ukraine (`ADM0_A3` `UKR`). Every other
+    /// country is a neighbour, drawn for context only.
+    pub fn is_ukraine(&self, feature: &PolygonFeature) -> bool {
+        feature.id == UKRAINE_ID
+    }
+
+    /// Whether a place lies in Ukraine under `variant`, by point-in-polygon
+    /// (never `adm0name`). A place outside every outline is not.
+    pub fn place_is_ukraine(&self, variant: &str, place: &PointFeature) -> bool {
+        self.place_country(variant, place).is_some_and(|c| self.is_ukraine(c))
     }
 
     /// Country outlines under one boundary convention: `"ukr"`, `"pol"`,
@@ -378,6 +471,33 @@ impl AtlasPack {
     }
 }
 
+/// Read and build the detail relief from its already verified files.
+fn read_detail_relief(
+    spec: &ReliefDetailSpec,
+    take: &mut dyn FnMut(&str) -> Result<Vec<u8>, PackError>,
+    ctx: &Ctx,
+) -> Result<Relief, PackError> {
+    let cells = u64::from(spec.cols) * u64::from(spec.rows);
+    let bytes = take(&spec.asset)?;
+    let mask = take(&spec.mask_asset)?;
+    if bytes.len() as u64 != cells * 2 {
+        return Err(ctx.corrupt(&spec.asset, "size does not match the grid shape"));
+    }
+    if mask.len() as u64 != cells {
+        return Err(ctx.corrupt(&spec.mask_asset, "size does not match the grid shape"));
+    }
+    let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
+    let nodata =
+        i16::try_from(spec.nodata).map_err(|_| ctx.invalid("manifest.json: relief_detail nodata is not an int16"))?;
+    let georef = ReliefGeoref {
+        west_deg: spec.bounds.west_deg,
+        north_deg: spec.bounds.north_deg,
+        cell_deg: f64::from(spec.cell_arcsec) / 3600.0,
+    };
+    Relief::from_parts(spec.cols, spec.rows, georef, nodata, samples, mask, spec.label.clone())
+        .ok_or_else(|| ctx.corrupt(&spec.asset, "size does not match the grid shape"))
+}
+
 /// Type and schema first (so an exercise pack or a newer atlas gets the
 /// precise error), then the typed parse.
 fn parse_manifest(bytes: &[u8], ctx: &mut Ctx) -> Result<AtlasManifest, PackError> {
@@ -423,10 +543,19 @@ struct KnownPack {
     east_deg: f64,
     south_deg: f64,
     north_deg: f64,
+    /// Fixed extent `(west, east, south, north)` of the pack's detail relief, which is
+    /// checked when the manifest lists one (the Ukraine detail relief of `ukraine-region`).
+    detail: Option<(f64, f64, f64, f64)>,
 }
 
-const KNOWN_PACKS: &[KnownPack] =
-    &[KnownPack { pack_id: "ukraine-region", west_deg: 13.0, east_deg: 45.0, south_deg: 43.0, north_deg: 57.0 }];
+const KNOWN_PACKS: &[KnownPack] = &[KnownPack {
+    pack_id: "ukraine-region",
+    west_deg: 13.0,
+    east_deg: 45.0,
+    south_deg: 43.0,
+    north_deg: 57.0,
+    detail: Some((22.0, 40.5, 44.0, 52.6)),
+}];
 
 fn known_pack(pack_id: &str) -> Option<&'static KnownPack> {
     KNOWN_PACKS.iter().find(|k| k.pack_id == pack_id)
@@ -436,6 +565,43 @@ fn known_pack(pack_id: &str) -> Option<&'static KnownPack> {
 /// to be shown. Removing them from the manifest must not silently drop the
 /// attribution, so the pack does not open without them.
 const REQUIRED_ATTRIBUTION: &[(&str, bool)] = &[("natural-earth", false), ("copernicus-dem-glo90", true)];
+
+/// The detail relief against itself and the pack bounds.
+fn validate_detail(d: &ReliefDetailSpec, pack: &Bounds) -> Result<(), String> {
+    if d.cols == 0 || d.rows == 0 || d.cell_arcsec == 0 {
+        return Err("relief_detail grid has zero size".into());
+    }
+    if d.row_order != "north_to_south" {
+        return Err(format!("relief_detail row_order '{}' is not supported (only 'north_to_south')", d.row_order));
+    }
+    if d.sample_type != "int16_le" {
+        return Err(format!("relief_detail sample_type '{}' is not supported (only 'int16_le')", d.sample_type));
+    }
+    if i16::try_from(d.nodata).is_err() {
+        return Err(format!("relief_detail nodata {} is not an int16", d.nodata));
+    }
+    let b = &d.bounds;
+    let finite = [b.west_deg, b.east_deg, b.south_deg, b.north_deg].iter().all(|v| v.is_finite());
+    if !finite || b.west_deg >= b.east_deg || b.south_deg >= b.north_deg {
+        return Err("relief_detail bounds are empty or not finite".into());
+    }
+    if b.west_deg < pack.west_deg
+        || b.east_deg > pack.east_deg
+        || b.south_deg < pack.south_deg
+        || b.north_deg > pack.north_deg
+    {
+        return Err("relief_detail bounds are not inside the pack bounds".into());
+    }
+    let cell = f64::from(d.cell_arcsec) / 3600.0;
+    let (span_cols, span_rows) = ((b.east_deg - b.west_deg) / cell, (b.north_deg - b.south_deg) / cell);
+    if (span_cols - f64::from(d.cols)).abs() > 1e-6 || (span_rows - f64::from(d.rows)).abs() > 1e-6 {
+        return Err(format!(
+            "relief_detail grid {} × {} at {}″ does not cover its bounds ({span_cols} × {span_rows} cells)",
+            d.cols, d.rows, d.cell_arcsec
+        ));
+    }
+    Ok(())
+}
 
 /// Consistency of the manifest with itself. Returns the problem.
 fn validate_manifest(m: &AtlasManifest) -> Result<(), String> {
@@ -478,6 +644,10 @@ fn validate_manifest(m: &AtlasManifest) -> Result<(), String> {
         ));
     }
 
+    if let Some(d) = &m.relief_detail {
+        validate_detail(d, b)?;
+    }
+
     if let Some(known) = known_pack(&m.pack_id) {
         let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
         if !(same(b.west_deg, known.west_deg)
@@ -500,6 +670,22 @@ fn validate_manifest(m: &AtlasManifest) -> Result<(), String> {
         }
     }
 
+    if let (Some(known), Some(d)) = (known_pack(&m.pack_id), &m.relief_detail)
+        && let Some((w, e, s, n)) = known.detail
+    {
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+        if !(same(d.bounds.west_deg, w)
+            && same(d.bounds.east_deg, e)
+            && same(d.bounds.south_deg, s)
+            && same(d.bounds.north_deg, n))
+        {
+            return Err(format!(
+                "relief_detail bounds W {} E {} S {} N {} do not match pack '{}' (W {w} E {e} S {s} N {n}); the detail relief would be mis-georeferenced",
+                d.bounds.west_deg, d.bounds.east_deg, d.bounds.south_deg, d.bounds.north_deg, known.pack_id
+            ));
+        }
+    }
+
     for (id, needs_notice) in REQUIRED_ATTRIBUTION {
         let Some(source) = m.source(id) else {
             return Err(format!("required source '{id}' is not listed, so its attribution would be dropped"));
@@ -510,6 +696,14 @@ fn validate_manifest(m: &AtlasManifest) -> Result<(), String> {
         }
         if *needs_notice && blank(&source.notice) {
             return Err(format!("source '{id}' has no notice, which its licence requires"));
+        }
+    }
+
+    for (id, geometry) in [(OBLASTS_LAYER, Geometry::Polygon), (ROADS_LAYER, Geometry::Line)] {
+        if let Some(l) = m.layer(id)
+            && (l.geometry != geometry || l.variant.is_some())
+        {
+            return Err(format!("layer '{id}' must be a {} layer without a variant", geometry.as_str()));
         }
     }
 

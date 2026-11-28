@@ -14,6 +14,7 @@
 //! group 1 = visual only (open barriers, route overlays, rotors), group 2 = findability markers.
 
 use crate::error::PhysicsError;
+use crate::models;
 use crate::layout::{EntityPlacement, Layout, LocalGeom, RoutePiece, Spec, Um3, VehiclePlacement};
 use gor_core::canon::sha256_hex;
 use gor_core::snapshot::MotionKind;
@@ -93,7 +94,7 @@ pub(crate) fn fmt_fixed(value: i64, decimals: u32) -> String {
 }
 
 /// Micrometres as metres.
-fn m(um: i64) -> String {
+pub(crate) fn m(um: i64) -> String {
     fmt_fixed(um, 6)
 }
 
@@ -183,25 +184,28 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
         "    <quality offsamples=\"{}\" shadowsize=\"2048\"/>",
         opts.msaa_samples
     );
+    // Distance fog (the renderer turns the flag on) fades the far ground into the horizon colour,
+    // so the edge of the patch never shows against the sky.
     let _ = writeln!(
         out,
-        "    <map znear=\"{}\" zfar=\"{}\" shadowclip=\"0.1\"/>",
+        "    <map znear=\"{}\" zfar=\"{}\" shadowclip=\"0.1\" shadowscale=\"0.6\" fogstart=\"{}\" fogend=\"{}\" haze=\"0.3\"/>",
         ratio(ZNEAR_UM, view.extent_um),
-        ratio(view.zfar_um, view.extent_um)
+        ratio(view.zfar_um, view.extent_um),
+        ratio(view.extent_um * 45 / 100, view.extent_um),
+        ratio(view.extent_um * 11 / 10, view.extent_um)
     );
+    let _ = writeln!(out, "    <rgba fog=\"0.80 0.87 0.94 1\" haze=\"0.80 0.87 0.94 1\"/>");
     let _ = writeln!(
         out,
-        "    <headlight ambient=\"0.38 0.38 0.38\" diffuse=\"0.15 0.15 0.15\" specular=\"0 0 0\"/>"
+        "    <headlight ambient=\"0.38 0.39 0.41\" diffuse=\"0.10 0.10 0.10\" specular=\"0 0 0\"/>"
     );
     let _ = writeln!(out, "  </visual>");
 
-    // One texture tile every 20 m (one checker square 10 m), at most 256 repeats across the patch.
-    let side_m = view.extent_um / 1_000_000;
-    let repeat = (side_m / 20).clamp(1, 256);
+    let (tex_w, tex_h) = crate::texture::size_of(g);
     let _ = writeln!(out, "  <asset>");
     let _ = writeln!(
         out,
-        "    <texture name=\"sky\" type=\"skybox\" builtin=\"gradient\" rgb1=\"0.42 0.60 0.85\" rgb2=\"0.80 0.87 0.95\" width=\"128\" height=\"768\"/>"
+        "    <texture name=\"sky\" type=\"skybox\" builtin=\"gradient\" rgb1=\"0.26 0.48 0.80\" rgb2=\"0.82 0.89 0.96\" width=\"128\" height=\"768\"/>"
     );
     let _ = writeln!(
         out,
@@ -214,11 +218,15 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
     );
     let _ = writeln!(
         out,
-        "    <texture name=\"terrain_tex\" type=\"2d\" builtin=\"checker\" rgb1=\"0.40 0.53 0.29\" rgb2=\"0.33 0.46 0.25\" mark=\"edge\" markrgb=\"0.24 0.34 0.19\" width=\"256\" height=\"256\"/>"
+        "    <!-- terrain colours are baked into this texture after compile (see texture.rs) -->"
     );
     let _ = writeln!(
         out,
-        "    <material name=\"terrain_mat\" texture=\"terrain_tex\" texrepeat=\"{repeat} {repeat}\" texuniform=\"false\" specular=\"0\" shininess=\"0\"/>"
+        "    <texture name=\"terrain_tex\" type=\"2d\" builtin=\"flat\" rgb1=\"0.4 0.5 0.3\" width=\"{tex_w}\" height=\"{tex_h}\"/>"
+    );
+    let _ = writeln!(
+        out,
+        "    <material name=\"terrain_mat\" texture=\"terrain_tex\" texrepeat=\"1 1\" texuniform=\"false\" specular=\"0\" shininess=\"0\"/>"
     );
     for line in [
         "<material name=\"marker\" rgba=\"1 0.35 0.05 1\" emission=\"1\" specular=\"0\" shininess=\"0\"/>",
@@ -287,11 +295,21 @@ fn entity(out: &mut String, e: &EntityPlacement) {
         }
         LocalGeom::Ellipsoid { half } => format!("type=\"ellipsoid\" size=\"{}\"", v3(*half)),
     };
+    // A tower's collision cylinder is a thin stick inside its lattice: kept for contact and
+    // picking, drawn all but fully transparent (MuJoCo rays skip alpha 0 geoms, and solid rays must still hit it).
+    let rgba = if models::hides_collision_geom(e) {
+        "0.5 0.5 0.5 0.003"
+    } else {
+        e.rgba
+    };
     let _ = writeln!(
         out,
-        "      <geom name=\"entity:{}\" {shape} rgba=\"{}\" {contact} group=\"{group}\"/>",
-        e.id, e.rgba
+        "      <geom name=\"entity:{}\" {shape} rgba=\"{rgba}\" {contact} group=\"{group}\"/>",
+        e.id
     );
+    for line in models::decor(e) {
+        let _ = writeln!(out, "      {line}");
+    }
     let _ = writeln!(out, "    </body>");
 }
 
@@ -299,7 +317,7 @@ fn route_piece(out: &mut String, r: &RoutePiece) {
     let rgba = if r.closed {
         "0.90 0.10 0.10 1"
     } else {
-        "0.93 0.93 0.88 1"
+        "0.24 0.24 0.26 1"
     };
     let _ = writeln!(
         out,

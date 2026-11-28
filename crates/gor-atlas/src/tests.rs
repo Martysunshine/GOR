@@ -767,3 +767,186 @@ fn relief_cell_edges_belong_to_the_cell_east_and_south_of_them() {
     assert_eq!(r.cell_of(ll(30.0, 43.0)), None);
     assert_eq!(r.cell_of(ll(13.0, 57.0)), Some((0, 0)));
 }
+
+// ---------------------------------------------------------------------------
+// Ukraine-first additions: detail relief, oblasts, roads (all optional)
+// ---------------------------------------------------------------------------
+
+const DETAIL_ASSET: &str = "relief_detail.i16le.bin";
+const DETAIL_MASK: &str = "relief_detail_mask.u8.bin";
+
+/// Detail grid of the test: 4 x 2 cells of 0.5 degrees (1800 arc-seconds) over 24-26 E x 47-48 N,
+/// elevation `1000 + 10*col + row` m, mask 3, except cell (3, 1) no-data at sea (mask 0).
+fn add_detail_relief(d: &Path) {
+    let mut samples = Vec::new();
+    let mut mask = Vec::new();
+    for row in 0..2i16 {
+        for col in 0..4i16 {
+            let nodata = (col, row) == (3, 1);
+            samples.extend_from_slice(&(if nodata { i16::MIN } else { 1000 + 10 * col + row }).to_le_bytes());
+            mask.push(if nodata { 0_u8 } else { 3 });
+        }
+    }
+    std::fs::write(d.join(DETAIL_ASSET), samples).unwrap();
+    std::fs::write(d.join(DETAIL_MASK), mask).unwrap();
+    let rect = |w: f64, s: f64, e: f64, n: f64| {
+        let c = |lon: f64, lat: f64| serde_json::json!([(lon * 1e4).round() as i64, (lat * 1e4).round() as i64]);
+        serde_json::json!([c(w, s), c(e, s), c(e, n), c(w, n), c(w, s)])
+    };
+    let layer = |id: &str, geometry: &str, features: serde_json::Value| {
+        serde_json::json!({ "schema_version": 1, "layer_id": id, "geometry": geometry, "coord_scale": 10000, "features": features })
+    };
+    let oblasts = layer(
+        "oblasts_ukr",
+        "polygon",
+        serde_json::json!([
+            { "id": "O1", "name": "West Oblast", "props": { "iso_3166_2": "XX-1", "kind": "oblast" }, "polygons": [[rect(26.0, 45.0, 28.0, 50.0)]] },
+            { "id": "O2", "name": "East Oblast", "props": { "iso_3166_2": "XX-2", "kind": "oblast" }, "polygons": [[rect(28.0, 45.0, 32.0, 50.0)]] }
+        ]),
+    );
+    let roads = layer(
+        "roads_ukr",
+        "line",
+        serde_json::json!([{ "id": "H1", "name": "", "props": { "type": "Major Highway" },
+            "lines": [[[270000, 460000], [290000, 480000]]] }]),
+    );
+    std::fs::write(d.join("oblasts_ukr.json"), serde_json::to_vec(&oblasts).unwrap()).unwrap();
+    std::fs::write(d.join("roads_ukr.json"), serde_json::to_vec(&roads).unwrap()).unwrap();
+
+    let mut m = fixture::read_manifest(d).unwrap();
+    m["relief_detail"] = serde_json::json!({
+        "asset": DETAIL_ASSET, "mask_asset": DETAIL_MASK, "cols": 4, "rows": 2, "cell_arcsec": 1800,
+        "bounds": { "west_deg": 24, "east_deg": 26, "south_deg": 47, "north_deg": 48 },
+        "row_order": "north_to_south", "sample_type": "int16_le", "unit": "m", "nodata": -32768,
+        "mask_bits": { "1": "source tile present and elevation finite", "2": "cell centre inside land" },
+        "product": "Synthetic DEM", "kind": "synthetic", "native_sampling": "1 degree", "release": "test",
+        "acquisition": "none", "label": "Synthetic detail DEM, resampled to 1800 arc-second overview; detail"
+    });
+    let layers = m["layers"].as_array_mut().unwrap();
+    layers.push(serde_json::json!({ "id": "oblasts_ukr", "asset": "oblasts_ukr.json", "geometry": "polygon", "feature_count": 2 }));
+    layers.push(serde_json::json!({ "id": "roads_ukr", "asset": "roads_ukr.json", "geometry": "line", "feature_count": 1 }));
+    for path in [DETAIL_ASSET, DETAIL_MASK, "oblasts_ukr.json", "roads_ukr.json"] {
+        m["assets"].as_array_mut().unwrap().push(serde_json::json!({ "path": path, "bytes": 0, "sha256": "" }));
+    }
+    fixture::write_manifest(d, &m).unwrap();
+    fixture::reseal(d).unwrap();
+}
+
+#[test]
+fn an_old_pack_without_the_new_keys_still_opens() {
+    let dir = fixture_dir();
+    let pack = AtlasPack::open(dir.path()).unwrap();
+    assert!(pack.manifest().relief_detail.is_none());
+    assert!(pack.relief_detail().is_none());
+    assert!(pack.oblasts().is_none() && pack.roads().is_none());
+    assert!(pack.oblast_at(ll(24.0, 48.0)).is_none());
+    assert_eq!(pack.ukraine_bounds(), None, "the synthetic pack has no Ukraine");
+    assert!(pack.countries("ukr").unwrap().features.iter().all(|f| !pack.is_ukraine(f)));
+    // best_relief_at is the regional relief everywhere.
+    assert_eq!(pack.best_relief_at(ll(24.5, 47.5)).cols, 12);
+}
+
+#[test]
+fn the_detail_relief_oblasts_and_roads_load_and_are_exposed() {
+    let (_o, copy, _) = altered_copy(add_detail_relief);
+    let pack = AtlasPack::open(copy.path()).unwrap();
+    let d = pack.relief_detail().expect("detail relief");
+    assert_eq!((d.cols, d.rows), (4, 2));
+    assert_eq!(d.georef, ReliefGeoref { west_deg: 24.0, north_deg: 48.0, cell_deg: 0.5 });
+    assert!(d.label().contains("1800 arc-second") && d.label().ends_with("detail"));
+    assert_eq!(d.bounds(), (ll(24.0, 47.0), ll(26.0, 48.0)));
+    // Cell (col, row) = (1, 0): 24.5..25.0 E, 47.5..48.0 N.
+    let s = d.sample(ll(24.75, 47.75));
+    assert_eq!((s.elevation_m, s.land, s.source_present), (Some(1010), true, true));
+    let sea = d.sample(ll(25.75, 47.25));
+    assert_eq!((sea.elevation_m, sea.land, sea.source_present), (None, false, false));
+    assert_eq!(d.sample(ll(26.5, 47.5)), ReliefSample::OUTSIDE, "outside the detail grid");
+
+    // The finest relief: the detail inside its box, the regional grid elsewhere.
+    assert_eq!(pack.best_relief_at(ll(24.75, 47.75)).cols, 4);
+    assert_eq!(pack.best_relief_at(ll(27.0, 47.5)).cols, 12);
+    // The regional relief is untouched.
+    assert_eq!(pack.relief().cols, 12);
+
+    let oblasts = pack.oblasts().expect("oblasts");
+    assert_eq!(oblasts.features.len(), 2);
+    assert_eq!(pack.oblast_at(ll(29.0, 47.0)).map(|f| f.name.as_str()), Some("East Oblast"));
+    assert_eq!(pack.oblast_at(ll(27.0, 47.0)).map(|f| f.id.as_str()), Some("O1"));
+    assert!(pack.oblast_at(ll(21.0, 47.0)).is_none());
+    assert_eq!(pack.roads().expect("roads").features[0].lines_km.len(), 1);
+    assert_eq!(pack.manifest().layers.len(), 8);
+    // Opening it twice gives the same relief (no hidden state).
+    assert_eq!(AtlasPack::open(copy.path()).unwrap().relief_detail(), pack.relief_detail());
+}
+
+#[test]
+fn ukraine_is_the_ukr_feature_of_the_default_variant() {
+    let (_o, copy, _) = altered_copy(|d| {
+        for variant in ["ukr", "pol", "defacto"] {
+            let p = d.join(format!("countries_{variant}.json"));
+            let text = std::fs::read_to_string(&p).unwrap().replace("AAA", "UKR");
+            std::fs::write(p, text).unwrap();
+        }
+        fixture::reseal(d).unwrap();
+    });
+    let pack = AtlasPack::open(copy.path()).unwrap();
+    assert_eq!(pack.ukraine_bounds(), Some(Bounds { west_deg: 20.0, east_deg: 26.0, south_deg: 44.0, north_deg: 50.0 }));
+    let alpha = pack.places().feature("P1").unwrap();
+    let beta = pack.places().feature("P2").unwrap();
+    assert!(pack.place_is_ukraine("ukr", alpha) && !pack.place_is_ukraine("ukr", beta));
+    let ukraine = pack.country_at("ukr", ll(21.0, 45.0)).unwrap();
+    assert!(pack.is_ukraine(ukraine));
+    assert!(!pack.is_ukraine(pack.country_at("ukr", ll(29.0, 48.0)).unwrap()));
+    assert!(!pack.place_is_ukraine("nope", alpha), "an unknown variant has no countries");
+}
+
+#[test]
+fn a_corrupt_or_inconsistent_detail_relief_is_refused() {
+    // A flipped byte.
+    let (_o, copy, _) = altered_copy(|d| {
+        add_detail_relief(d);
+        let p = d.join(DETAIL_ASSET);
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[3] ^= 1;
+        std::fs::write(p, bytes).unwrap();
+    });
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == DETAIL_ASSET && detail.contains("SHA-256")),
+        "{err:?}"
+    );
+    // A truncated file whose hash was recomputed.
+    let (_o, copy, _) = altered_copy(|d| {
+        add_detail_relief(d);
+        std::fs::write(d.join(DETAIL_MASK), [3_u8; 7]).unwrap();
+        fixture::reseal(d).unwrap();
+    });
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == DETAIL_MASK && detail.contains("size")),
+        "{err:?}"
+    );
+    // Manifest problems.
+    let edited = |edit: fn(&mut serde_json::Value)| {
+        let (_o, copy, _) = altered_copy(|d| {
+            add_detail_relief(d);
+            let mut m = fixture::read_manifest(d).unwrap();
+            edit(&mut m);
+            fixture::write_manifest(d, &m).unwrap();
+        });
+        AtlasPack::open(copy.path()).unwrap_err()
+    };
+    let invalid = |e: PackError, what: &str| {
+        assert!(matches!(&e, PackError::Invalid { detail, .. } if detail.contains(what)), "{what}: {e:?}");
+    };
+    invalid(edited(|m| m["relief_detail"]["bounds"]["west_deg"] = 10.into()), "not inside the pack bounds");
+    invalid(edited(|m| m["relief_detail"]["bounds"]["east_deg"] = 30.into()), "does not cover its bounds");
+    invalid(edited(|m| m["relief_detail"]["cell_arcsec"] = 0.into()), "zero size");
+    invalid(edited(|m| m["relief_detail"]["row_order"] = "south_to_north".into()), "row_order");
+    invalid(edited(|m| m["relief_detail"]["sample_type"] = "float32".into()), "sample_type");
+    invalid(edited(|m| m["relief_detail"]["nodata"] = 99999.into()), "nodata");
+    invalid(edited(|m| m["relief_detail"]["asset"] = "unlisted.bin".into()), "not listed in assets");
+    // The oblast layer must be a polygon layer without a variant; roads a line layer.
+    invalid(edited(|m| m["layers"][6]["geometry"] = "line".into()), "oblasts_ukr");
+    invalid(edited(|m| m["layers"][7]["variant"] = "ukr".into()), "roads_ukr");
+}

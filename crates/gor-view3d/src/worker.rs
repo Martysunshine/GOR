@@ -13,7 +13,7 @@ use gor_core::geom::PosMm;
 use gor_core::scene3d::SceneNeighbourhood;
 use gor_core::snapshot::{Selection, WorldSnapshot};
 use gor_core::terrain::HeightPatch;
-use gor_physics::PhysicsScene;
+use gor_physics::{PhysicsScene, SceneOptions};
 use gor_wire::fault::EXIT_PROTOCOL;
 use gor_wire::limits::{MAX_FRAME_PIXELS, MAX_FRAME_SIDE, validate_frame_size};
 use gor_wire::shm::Shm;
@@ -49,6 +49,22 @@ pub struct Worker {
     hello: HelloOk,
     /// Terrain generation the GL side has uploaded.
     uploaded_terrain: u64,
+}
+
+/// Render settings of the worker's scenes. The terrain's relief is baked into its colour texture, so
+/// the sun's shadow map (about three times the frame time on an integrated GPU) is opt-in with
+/// `GOR_VIEW3D_SHADOWS=1`.
+fn scene_options() -> SceneOptions {
+    SceneOptions {
+        shadows: std::env::var("GOR_VIEW3D_SHADOWS").is_ok_and(|v| v == "1"),
+        // Diagnostic: `GOR_VIEW3D_MSAA=0|2|4|8` (multisampling is a large part of the fill cost).
+        msaa_samples: std::env::var("GOR_VIEW3D_MSAA")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n| *n <= 16)
+            .unwrap_or(SceneOptions::default().msaa_samples),
+        ..SceneOptions::default()
+    }
 }
 
 fn ms(t: Instant) -> f32 {
@@ -168,7 +184,7 @@ impl Worker {
             return Ok(Self::loaded(scene, false, 0.0, 0.0));
         }
         // Build the new scene first: a failure leaves the old one showing.
-        let scene = PhysicsScene::build(&n).map_err(|e| request::scene_build(&e))?;
+        let scene = PhysicsScene::build_with(&n, &scene_options()).map_err(|e| request::scene_build(&e))?;
         let build_ms = ms(t);
         let t = Instant::now();
         self.renderer
@@ -212,6 +228,12 @@ impl Worker {
             self.renderer
                 .upload_hfield(scene.model())
                 .map_err(|e| request::terrain_update(&e))?;
+            // The colour map is baked from the heights, so it changes with them.
+            if let Some(tex) = scene.terrain_texture_id() {
+                self.renderer
+                    .upload_texture(scene.model(), tex)
+                    .map_err(|e| request::terrain_update(&e))?;
+            }
             self.uploaded_terrain = scene.terrain_generation();
         }
         Ok(u32::try_from(changed).unwrap_or(u32::MAX))

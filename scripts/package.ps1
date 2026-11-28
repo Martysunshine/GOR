@@ -115,16 +115,28 @@ Invoke-Main {
     $rows = Invoke-ImportAudit $pkg
     $needsVc = @($rows | Where-Object kind -eq 'vc-runtime')
     $vcCopied = @()
+    $vcNote = ''
     if ($needsVc.Count) {
+        # mujoco.dll (built with a recent MSVC) fails to initialise (0xC0000142) when an OLDER vcruntime140/msvcp140 sits
+        # next to it, so app-local copies are only shipped when the redist is new enough (>= 14.40). Otherwise the
+        # package lists the Visual C++ Redistributable as an install requirement (docs/INSTALL.md).
+        $minVc = [version]'14.40'
         $redist = Get-VcRedistDir
-        if (-not $redist) { throw 'The package needs the VC++ runtime but no MSVC redist directory was found (install VS Build Tools, or ship vc_redist.x64.exe)' }
-        Write-Host "  VC++ runtime is needed; copying app-locally from $redist"
-        foreach ($dll in ($needsVc.dll | Sort-Object -Unique)) {
-            $src = Join-Path $redist $dll
-            if (-not (Test-Path $src)) { throw "$dll not in $redist" }
-            Copy-Item $src $pkg; $vcCopied += $dll
+        $redistVer = $null
+        if ($redist) { $redistVer = [version](((Get-Item (Join-Path $redist 'vcruntime140.dll')).VersionInfo.FileVersion -split ' ')[0]) }
+        if ($redistVer -and $redistVer -ge $minVc) {
+            Write-Host "  VC++ runtime is needed; copying app-locally from $redist ($redistVer)"
+            foreach ($dll in ($needsVc.dll | Sort-Object -Unique)) {
+                $src = Join-Path $redist $dll
+                if (-not (Test-Path $src)) { throw "$dll not in $redist" }
+                Copy-Item $src $pkg; $vcCopied += $dll
+            }
+            $rows = Invoke-ImportAudit $pkg
+        } else {
+            $have = if ($redistVer) { "$redistVer in $redist" } else { 'no MSVC redist directory found' }
+            $vcNote = "The VC++ runtime is required but NOT shipped app-locally ($have is older than $minVc, which breaks mujoco.dll). Users must install the Microsoft Visual C++ Redistributable (x64, $minVc or newer)."
+            Write-Host "  WARNING: $vcNote" -ForegroundColor Yellow
         }
-        $rows = Invoke-ImportAudit $pkg     # the copied DLLs have imports of their own
     }
     $missing = @($rows | Where-Object kind -eq 'MISSING')
     $audit = $rows | Sort-Object file, dll | ForEach-Object { '{0,-16} imports {1,-34} [{2}]' -f $_.file, $_.dll, $_.kind }
@@ -156,7 +168,7 @@ Invoke-Main {
         name = $name; version = $ver; zip = "$OutDir/$name.zip"; zip_bytes = $zipSize; zip_sha256 = $zipHash
         unpacked_bytes = $unpacked; files = $lines.Count + 1
         built_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-        vc_runtime_needed = [bool]$needsVc.Count; vc_runtime_shipped_app_local = $vcCopied
+        vc_runtime_needed = [bool]$needsVc.Count; vc_runtime_shipped_app_local = $vcCopied; vc_runtime_note = $vcNote
         pe_imports = $audit
     }
     New-Item -ItemType Directory -Force (Join-Path $script:RepoRoot 'release') | Out-Null

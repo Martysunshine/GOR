@@ -1,0 +1,113 @@
+{
+  "air_path": {
+    "id": "power-line-flight",
+    "length_m": 2240.9,
+    "required_clearance_m": 42.0,
+    "waypoints": 20,
+    "waypoints_with_stop": 1
+  },
+  "bbox_e7": {
+    "east": 299575129,
+    "north": 501037844,
+    "south": 500519721,
+    "west": 298770000
+  },
+  "buildings_dropped": {
+    "outside": 19,
+    "too_large": 40,
+    "too_small": 5
+  },
+  "chunks": 9,
+  "content_hash": "bafcf96b3912382927d52798aa5f5d8ae4f09ccc56406dc17bdc3b3eb812abd4",
+  "counts": {
+    "buildings_kept": 2154,
+    "buildings_usable_footprints": 2154,
+    "depots": 99,
+    "entities": 2357,
+    "landmarks": 3,
+    "poles_after_thinning": 96,
+    "poles_in_area": 236,
+    "poles_kept": 96,
+    "stops": 9,
+    "substations_in_area": 44,
+    "towers": 107
+  },
+  "dem_height_range_m": [
+    148.2,
+    231.9
+  ],
+  "dem_tiles": [
+    {
+      "bytes": 29633131,
+      "name": "Copernicus_DSM_COG_10_N50_00_E029_00_DEM",
+      "sha256": "60ab94c25d174e35ad5c01437a3341b7879fa9714be6d6be8a31e5236f90234b"
+    }
+  ],
+  "excluded": {
+    "counts_by_class": {
+      "buildings": 26,
+      "substations": 1
+    },
+    "military_features_in_area": 1,
+    "osm_ids_by_class": {
+      "buildings": [
+        240265912,
+        240265913,
+        240266009,
+        274482716,
+        277600042,
+        277600044,
+        277600046,
+        277600050,
+        277600330,
+        277600331,
+        478496168,
+        484167091,
+        519720752,
+        519720753,
+        519720755,
+        519720756,
+        519720757,
+        519720758,
+        519720759,
+        519720760,
+        519720761,
+        519720762,
+        519720763,
+        522198287,
+        979539008,
+        1362011078
+      ],
+      "substations": [
+        4720057882
+      ]
+    },
+    "rule": "military=*, landuse=military, building=bunker|military, and a 150 m buffer round those features"
+  },
+  "origin_e7": {
+    "lat": 500520000,
+    "lon": 298770000
+  },
+  "osm_data_timestamp": "2026-11-28T19:30:33Z",
+  "osm_retrieved": "2026-11-28",
+  "pack_bytes": 562851,
+  "pack_files": 12,
+  "pack_id": "ukraine-fastiv-power",
+  "requested_bbox_deg": [
+    29.877,
+    50.052,
+    29.9565,
+    50.1035
+  ],
+  "route": {
+    "id": "main-road",
+    "length_m": 7999.6,
+    "segments": 9,
+    "vertices": 83
+  },
+  "size_m": {
+    "east": 5760,
+    "north": 5760
+  },
+  "title": "Fastiv power line (Ukraine, real terrain)"
+}

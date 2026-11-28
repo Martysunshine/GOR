@@ -64,7 +64,7 @@ Invoke-Main {
         L ("| Package size | {0:N0} bytes ({1:N1} MiB); unpacked {2:N1} MiB, {3} files |" -f $pkg.zip_bytes, ($pkg.zip_bytes / 1MB), ($pkg.unpacked_bytes / 1MB), $pkg.files)
         L "| Package SHA-256 | ``$($pkg.zip_sha256)`` |"
         L "| Package built | $($pkg.built_utc) |"
-        L "| VC++ runtime | needed by the PE audit: $($pkg.vc_runtime_needed); shipped app-locally: $((@($pkg.vc_runtime_shipped_app_local) -join ', ')) |"
+        L "| VC++ runtime | needed by the PE audit: $($pkg.vc_runtime_needed); shipped app-locally: $((@($pkg.vc_runtime_shipped_app_local) -join ', ')). $($pkg.vc_runtime_note) |"
     } else {
         L "| Package | not built yet (run ``scripts/package.ps1``) |"
     }

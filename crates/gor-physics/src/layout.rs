@@ -87,6 +87,9 @@ pub(crate) struct EntityPlacement {
     pub solid: bool,
     pub geom: LocalGeom,
     pub rgba: &'static str,
+    /// What the entity is, so the scene can dress it (roof, lattice, rubble); never read for physics.
+    pub kind: EntityKind,
+    pub status: EntityStatus,
 }
 
 /// One thin capsule of a drawn route, ends already on the ground.
@@ -630,6 +633,8 @@ impl Layout {
                 solid: e.is_obstacle(),
                 geom: local_geom(e),
                 rgba: entity_rgba(e.kind, e.status),
+                kind: e.kind,
+                status: e.status,
             })
             .collect();
 

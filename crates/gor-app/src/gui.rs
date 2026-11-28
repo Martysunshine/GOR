@@ -17,12 +17,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Align, Align2, CentralPanel, ColorImage, Context, Layout, RichText, TextureHandle, TextureOptions, Ui};
+use gor_core::snapshot::WorldSnapshot;
+use gor_core::world::World;
+use gor_ui::compare_ui::{BundleView, CompareAction, CompareView, compare_exercise_screen};
+use gor_ui::editor::{EditorAction, EditorView, editor_exercise_screen};
+use gor_ui::run_ui::{
+    ProfilesView, RunAction, RunScreenInputs, SetupContext, profiles_screen, run_exercise_screen, run_setup_screen,
+};
 use gor_ui::{UiAction, View3dImage, View3dStatus};
 
-use crate::app_core::{AppCore, ErrorPanel, Screen};
+use crate::app_core::{AppCore, ErrorPanel, ExerciseSession, Mode, Playback, Screen};
+use crate::host::HostAction;
+use crate::modebar::mode_bar;
 use crate::perf::Measure;
 use crate::script::{NodeInfo, ScriptHost, ScriptRunner, nodes_from_update};
-use crate::view3d::FrameInputs;
 
 /// Exit code when the script found a problem or timed out.
 pub const EXIT_SCRIPT_FAILED: i32 = 1;
@@ -219,6 +227,15 @@ impl ScriptHost for Host<'_> {
     fn take_screenshot(&mut self) -> Option<Arc<ColorImage>> {
         self.shot.lock().unwrap().take()
     }
+    fn scroll_into_view(&mut self, node: egui::accesskit::NodeId) {
+        self.inject.push(egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::ScrollIntoView,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: node,
+            data: None,
+        }));
+        self.ctx.request_repaint();
+    }
 }
 
 /// The error screen: what failed, which asset, what to do, and a way back.
@@ -278,20 +295,9 @@ impl eframe::App for GorApp {
             ctx.request_repaint();
         }
 
-        // The 3D side: poll the worker, ask for a picture if anything changed.
-        let outcome = {
-            let core = &mut self.core;
-            match (&core.session, core.screen) {
-                (Some(s), Screen::Exercise) => Some(core.three_d.update(&FrameInputs {
-                    world: &s.world,
-                    snapshot: s.snapshot(),
-                    view: &s.view,
-                    pixels_per_point: ctx.pixels_per_point(),
-                    now,
-                })),
-                _ => None,
-            }
-        };
+        // The 3D side: poll the worker, ask for a picture if anything changed. In Edit mode it
+        // shows the edited draft, in Run mode the recorded snapshot at the replay cursor.
+        let outcome = self.core.update_3d(ctx.pixels_per_point(), now);
         if let Some(out) = outcome {
             for action in out.actions {
                 self.core.apply(action, now);
@@ -310,6 +316,7 @@ impl eframe::App for GorApp {
         let now = Instant::now();
         let ctx = ui.ctx().clone();
         let mut actions: Vec<UiAction> = Vec::new();
+        let mut pending = Pending::default();
         match self.core.screen {
             Screen::Start => actions.extend(gor_ui::start_screen(ui, &self.core.exercises)),
             Screen::Atlas => {
@@ -318,19 +325,7 @@ impl eframe::App for GorApp {
                 }
             }
             Screen::Exercise => {
-                if let Some(s) = &mut self.core.session {
-                    let panel = &self.core.three_d.panel;
-                    let playback = crate::app_core::Playback { controller: &s.controller, ticks_per_frame: s.ticks_per_frame };
-                    actions.extend(gor_ui::exercise_screen(
-                        ui,
-                        &s.world,
-                        s.controller.engine().snapshot(),
-                        &playback,
-                        &mut s.view,
-                        panel,
-                        &mut s.relief,
-                    ));
-                }
+                pending = exercise_ui(&mut self.core, ui);
                 self.three_d_details(&ctx);
             }
             Screen::Error => {
@@ -342,6 +337,19 @@ impl eframe::App for GorApp {
         // What this frame drew is the result of what happened before it: measure first,
         // then apply this frame's actions (their result shows in the next frame).
         self.finish_measurements(Instant::now());
+        for a in pending.host {
+            self.core.apply_host(a);
+        }
+        for a in pending.editor {
+            self.core.apply_editor(a);
+        }
+        for a in pending.run {
+            self.core.apply_run_action(a);
+        }
+        for a in pending.compare {
+            self.core.apply_compare(a);
+        }
+        actions.extend(pending.ui);
         for action in actions {
             if matches!(action, UiAction::Exit) {
                 self.close(&ctx, self.exit_code.load(Ordering::SeqCst));
@@ -385,6 +393,9 @@ impl GorApp {
     /// (The panel in `gor-ui` shows the summary, the remedy and Retry.)
     fn three_d_details(&self, ctx: &Context) {
         let Some(s) = &self.core.session else { return };
+        if !matches!(s.mode, Mode::Edit | Mode::Run) {
+            return;
+        }
         let (View3dStatus::Unavailable { .. }, Some(report)) = (&self.core.three_d.panel.status, &self.core.three_d.details) else {
             return;
         };
@@ -407,5 +418,195 @@ impl GorApp {
                     ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(format!("What to do: {}", report.remedy)));
                 }
             });
+    }
+}
+
+/// What the screens of one frame asked for, applied after the frame is drawn.
+#[derive(Default)]
+struct Pending {
+    ui: Vec<UiAction>,
+    editor: Vec<EditorAction>,
+    run: Vec<RunAction>,
+    compare: Vec<CompareAction>,
+    host: Vec<HostAction>,
+}
+
+/// A snapshot with no vehicles, to draw the map before anything has been run. View only.
+fn empty_snapshot(world: &World) -> WorldSnapshot {
+    WorldSnapshot {
+        exercise: world.exercise.clone(),
+        world_hash: String::new(),
+        tick: 0,
+        tick_ms: 1_000,
+        service_available: true,
+        vehicles: Vec::new(),
+    }
+}
+
+/// The opened exercise: the mode bar, then the screen of the current mode.
+fn exercise_ui(core: &mut AppCore, ui: &mut Ui) -> Pending {
+    let mut p = Pending::default();
+    let Some(s) = &mut core.session else { return p };
+    p.host.extend(mode_bar(ui, s));
+    let panel = &core.three_d.panel;
+    match s.mode {
+        Mode::Edit => draw_edit(ui, s, panel, &mut p),
+        Mode::Profiles => {
+            let sess = &mut s.profiles;
+            let view = ProfilesView { registry: &sess.registry, drafts: &sess.drafts, feedback: sess.feedback.as_ref() };
+            p.run.extend(profiles_screen(ui, &view, &mut sess.state));
+        }
+        Mode::RunSetup => {
+            let ctx = SetupContext {
+                world: &s.edit.open_world,
+                registry: &s.profiles.registry,
+                drafts: &s.profiles.drafts,
+                plan_errors: &s.setup.plan_errors,
+            };
+            p.run.extend(run_setup_screen(ui, &ctx, &mut s.setup.state, &mut s.view, &mut s.relief));
+        }
+        Mode::Run => draw_run(ui, s, panel, &mut p),
+        Mode::Compare => draw_compare(ui, s, &mut p),
+    }
+    p
+}
+
+fn draw_edit(ui: &mut Ui, s: &mut ExerciseSession, panel: &gor_ui::View3dPanelState, p: &mut Pending) {
+    let ExerciseSession { edit, baseline, controller, ticks_per_frame, view, relief, .. } = s;
+    let crate::edit::EditSession { draft, st, history, redo_history, rows, open_id, open_label, dirty, changes, parent_changes, .. } = edit;
+    let next_entity = |kind| draft.new_entity_id(kind);
+    let next_command = |n: usize| {
+        gor_core::ids::CommandId::new(format!("cmd-{}", draft.command_count() + 1 + n)).expect("a valid command id")
+    };
+    let ev = EditorView {
+        world: draft.current(),
+        baseline,
+        history,
+        redo_history,
+        can_undo: draft.can_undo(),
+        can_redo: draft.can_redo(),
+        revisions: rows,
+        current_revision: open_id.as_ref(),
+        current_label: open_label.as_deref(),
+        dirty: *dirty,
+        changes,
+        parent_changes: parent_changes.as_ref(),
+        parent_label: open_label.as_deref().unwrap_or("Baseline"),
+        next_entity_id: &next_entity,
+        next_command_id: &next_command,
+    };
+    let playback = Playback { controller, ticks_per_frame: *ticks_per_frame };
+    let (ui_actions, editor_actions) =
+        editor_exercise_screen(ui, draft.current(), controller.engine().snapshot(), &playback, view, panel, relief, &ev, st);
+    p.ui.extend(ui_actions);
+    p.editor.extend(editor_actions);
+}
+
+fn draw_run(ui: &mut Ui, s: &mut ExerciseSession, panel: &gor_ui::View3dPanelState, p: &mut Pending) {
+    let ExerciseSession { run, saved_runs, ticks_per_frame, view, relief, .. } = s;
+    let Some(run) = run else {
+        CentralPanel::default().show(ui, |ui| {
+            ui.heading("No run yet");
+            ui.label("Plan one in Run setup, or open a saved run.");
+            for e in saved_runs.iter() {
+                if ui.button(format!("Open run: {}", e.label)).clicked() {
+                    p.run.push(RunAction::OpenRun(e.id.clone()));
+                }
+            }
+        });
+        return;
+    };
+    let playback = run.playback(*ticks_per_frame);
+    let crate::run_mode::RunSession { world, data, controller, cursor, ui: run_ui, .. } = run;
+    let Some(run_view) = crate::run_mode::view_of(data, controller, cursor) else { return };
+    let inputs = RunScreenInputs { world, run: &run_view, playback: &playback, view3d: panel, saved_runs };
+    let out = run_exercise_screen(ui, &inputs, view, relief, run_ui);
+    p.ui.extend(out.ui);
+    p.run.extend(out.run);
+}
+
+fn draw_compare(ui: &mut Ui, s: &mut ExerciseSession, p: &mut Pending) {
+    let ExerciseSession { compare, edit, view, relief, .. } = s;
+    let crate::compare_mode::CompareSession { choices, baseline, variant, loaded, state, export, import, rerun, cursor_tick, .. } = compare;
+    let blank;
+    let (world, recorded): (&World, &WorldSnapshot) = match loaded.as_ref() {
+        Some(l) => {
+            let last = l.variant.states.len().saturating_sub(1);
+            (&l.world, &l.variant.states[(*cursor_tick as usize).min(last)])
+        }
+        None => {
+            blank = empty_snapshot(&edit.open_world);
+            (&edit.open_world, &blank)
+        }
+    };
+    let cv = CompareView {
+        runs: choices,
+        baseline: baseline.as_ref(),
+        variant: variant.as_ref(),
+        comparison: loaded.as_ref().map(|l| &l.comparison),
+        answers: loaded.as_ref().map(|l| &l.answers),
+    };
+    let bv = BundleView { export: export.as_ref(), import: import.as_ref(), rerun: rerun.as_ref() };
+    let (ui_actions, actions) = compare_exercise_screen(ui, world, recorded, &cv, &bv, view, relief, state);
+    p.ui.extend(ui_actions);
+    p.compare.extend(actions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_core::AppConfig;
+    use crate::view3d::testing::{FakeClient, FakeLog};
+    use crate::view3d::{ClientFactory, View3dClient};
+    use gor_cli::demo::{Stage3Variant, stage3_plan};
+    use gor_core::ids::ExerciseId;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    fn frame(ctx: &Context, core: &mut AppCore) -> Pending {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 860.0))),
+            ..Default::default()
+        };
+        let mut pending = Pending::default();
+        let mut output = ctx.run_ui(input, |ui| {
+            pending = exercise_ui(core, ui);
+        });
+        output.textures_delta.clear();
+        pending
+    }
+
+    /// Drawing every screen of every mode, many times, asks for nothing and moves no time.
+    #[test]
+    fn drawing_never_advances_time_and_never_asks_for_anything() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = Arc::new(Mutex::new(FakeLog::default()));
+        let factory: ClientFactory = Box::new(move || Box::new(FakeClient::new(log.clone())) as Box<dyn View3dClient>);
+        let mut core = AppCore::new(AppConfig { profile_dir: Some(tmp.path().to_path_buf()), no_3d: true, ..Default::default() }, factory);
+        core.apply(UiAction::OpenExercise(ExerciseId::new("ridge-road").unwrap()), Instant::now());
+        let ctx = Context::default();
+        gor_ui::theme::apply(&ctx);
+        let s = core.session.as_ref().unwrap();
+        let plan = stage3_plan(&s.edit.open_world, &s.profiles.registry, Stage3Variant::Baseline).unwrap();
+        for mode in Mode::ALL {
+            core.apply_host(HostAction::SetMode(mode));
+            if mode == Mode::Run {
+                core.apply_host(HostAction::SetMode(Mode::RunSetup));
+                core.apply_run_action(RunAction::CompilePlan(plan.clone()));
+                assert_eq!(core.mode(), Some(Mode::Run));
+            }
+            for _ in 0..6 {
+                let p = frame(&ctx, &mut core);
+                assert!(
+                    p.ui.is_empty() && p.editor.is_empty() && p.run.is_empty() && p.compare.is_empty() && p.host.is_empty(),
+                    "{mode:?}: drawing alone emitted something"
+                );
+                assert!(!core.advance_frame(), "{mode:?}: a paused app does not ask for more frames");
+            }
+            assert_eq!(core.session.as_ref().unwrap().tick(), 0, "{mode:?}: the preview did not move");
+            if mode == Mode::Run {
+                assert_eq!(core.tick(), Some(0), "the new run waits at tick 0");
+            }
+        }
     }
 }

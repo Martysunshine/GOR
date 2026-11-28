@@ -1,8 +1,8 @@
-//! The regional atlas screen: a bird's-eye map of Ukraine and its neighbours.
+//! The atlas screen: a bird's-eye map of Ukraine, with its neighbours as dimmed context.
 //!
 //! ```text
 //! +-----------------------------------------------------------------------+
-//! | [Back] Regional atlas | Fit region  Ukraine  Kyiv | Go to coordinate ..|  top bar
+//! | [Back] Ukraine atlas | [Ukraine]  Region  Kyiv | Go to coordinate ..   |  top bar
 //! | Indicative simulation ...                                             |  banner
 //! +----------------+--------------------------------------+---------------+
 //! | Layers         |                                      | Details       |
@@ -28,15 +28,29 @@
 //! exercise. The only other actions are [`UiAction::BackToStart`] from the
 //! Back button. Merely rendering emits nothing.
 //!
+//! ## Ukraine first
+//!
+//! * The first frame fits Ukraine ("Ukraine" is the primary button, "Region" shows the
+//!   whole atlas). A pack without a Ukraine falls back to the whole region.
+//! * Neighbouring countries are drawn dimmed (muted veil and outline); their places are
+//!   hidden unless "Show neighbouring countries" is ticked (default off). Ukraine's own
+//!   border stays prominent. "Neighbour" is decided by point-in-polygon under the active
+//!   boundary variant, so Crimea follows the convention.
+//! * Oblast borders and names (layer "Oblasts", default on) and coarse highways are drawn
+//!   over Ukraine. The oblast layer follows the `ukr` convention: its Crimea and
+//!   Sevastopol features are hidden when the active variant does not show them as Ukraine.
+//! * The 30 arc-second detail relief is blended over the 60 arc-second context relief; the
+//!   hover readout reads the finest relief under the cursor and says which resolution it is.
+//!
 //! ## What the map says about itself
 //!
 //! * Countries come from the active boundary variant; the convention sentence
 //!   from the pack is shown under the selector. A place's country is always
 //!   [`AtlasPack::place_country`] (point-in-polygon), never the source's
 //!   `adm0name`, which is wrong for Crimean towns.
-//! * The relief is a 60 arc-second overview of a 3 arc-second surface model
-//!   (vegetation and buildings included); the manifest's relief label is shown
-//!   in full and the map legend never names the native sampling alone.
+//! * The relief is a 30 arc-second (Ukraine) and 60 arc-second (region) overview of a
+//!   3 arc-second surface model (vegetation and buildings included); the manifest's relief
+//!   labels are shown in full and the map legend never names the native sampling alone.
 //! * The projection is equirectangular and true along its standard parallel and
 //!   along meridians; the scale bar says so.
 
@@ -60,6 +74,14 @@ pub const GOTO_LABEL: &str = "Go to coordinate";
 pub const FILTER_LABEL: &str = "Filter places";
 /// Shown in the details panel when nothing is selected.
 pub const NOTHING_SELECTED: &str = "Nothing selected. Click a country or a place on the map.";
+/// Checkbox that shows the places of neighbouring countries.
+pub const SHOW_NEIGHBOURS_LABEL: &str = "Show neighbouring countries";
+/// Checkbox of the oblast layer.
+pub const OBLASTS_LABEL: &str = "Oblasts";
+/// Checkbox of the highway layer.
+pub const HIGHWAYS_LABEL: &str = "Highways (coarse)";
+/// Checkbox of the detail relief.
+pub const DETAIL_RELIEF_LABEL: &str = "Ukraine detail relief (30 arc-second)";
 /// Legend of the place markers.
 pub const MARKER_LEGEND: &str = "Square: national capital. Ring: regional capital. Dot: other place.";
 
@@ -67,6 +89,12 @@ pub const MARKER_LEGEND: &str = "Square: national capital. Ring: regional capita
 const PICK_RADIUS_PT: f32 = 10.0;
 /// Most place markers drawn in one frame.
 const MAX_MARKERS: usize = 400;
+/// Below this zoom (km per point) every Ukrainian regional capital gets a marker and a label.
+const OBLAST_CAPITAL_ZOOM: f64 = 1.6;
+/// Oblast names are drawn below this zoom (km per point).
+const OBLAST_NAME_ZOOM: f64 = 3.2;
+/// Highways are drawn below this zoom (km per point).
+const HIGHWAY_ZOOM: f64 = 2.8;
 
 /// Colours that belong to the atlas map only.
 mod palette {
@@ -85,6 +113,22 @@ mod palette {
     pub const GRATICULE_ON_RELIEF: Color32 = Color32::from_rgba_premultiplied(0x0a, 0x0c, 0x10, 0x5a);
     /// Graticule over the plain background.
     pub const GRATICULE_PLAIN: Color32 = Color32::from_rgba_premultiplied(0x30, 0x34, 0x38, 0x30);
+    /// Veil over neighbouring countries on the relief (they are context, not the subject).
+    pub const NEIGHBOUR_VEIL: Color32 = Color32::from_rgba_premultiplied(0x0a, 0x0c, 0x0f, 0x8c);
+    /// Veil over neighbouring countries on the plain background.
+    pub const NEIGHBOUR_VEIL_PLAIN: Color32 = Color32::from_rgba_premultiplied(0x18, 0x1a, 0x1c, 0x40);
+    /// Outline of a neighbouring country.
+    pub const NEIGHBOUR_OUTLINE: Color32 = Color32::from_rgba_premultiplied(0x78, 0x80, 0x88, 0x96);
+    /// Faint tint inside Ukraine.
+    pub const UKRAINE_TINT: Color32 = Color32::from_rgba_premultiplied(0x1e, 0x1a, 0x0a, 0x1c);
+    /// Halo under Ukraine's border.
+    pub const UKRAINE_HALO: Color32 = Color32::from_rgba_premultiplied(0x80, 0x80, 0x80, 0x80);
+    /// Oblast borders over the relief.
+    pub const OBLAST_ON_RELIEF: Color32 = Color32::from_rgba_premultiplied(0x3a, 0x20, 0x48, 0xc0);
+    /// Oblast borders over the plain background.
+    pub const OBLAST_PLAIN: Color32 = Color32::from_rgba_premultiplied(0x98, 0x7a, 0xac, 0x96);
+    /// Highways.
+    pub const HIGHWAY: Color32 = Color32::from_rgba_premultiplied(0xb4, 0x64, 0x20, 0xd0);
     /// Muted country tints (unmultiplied RGB); the alpha is chosen at draw time.
     pub const COUNTRY_TINTS: [[u8; 3]; 8] = [
         [0xd9, 0x8e, 0x6b],
@@ -138,16 +182,19 @@ fn top_bar(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiActi
         if ui.button("Back").on_hover_text("Return to the start screen.").clicked() {
             actions.push(UiAction::BackToStart);
         }
-        ui.heading("Regional atlas");
+        ui.heading("Ukraine atlas");
         ui.separator();
         let viewport = state.viewport();
-        if ui.button("Fit region").on_hover_text("Show the whole atlas region.").clicked() {
-            state.fit_region(viewport);
+        let primary = Button::new(RichText::new("Ukraine").strong().color(theme::PANEL_BG)).fill(theme::ACCENT);
+        let clicked = ui
+            .add_enabled(state.has_ukraine(), primary)
+            .on_hover_text("Fit Ukraine (the default view).")
+            .clicked();
+        if clicked {
+            state.fit_ukraine(viewport);
         }
-        let ukraine = find_country_by_name(atlas, &state.variant, "Ukraine");
-        let clicked = ui.add_enabled(ukraine.is_some(), Button::new("Ukraine")).on_hover_text("Fit Ukraine.").clicked();
-        if clicked && let Some(f) = ukraine {
-            state.fit_box(viewport, f.bbox.0, f.bbox.1);
+        if ui.button("Region").on_hover_text("Show the whole atlas region, with the neighbouring countries.").clicked() {
+            state.fit_region(viewport);
         }
         let kyiv = atlas.places().features.iter().find(|p| p.name == "Kyiv");
         let clicked = ui.add_enabled(kyiv.is_some(), Button::new("Kyiv")).on_hover_text("Centre on Kyiv.").clicked();
@@ -176,8 +223,35 @@ fn top_bar(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiActi
     actions
 }
 
-fn find_country_by_name<'a>(atlas: &'a AtlasPack, variant: &str, name: &str) -> Option<&'a PolygonFeature> {
-    atlas.countries(variant)?.features.iter().find(|f| f.name == name)
+/// Whether an oblast is drawn under the active boundary variant. The oblast layer follows
+/// the `ukr` convention: a feature the source files under another country (Crimea and
+/// Sevastopol, `source_adm0_a3` not `UKR`) is shown only when the variant puts it in Ukraine.
+fn oblast_shown(atlas: &AtlasPack, state: &AtlasState, f: &PolygonFeature) -> bool {
+    f.props.get("source_adm0_a3").is_none_or(|a| a == gor_atlas::UKRAINE_ID)
+        || atlas.country_at(&state.variant, f.label_anchor).is_some_and(|c| atlas.is_ukraine(c))
+}
+
+/// The oblast name under `at`, if the pack has oblasts and the active variant shows it.
+fn oblast_name_at(atlas: &AtlasPack, state: &AtlasState, at: LonLat) -> Option<String> {
+    let f = atlas.oblast_at(at)?;
+    oblast_shown(atlas, state, f).then(|| f.name.clone())
+}
+
+/// Arc-seconds per cell of a relief grid.
+fn relief_arcsec(relief: &gor_atlas::Relief) -> u32 {
+    (relief.georef.cell_deg * 3600.0).round() as u32
+}
+
+/// The hover readout lines for the current hover (empty when the cursor is off the map).
+/// The elevation line names the resolution of the relief it was read from: the 30 arc-second
+/// detail inside Ukraine's box, the 60 arc-second regional relief elsewhere.
+fn readout_lines(atlas: &AtlasPack, state: &AtlasState) -> Vec<String> {
+    let Some(h) = &state.hover else { return Vec::new() };
+    let mut lines = h.lines(relief_arcsec(atlas.best_relief_at(h.at)));
+    if let Some(name) = &state.hover_oblast {
+        lines.insert(3, format!("oblast: {name}"));
+    }
+    lines
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +262,19 @@ fn left_panel(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) {
     ui.heading("Layers");
     for (name, flag) in state.layers.entries_mut() {
         ui.checkbox(flag, name);
+    }
+    if atlas.oblasts().is_some() {
+        ui.checkbox(&mut state.show_oblasts, OBLASTS_LABEL);
+    }
+    if atlas.roads().is_some() {
+        ui.checkbox(&mut state.show_roads, HIGHWAYS_LABEL);
+    }
+    if atlas.relief_detail().is_some() {
+        ui.checkbox(&mut state.show_detail_relief, DETAIL_RELIEF_LABEL);
+    }
+    if state.has_ukraine() {
+        ui.checkbox(&mut state.show_neighbours, SHOW_NEIGHBOURS_LABEL)
+            .on_hover_text("Show the places of the neighbouring countries. Their outlines are always drawn, dimmed.");
     }
     ui.label(RichText::new(MARKER_LEGEND).small().color(theme::TEXT_WEAK));
 
@@ -208,6 +295,20 @@ fn left_panel(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) {
 
     ui.separator();
     ui.heading("Relief");
+    if let Some(detail) = atlas.relief_detail() {
+        ui.label(RichText::new("Ukraine detail").strong());
+        ui.label(detail.label());
+        ui.label(
+            RichText::new(format!(
+                "{} overview of the same surface model over Ukraine only, blended over the regional relief at its edge.",
+                arcsec(relief_arcsec(detail))
+            ))
+            .small()
+            .color(theme::TEXT_WEAK),
+        );
+        ui.add_space(4.0);
+        ui.label(RichText::new("Regional context").strong());
+    }
     let relief = &atlas.manifest().relief;
     ui.label(atlas.relief().label());
     ui.label(
@@ -325,6 +426,9 @@ fn details(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState, actions: &mut
             egui::Grid::new("gor.atlas.details.place").num_columns(2).show(ui, |ui| {
                 row(ui, "Kind", role);
                 row(ui, "Country", &format!("{country} ({} boundaries)", state.variant));
+                if let Some(oblast) = oblast_name_at(atlas, state, p.at) {
+                    row(ui, "Oblast", &oblast);
+                }
                 row(ui, "Population (largest estimate)", &group_thousands(&p.pop_max.to_string()));
                 row(ui, "Rank", &format!("{} (0 is the most prominent)", p.rank));
                 row(ui, "Position", &format!("lat {:.4}, lon {:.4}", p.at.lat, p.at.lon));
@@ -469,13 +573,16 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     let response = ui.interact(rect, id, Sense::click_and_drag()).accessible_name(MAP_LABEL);
     state.map_rect = Some(rect);
     if state.fit_pending {
-        state.fit_region(rect);
+        state.fit_initial(rect);
         state.fit_pending = false;
     } else {
         state.clamp(rect);
     }
     if state.layers.relief {
         state.ensure_relief_texture(ui.ctx(), atlas);
+        if state.show_detail_relief {
+            let _ = state.ensure_detail_texture(ui.ctx(), atlas);
+        }
     }
 
     // --- input: camera changes are view state only ---
@@ -507,6 +614,7 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
         }
     }
     state.hover = response.hover_pos().map(|hp| hover_at(atlas, state, rect, hp));
+    state.hover_oblast = state.hover.as_ref().and_then(|h| oblast_name_at(atlas, state, h.at));
 
     // --- drawing ---
     let painter = ui.painter_at(rect);
@@ -522,6 +630,12 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     if state.layers.rivers {
         draw_rivers(&d, atlas);
     }
+    if state.show_roads {
+        draw_highways(&d, atlas);
+    }
+    if state.show_oblasts {
+        draw_oblast_outlines(&d, atlas, state);
+    }
     if state.layers.countries {
         draw_country_outlines(&d, atlas, state);
     }
@@ -531,6 +645,9 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     if state.layers.countries && state.layers.labels {
         draw_country_names(&d, atlas, state);
     }
+    if state.show_oblasts && state.layers.labels {
+        draw_oblast_names(&d, atlas, state);
+    }
     if state.layers.places {
         draw_places(&d, atlas, state);
     }
@@ -538,9 +655,8 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     draw_scale_bar(&d, state);
     draw_north_arrow(&d);
     draw_legend_note(&d, atlas, state);
-    if let Some(h) = &state.hover {
-        let lines: Vec<(String, Color32)> = h
-            .lines(atlas.manifest().relief.cell_arcsec)
+    if state.hover.is_some() {
+        let lines: Vec<(String, Color32)> = readout_lines(atlas, state)
             .into_iter()
             .enumerate()
             .map(|(i, t)| (t, if i == 0 { theme::TEXT } else { theme::TEXT_WEAK }))
@@ -553,7 +669,8 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
 /// What is under the cursor at `pos`.
 fn hover_at(atlas: &AtlasPack, state: &AtlasState, rect: Rect, pos: Pos2) -> AtlasHover {
     let at = state.screen_to_lonlat(rect, pos);
-    let relief = atlas.relief();
+    // The finest relief with a cell here: the 30 arc-second detail inside its box.
+    let relief = atlas.best_relief_at(at);
     let sample = relief.sample(at);
     let relief_readout = if relief.cell_of(at).is_none() {
         ReliefReadout::Outside
@@ -583,8 +700,18 @@ fn label_rank_limit(km_per_pt: f64) -> i32 {
     }
 }
 
+/// Whether place `i` is prominent enough for a marker (and label) at `limit`: national
+/// capitals always, places up to the rank limit, and (zoomed in on Ukraine) every Ukrainian
+/// regional capital.
+fn prominent(state: &AtlasState, p: &PointFeature, i: usize, limit: i32) -> bool {
+    p.capital
+        || p.rank <= limit
+        || (p.regional_capital && state.camera.km_per_pt < OBLAST_CAPITAL_ZOOM && state.has_ukraine() && !state.place_is_neighbour(i))
+}
+
 /// Places that have a marker at this zoom and lie on screen, most prominent
-/// first. National capitals always have one.
+/// first. National capitals always have one. Places of neighbouring countries are left
+/// out unless [`AtlasState::show_neighbours`] is set.
 fn visible_places(atlas: &AtlasPack, state: &AtlasState, rect: Rect) -> Vec<usize> {
     let limit = label_rank_limit(state.camera.km_per_pt).saturating_add(2);
     let places = &atlas.places().features;
@@ -594,9 +721,8 @@ fn visible_places(atlas: &AtlasPack, state: &AtlasState, rect: Rect) -> Vec<usiz
         .iter()
         .copied()
         .filter(|&i| {
-            places
-                .get(i)
-                .is_some_and(|p| (p.capital || p.rank <= limit) && inside.contains(state.lonlat_to_screen(rect, p.at)))
+            state.place_shown(i)
+                && places.get(i).is_some_and(|p| prominent(state, p, i, limit) && inside.contains(state.lonlat_to_screen(rect, p.at)))
         })
         .take(MAX_MARKERS)
         .collect()
@@ -640,6 +766,19 @@ fn draw_background(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
         let (rsw, rne) = atlas.relief().bounds();
         let r = Rect::from_two_pos(d.ll(rsw), d.ll(rne));
         d.painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        // The Ukraine detail relief, blended over the regional one (its edge fades out).
+        if state.show_detail_relief
+            && let Some(detail) = atlas.relief_detail()
+        {
+            let g = detail.georef;
+            for tile in state.detail_tiles() {
+                let corner = |c: usize, r: usize| {
+                    d.ll(LonLat::new(g.west_deg + c as f64 * g.cell_deg, g.north_deg - r as f64 * g.cell_deg))
+                };
+                let rect = Rect::from_two_pos(corner(tile.cols.start, tile.rows.start), corner(tile.cols.end, tile.rows.end));
+                d.painter.image(tile.texture.id(), rect, tile.uv, Color32::WHITE);
+            }
+        }
     }
     d.painter.rect_stroke(bounds, 0.0, Stroke::new(1.0, Color32::from_white_alpha(70)), StrokeKind::Outside);
 }
@@ -661,12 +800,23 @@ fn country_tint(id: &str, alpha: u8) -> Color32 {
 fn draw_country_fills(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
     let Some(layer) = atlas.countries(&state.variant) else { return };
     let alpha = if state.layers.relief { 52 } else { 120 };
+    let focus = state.has_ukraine();
     for f in &layer.features {
         if !d.box_visible(f.bbox.0, f.bbox.1) {
             continue;
         }
         let selected = state.selection == Some(AtlasSelection::Country(f.id.clone()));
-        let color = country_tint(&f.id, if selected { alpha + 60 } else { alpha });
+        let color = if selected {
+            country_tint(&f.id, alpha + 60)
+        } else if !focus {
+            country_tint(&f.id, alpha)
+        } else if atlas.is_ukraine(f) {
+            palette::UKRAINE_TINT
+        } else if state.layers.relief {
+            palette::NEIGHBOUR_VEIL
+        } else {
+            palette::NEIGHBOUR_VEIL_PLAIN
+        };
         let mesh = fill_mesh(d, f, color);
         if !mesh.is_empty() {
             d.painter.add(Shape::mesh(mesh));
@@ -706,15 +856,83 @@ fn draw_rivers(d: &Draw<'_>, atlas: &AtlasPack) {
 fn draw_country_outlines(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
     let Some(layer) = atlas.countries(&state.variant) else { return };
     let colour = if state.layers.relief { palette::OUTLINE_ON_RELIEF } else { palette::OUTLINE_PLAIN };
+    let focus = state.has_ukraine();
+    // Neighbours first, Ukraine last, so that Ukraine's border is on top of shared borders.
+    for pass_ukraine in [false, true] {
+        for f in layer.features.iter().filter(|f| atlas.is_ukraine(f) == pass_ukraine) {
+            if !d.box_visible(f.bbox.0, f.bbox.1) {
+                continue;
+            }
+            let selected = state.selection == Some(AtlasSelection::Country(f.id.clone()));
+            let stroke = if selected {
+                Stroke::new(2.6, theme::ACCENT)
+            } else if !focus {
+                Stroke::new(1.1, colour)
+            } else if pass_ukraine {
+                Stroke::new(2.4, colour)
+            } else {
+                Stroke::new(0.9, palette::NEIGHBOUR_OUTLINE)
+            };
+            for ring in &f.outline_km {
+                for run in runs(d, ring) {
+                    if focus && pass_ukraine && !selected {
+                        d.painter.add(Shape::line(run.clone(), Stroke::new(4.6, palette::UKRAINE_HALO)));
+                    }
+                    d.painter.add(Shape::line(run, stroke));
+                }
+            }
+        }
+    }
+}
+
+fn draw_oblast_outlines(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
+    let Some(layer) = atlas.oblasts() else { return };
+    let colour = if state.layers.relief { palette::OBLAST_ON_RELIEF } else { palette::OBLAST_PLAIN };
+    let width = if d.cam.km_per_pt < 1.5 { 1.2 } else { 0.9 };
     for f in &layer.features {
-        if !d.box_visible(f.bbox.0, f.bbox.1) {
+        if !d.box_visible(f.bbox.0, f.bbox.1) || !oblast_shown(atlas, state, f) {
             continue;
         }
-        let selected = state.selection == Some(AtlasSelection::Country(f.id.clone()));
-        let stroke = if selected { Stroke::new(2.6, theme::ACCENT) } else { Stroke::new(1.1, colour) };
         for ring in &f.outline_km {
             for run in runs(d, ring) {
-                d.painter.add(Shape::line(run, stroke));
+                d.painter.add(Shape::line(run, Stroke::new(width, colour)));
+            }
+        }
+    }
+}
+
+fn draw_oblast_names(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
+    let Some(layer) = atlas.oblasts() else { return };
+    if d.cam.km_per_pt > OBLAST_NAME_ZOOM {
+        return;
+    }
+    for f in &layer.features {
+        if !d.box_visible(f.bbox.0, f.bbox.1) || !oblast_shown(atlas, state, f) {
+            continue;
+        }
+        let at = d.ll(f.label_anchor);
+        if !d.rect.contains(at) {
+            continue;
+        }
+        let (a, b) = (d.ll(f.bbox.0), d.ll(f.bbox.1));
+        let galley = d.painter.layout_no_wrap(f.name.clone(), FontId::proportional(11.0), theme::MAP_LABEL);
+        if galley.size().x * 1.15 > (b.x - a.x).abs() {
+            continue;
+        }
+        d.label(at + vec2(0.0, 12.0), Align2::CENTER_CENTER, &f.name, 11.0, Color32::from_rgba_unmultiplied(0xe8, 0xdc, 0xf4, 210));
+    }
+}
+
+fn draw_highways(d: &Draw<'_>, atlas: &AtlasPack) {
+    let Some(layer) = atlas.roads() else { return };
+    if d.cam.km_per_pt > HIGHWAY_ZOOM {
+        return;
+    }
+    let width = if d.cam.km_per_pt < 0.8 { 1.6 } else { 1.0 };
+    for f in &layer.features {
+        for line in &f.lines_km {
+            for run in runs(d, line) {
+                d.painter.add(Shape::line(run, Stroke::new(width, palette::HIGHWAY)));
             }
         }
     }
@@ -825,7 +1043,15 @@ fn draw_country_names(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
         if galley.size().x * 1.2 > (b.x - a.x).abs() {
             continue;
         }
-        d.label(at, Align2::CENTER_CENTER, &f.name, 14.0, Color32::from_white_alpha(215));
+        if state.has_ukraine() {
+            if atlas.is_ukraine(f) {
+                d.label(at, Align2::CENTER_CENTER, &f.name, 18.0, Color32::from_white_alpha(240));
+            } else {
+                d.label(at, Align2::CENTER_CENTER, &f.name, 13.0, Color32::from_white_alpha(120));
+            }
+        } else {
+            d.label(at, Align2::CENTER_CENTER, &f.name, 14.0, Color32::from_white_alpha(215));
+        }
     }
 }
 
@@ -845,7 +1071,7 @@ fn draw_places(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
         let obstacles: Vec<(usize, Rect)> = visible.iter().map(|&i| (i, marker_rect(&places[i]))).collect();
         for &i in &visible {
             let p = &places[i];
-            if !(p.capital || p.rank <= rank_limit) {
+            if !prominent(state, p, i, rank_limit) {
                 continue;
             }
             let font_size = if p.capital { 13.0 } else { 12.0 };
@@ -948,8 +1174,16 @@ fn draw_legend_note(d: &Draw<'_>, atlas: &AtlasPack, state: &AtlasState) {
         return;
     }
     let r = &atlas.manifest().relief;
+    let head = match &atlas.manifest().relief_detail {
+        Some(detail) if state.show_detail_relief => format!(
+            "Shaded relief: {} overview over Ukraine, {} elsewhere",
+            arcsec(detail.cell_arcsec),
+            arcsec(r.cell_arcsec)
+        ),
+        _ => format!("Shaded relief: {} overview", arcsec(r.cell_arcsec)),
+    };
     let lines = [
-        (format!("Shaded relief: {} overview", arcsec(r.cell_arcsec)), theme::TEXT),
+        (head, theme::TEXT),
         (format!("{}; native {}", r.kind, r.native_sampling), theme::TEXT_WEAK),
     ];
     d.boxed(d.rect.left_top() + vec2(14.0, 36.0), Align2::LEFT_TOP, &lines, 11.0);
@@ -1078,9 +1312,20 @@ mod tests {
             h.get_by_label("Back");
             assert!(h.state().actions.is_empty(), "rendering emits nothing: {:?}", h.state().actions);
             assert_eq!(h.state().atlas.relief_build_count(), 1, "the relief image is built once");
-            // The first frame fitted the whole region.
-            let fit = h.state().atlas.fit_km_per_pt(rect);
-            assert!(approx(h.state().atlas.camera.km_per_pt, fit, 1e-9));
+            assert_eq!(h.state().atlas.detail_build_count(), u32::from(pack.relief_detail().is_some()));
+            let s = &h.state().atlas;
+            let fit = s.fit_km_per_pt(rect);
+            if s.has_ukraine() {
+                // The first frame fits Ukraine (changed default: it used to fit the whole region).
+                let b = pack.ukraine_bounds().unwrap();
+                for corner in [LonLat::new(b.west_deg, b.south_deg), LonLat::new(b.east_deg, b.north_deg)] {
+                    assert!(rect.contains(s.lonlat_to_screen(rect, corner)), "Ukraine's box is on screen");
+                }
+                assert!(s.camera.km_per_pt < fit, "closer than the whole region");
+            } else {
+                // A pack without a Ukraine still fits the whole region.
+                assert!(approx(s.camera.km_per_pt, fit, 1e-9));
+            }
         }
     }
 
@@ -1132,7 +1377,11 @@ mod tests {
         with_real_pack("kyiv_is_drawn_east_of_warsaw_and_south_of_it", |pack| {
             let mut h = harness(pack);
             h.run_steps(2);
-            let (s, rect) = (&h.state().atlas, map_rect(&h));
+            // Warsaw is outside the default Ukraine view: show the whole region.
+            let rect = map_rect(&h);
+            h.state_mut().atlas.fit_region(rect);
+            h.run();
+            let s = &h.state().atlas;
             let kyiv = s.lonlat_to_screen(rect, place(pack, "Kyiv").at);
             let warsaw = s.lonlat_to_screen(rect, place(pack, "Warsaw").at);
             assert!(kyiv.x > warsaw.x, "Kyiv {kyiv:?} is east of Warsaw {warsaw:?}");
@@ -1326,7 +1575,8 @@ mod tests {
             let mut h = harness(pack);
             h.run_steps(2);
             let rect = map_rect(&h);
-            let fit = h.state().atlas.camera;
+            let fit = h.state().atlas.camera; // the default view fits Ukraine
+            assert!(fit.km_per_pt < h.state().atlas.fit_km_per_pt(rect), "closer than the whole region");
             h.get_by_label("Kyiv").click();
             h.run();
             let s = &h.state().atlas;
@@ -1335,18 +1585,18 @@ mod tests {
             assert!(approx(c.lon, kyiv.lon, 1e-4) && approx(c.lat, kyiv.lat, 1e-4), "{c:?}");
             assert!(s.camera.km_per_pt < fit.km_per_pt);
 
+            h.get_by_label("Region").click();
+            h.run();
+            assert!(approx(h.state().atlas.camera.km_per_pt, h.state().atlas.fit_km_per_pt(rect), 1e-9));
+
             h.get_by_label("Ukraine").click();
             h.run();
             let s = &h.state().atlas;
-            let ukraine = find_country_by_name(pack, "ukr", "Ukraine").unwrap();
+            let ukraine = pack.countries("ukr").unwrap().features.iter().find(|f| pack.is_ukraine(f)).unwrap();
             for corner in [ukraine.bbox.0, ukraine.bbox.1] {
                 assert!(rect.contains(s.lonlat_to_screen(rect, corner)), "Ukraine's bounding box is on screen");
             }
-            assert!(s.camera.km_per_pt < fit.km_per_pt);
-
-            h.get_by_label("Fit region").click();
-            h.run();
-            assert!(approx(h.state().atlas.camera.km_per_pt, h.state().atlas.fit_km_per_pt(rect), 1e-9));
+            assert!(approx(s.camera.km_per_pt, fit.km_per_pt, 1e-9), "back to the default view");
             assert!(h.state().actions.is_empty());
         });
     }
@@ -1358,6 +1608,9 @@ mod tests {
         with_real_pack("hovering_reads_out_lon_lat_elevation_country_and_nearest_place", |pack| {
             let mut h = harness(pack);
             h.run_steps(2);
+            let rect = map_rect(&h);
+            h.state_mut().atlas.fit_region(rect); // the sea south of Crimea is outside the Ukraine view
+            h.run();
             let kyiv = place(pack, "Kyiv").at;
             let hover = hover_over(&mut h, kyiv);
             assert!(approx(hover.at.lon, kyiv.lon, 1e-4) && approx(hover.at.lat, kyiv.lat, 1e-4));
@@ -1365,9 +1618,21 @@ mod tests {
             assert_eq!(hover.nearest.as_ref().map(|n| n.0.as_str()), Some("Kyiv"));
             let ReliefReadout::Surface(m) = hover.relief else { panic!("land with a height: {hover:?}") };
             assert!((50..250).contains(&m), "Kyiv's surface height is {m} m");
-            let lines = hover.lines(pack.manifest().relief.cell_arcsec);
+            // Over Ukraine the readout reads the 30 arc-second detail relief and says so
+            // (changed from 60: the regional relief is now only the context layer).
+            let lines = readout_lines(pack, &h.state().atlas);
             assert_eq!(lines[0], format!("lat {:.4}, lon {:.4}", hover.at.lat, hover.at.lon));
-            assert!(lines[1].contains("60 arc-second overview"), "the readout names the resolution: {lines:?}");
+            assert!(lines[1].contains("30 arc-second overview"), "the readout names the resolution: {lines:?}");
+            assert!(lines.iter().any(|l| l == "oblast: Kyiv City"), "{lines:?}");
+            let detail = pack.relief_detail().unwrap().sample(kyiv).elevation_m;
+            assert_eq!(hover.relief, ReliefReadout::Surface(detail.unwrap()), "read from the detail relief");
+
+            // Poland is inside the region but outside the detail box: the regional relief.
+            let poland = hover_over(&mut h, LonLat::new(18.0, 52.0));
+            assert!(matches!(poland.relief, ReliefReadout::Surface(_)));
+            let lines = readout_lines(pack, &h.state().atlas);
+            assert!(lines[1].contains("60 arc-second overview"), "{lines:?}");
+            assert!(!lines.iter().any(|l| l.starts_with("oblast")), "{lines:?}");
 
             // The Black Sea south of Crimea: no country, no land elevation.
             let sea = hover_over(&mut h, LonLat::new(33.5, 43.6));
@@ -1488,6 +1753,9 @@ mod tests {
         with_real_pack("clicking_a_country_selects_it_and_empty_sea_clears_the_selection", |pack| {
             let mut h = harness(pack);
             h.run_steps(2);
+            let rect = map_rect(&h);
+            h.state_mut().atlas.fit_region(rect); // Belarus and the Black Sea are outside the Ukraine view
+            h.run();
             // Open country well away from any marker: central Belarus.
             let at = h.state().atlas.lonlat_to_screen(map_rect(&h), LonLat::new(27.9, 53.4));
             click_at(&mut h, at);
@@ -1651,6 +1919,145 @@ mod tests {
         assert_eq!(h.state().actions, vec![UiAction::BackToStart]);
     }
 
+    // ----------------------------------------------------------------- Ukraine first
+
+    #[test]
+    fn the_default_view_is_ukraine_with_neighbours_dimmed_and_their_places_hidden() {
+        with_real_pack("the_default_view_is_ukraine", |pack| {
+            let mut h = harness(pack);
+            h.run_steps(3);
+            let s = &h.state().atlas;
+            assert!(s.has_ukraine() && !s.show_neighbours && s.show_oblasts && s.show_detail_relief);
+            assert!(s.camera.km_per_pt < s.fit_km_per_pt(map_rect(&h)));
+            let rect = map_rect(&h);
+            let places = &pack.places().features;
+            let shown = visible_places(pack, s, rect);
+            assert!(!shown.is_empty());
+            assert!(
+                shown.iter().all(|&i| pack.place_is_ukraine("ukr", &places[i])),
+                "no neighbouring country's place is drawn by default"
+            );
+            assert!(shown.iter().any(|&i| places[i].name == "Kyiv"));
+            // With the checkbox on (whole region in view), Warsaw and Minsk appear.
+            h.get_by_label(SHOW_NEIGHBOURS_LABEL).click();
+            h.run();
+            assert!(h.state().atlas.show_neighbours);
+            let rect = map_rect(&h);
+            h.state_mut().atlas.fit_region(rect);
+            h.run();
+            let names: Vec<&str> =
+                visible_places(pack, &h.state().atlas, rect).into_iter().map(|i| places[i].name.as_str()).collect();
+            assert!(names.contains(&"Warsaw") && names.contains(&"Minsk") && names.contains(&"Kyiv"), "{names:?}");
+            // The place list is never filtered by it.
+            assert_eq!(h.state().atlas.place_order().len(), places.len());
+            assert!(h.state().actions.is_empty(), "view state only");
+        });
+    }
+
+    #[test]
+    fn neighbour_status_follows_the_boundary_variant() {
+        with_real_pack("neighbour_status_follows_the_boundary_variant", |pack| {
+            let mut s = AtlasState::new(pack);
+            let index = |n: &str| pack.places().features.iter().position(|p| p.name == n).unwrap();
+            let (simferopol, kyiv, warsaw) = (index("Simferopol"), index("Kyiv"), index("Warsaw"));
+            assert!(!s.place_is_neighbour(kyiv) && !s.place_is_neighbour(simferopol) && s.place_is_neighbour(warsaw));
+            s.variant = "defacto".into();
+            s.ensure_place_countries(pack);
+            assert!(s.place_is_neighbour(simferopol), "Crimea is Russian under the de facto convention");
+            assert!(!s.place_shown(simferopol) && s.place_shown(kyiv));
+            s.show_neighbours = true;
+            assert!(s.place_shown(simferopol) && s.place_shown(warsaw));
+            // No Ukraine in the synthetic pack: nothing is a neighbour, nothing is hidden.
+            let fx = AtlasState::new(fixture_pack());
+            assert!(!fx.has_ukraine());
+            assert!((0..fixture_pack().places().features.len()).all(|i| !fx.place_is_neighbour(i) && fx.place_shown(i)));
+        });
+    }
+
+    #[test]
+    fn oblasts_and_relief_layers_are_on_by_default_and_toggle_without_actions() {
+        with_real_pack("oblasts_and_relief_layers_are_on_by_default", |pack| {
+            let mut h = harness(pack);
+            h.run_steps(2);
+            assert!(h.state().atlas.show_oblasts && h.state().atlas.show_roads);
+            let before = h.state().atlas.camera;
+            for label in [OBLASTS_LABEL, HIGHWAYS_LABEL, DETAIL_RELIEF_LABEL] {
+                h.get_by_label(label).click();
+                h.run();
+            }
+            let s = &h.state().atlas;
+            assert!(!s.show_oblasts && !s.show_roads && !s.show_detail_relief);
+            assert_eq!(s.camera, before);
+            assert!(h.state().actions.is_empty());
+            // Drawing with them off and on again must not rebuild the textures.
+            for label in [OBLASTS_LABEL, HIGHWAYS_LABEL, DETAIL_RELIEF_LABEL] {
+                h.get_by_label(label).click();
+                h.run();
+            }
+            h.run_steps(2);
+            assert_eq!(h.state().atlas.detail_build_count(), 1, "the detail image is built once");
+            // The 2220-wide image is cut into tiles that fit the 2048-pixel texture limit
+            // and cover every cell exactly once.
+            let tiles = h.state().atlas.detail_tiles();
+            assert!(tiles.len() >= 2, "{} tiles", tiles.len());
+            let detail = pack.relief_detail().unwrap();
+            let covered: usize = tiles.iter().map(|t| t.cols.len() * t.rows.len()).sum();
+            assert_eq!(covered, detail.cols as usize * detail.rows as usize);
+            assert!(tiles.iter().all(|t| t.cols.len() <= 2046 && t.rows.len() <= 2046));
+            assert_eq!(h.state().atlas.relief_build_count(), 1);
+        });
+    }
+
+    #[test]
+    fn the_sources_panel_shows_both_relief_labels_and_the_convention_sentence() {
+        with_real_pack("the_sources_panel_shows_both_relief_labels", |pack| {
+            let mut h = harness(pack);
+            h.run_steps(2);
+            let detail = pack.relief_detail().unwrap();
+            h.get_by_label(detail.label());
+            h.get_by_label(pack.relief().label());
+            assert!(detail.label().contains("resampled to 30") && detail.label().contains("Ukraine detail"));
+            h.get_by_label_contains("30 arc-second overview of the same surface model");
+            let variants = pack.variants();
+            h.get_by_label(&variants.iter().find(|(id, _)| id == "ukr").unwrap().1);
+        });
+    }
+
+    #[test]
+    fn oblasts_are_hidden_where_the_variant_does_not_put_them_in_ukraine() {
+        with_real_pack("oblasts_are_hidden_where_the_variant_does_not_put_them_in_ukraine", |pack| {
+            let mut s = AtlasState::new(pack);
+            let simferopol = place(pack, "Simferopol").at;
+            let lviv = place(pack, "Lviv").at;
+            assert_eq!(oblast_name_at(pack, &s, simferopol).as_deref(), Some("Crimea"));
+            assert_eq!(oblast_name_at(pack, &s, lviv).as_deref(), Some("Lviv"));
+            s.variant = "defacto".into();
+            assert_eq!(oblast_name_at(pack, &s, simferopol), None, "Crimea is not Ukrainian under de facto");
+            assert_eq!(oblast_name_at(pack, &s, lviv).as_deref(), Some("Lviv"));
+            assert_eq!(oblast_name_at(pack, &s, LonLat::new(21.0, 52.2)), None, "Warsaw is in no oblast");
+        });
+    }
+
+    #[test]
+    fn the_whole_ukraine_first_map_draws_in_every_state() {
+        with_real_pack("the_whole_ukraine_first_map_draws_in_every_state", |pack| {
+            let mut h = harness(pack);
+            h.run_steps(3);
+            let rect = map_rect(&h);
+            for zoom in [1.0, 4.0, 8.0] {
+                h.state_mut().atlas.zoom_about(rect, rect.center(), zoom);
+                h.run();
+            }
+            h.state_mut().atlas.fit_region(rect);
+            h.state_mut().atlas.show_neighbours = true;
+            h.run_steps(2);
+            h.state_mut().atlas.variant = "defacto".into();
+            h.state_mut().atlas.layers.relief = false;
+            h.run_steps(2);
+            assert!(h.state().actions.is_empty());
+        });
+    }
+
     #[test]
     fn graticule_labels_and_scale_bar_helpers() {
         assert_eq!(lon_label(30), "30\u{b0}E");
@@ -1682,6 +2089,8 @@ mod tests {
                 texts.extend(pack.countries(&variant).unwrap().features.iter().map(|f| f.name.clone()));
             }
             texts.extend(pack.lakes().features.iter().map(|f| f.name.clone()));
+            texts.extend(pack.oblasts().into_iter().flat_map(|l| l.features.iter().map(|f| f.name.clone())));
+            texts.extend(pack.relief_detail().map(|r| r.label().to_string()));
             texts.extend(pack.attribution_lines());
             texts.push(pack.relief().label().to_string());
             for s in &pack.manifest().sources {

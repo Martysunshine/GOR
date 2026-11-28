@@ -46,8 +46,12 @@ const WORKER_ENV: [&str; 4] = [
     "RUST_BACKTRACE",
 ];
 
+/// The worker under test; `GOR_VIEW3D_TEST_EXE` points at another build (to compare timings).
 pub fn worker_exe() -> &'static str {
-    env!("CARGO_BIN_EXE_gor-view3d")
+    match std::env::var("GOR_VIEW3D_TEST_EXE") {
+        Ok(path) => Box::leak(path.into_boxed_str()),
+        Err(_) => env!("CARGO_BIN_EXE_gor-view3d"),
+    }
 }
 
 /// A command for the worker with the test-hook variables cleared and no console window, the way

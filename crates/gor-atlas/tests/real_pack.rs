@@ -2,7 +2,7 @@
 //! (`assets/atlas/ukraine-region`). Each test prints
 //! "SKIPPED: real atlas pack not present yet" and passes when it is absent.
 
-use gor_atlas::{AtlasPack, DEFAULT_PACK_DIR, LonLat, SEA_RGBA, ShadeStyle};
+use gor_atlas::{AtlasPack, Bounds, DEFAULT_PACK_DIR, LonLat, SEA_RGBA, ShadeStyle};
 use gor_core::canon::sha256_hex;
 use gor_core::pack::{PackError, reinstall_remedy};
 use std::collections::BTreeMap;
@@ -50,6 +50,8 @@ fn opens_fully_verified_within_three_seconds() {
             "lakes" => pack.lakes().features.len(),
             "rivers" => pack.rivers().features.len(),
             "places" => pack.places().features.len(),
+            "oblasts_ukr" => pack.oblasts().expect("oblasts").features.len(),
+            "roads_ukr" => pack.roads().expect("roads").features.len(),
             _ => pack.countries(spec.variant.as_deref().unwrap()).unwrap().features.len(),
         };
         assert_eq!(n, spec.feature_count as usize, "{}", spec.id);
@@ -313,4 +315,106 @@ fn required_credit_and_notice_cannot_be_dropped_from_the_manifest() {
     };
     let err = AtlasPack::open(copy.path()).unwrap_err();
     assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("copernicus-dem-glo90")), "{err:?}");
+}
+
+#[test]
+fn the_ukraine_detail_relief_is_finer_labelled_and_agrees_with_the_regional_one() {
+    let Some((pack, _)) = real() else { return };
+    let d = pack.relief_detail().expect("the bundled pack has a Ukraine detail relief");
+    let spec = pack.manifest().relief_detail.as_ref().unwrap();
+    assert_eq!((d.cols, d.rows, spec.cell_arcsec), (2220, 1032, 30));
+    assert_eq!(spec.bounds, Bounds { west_deg: 22.0, east_deg: 40.5, south_deg: 44.0, north_deg: 52.6 });
+    assert!(
+        d.label().contains("resampled to 30\u{2033}") && d.label().contains("native 3\u{2033}") && d.label().ends_with("Ukraine detail"),
+        "{}",
+        d.label()
+    );
+    let kyiv = ll(30.52, 50.45);
+    let fine = d.sample(kyiv);
+    let coarse = pack.relief().sample(kyiv);
+    assert!(fine.land && fine.source_present);
+    let (f, c) = (fine.elevation_m.unwrap(), coarse.elevation_m.unwrap());
+    assert!((80..=220).contains(&f) && (f - c).abs() < 60, "Kyiv detail {f} m, regional {c} m");
+    // The detail grid is the one used inside Ukraine and the regional one outside its box.
+    assert_eq!(pack.best_relief_at(kyiv).cols, 2220);
+    assert_eq!(pack.best_relief_at(ll(15.0, 52.0)).cols, 1920);
+    // Highest point of the Ukrainian Carpathians: the 30 arc-second cell is close to Hoverla (2061 m).
+    let hoverla = d.sample(ll(24.50, 48.16)).elevation_m.unwrap();
+    assert!((1700..=2100).contains(&hoverla), "Hoverla area {hoverla} m");
+    // The Crimean mountains and the sea south of them.
+    assert!(d.sample(ll(34.25, 44.61)).elevation_m.unwrap() > 1000);
+    assert!(!d.sample(ll(35.0, 44.0)).land, "open Black Sea is not land");
+    // Mean of the four detail cells inside a regional cell matches it to within rounding.
+    let (cc, rr) = pack.relief().cell_of(kyiv).unwrap();
+    let centre = pack.relief().cell_center(cc, rr);
+    let q = 0.25 / 60.0;
+    let mean: f64 = [(-q, q), (q, q), (-q, -q), (q, -q)]
+        .iter()
+        .map(|(dx, dy)| f64::from(d.sample(ll(centre.lon + dx, centre.lat + dy)).elevation_m.unwrap()))
+        .sum::<f64>()
+        / 4.0;
+    assert!((mean - f64::from(pack.relief().elevation(cc, rr).unwrap())).abs() <= 1.0, "mean {mean}");
+}
+
+#[test]
+fn oblasts_highways_and_ukraine_helpers() {
+    let Some((pack, _)) = real() else { return };
+    let oblasts = pack.oblasts().expect("oblasts");
+    assert_eq!(oblasts.features.len(), 27);
+    let iso = |p: LonLat| pack.oblast_at(p).and_then(|f| f.props.get("iso_3166_2").cloned()).unwrap_or_default();
+    for (name, at, code) in [
+        ("Simferopol", ll(34.10, 44.95), "UA-43"),
+        ("Sevastopol", ll(33.52, 44.60), "UA-40"),
+        ("Kyiv", ll(30.52, 50.45), "UA-30"),
+        ("Lviv", ll(24.03, 49.84), "UA-46"),
+        ("Kharkiv", ll(36.23, 49.99), "UA-63"),
+        ("Odesa", ll(30.73, 46.48), "UA-51"),
+    ] {
+        assert_eq!(iso(at), code, "{name}");
+    }
+    // Every oblast says which country the source attributes it to; only Crimea and Sevastopol differ.
+    let differ: Vec<&str> = oblasts
+        .features
+        .iter()
+        .filter(|f| f.props.get("source_adm0_a3").map(String::as_str) != Some("UKR"))
+        .map(|f| f.props["iso_3166_2"].as_str())
+        .collect();
+    assert_eq!(differ.len(), 2);
+    assert!(differ.contains(&"UA-43") && differ.contains(&"UA-40"), "{differ:?}");
+    assert!(pack.roads().expect("roads").features.len() >= 50);
+
+    let b = pack.ukraine_bounds().expect("Ukraine bounds");
+    assert!((22.0..22.3).contains(&b.west_deg) && (40.0..40.5).contains(&b.east_deg), "{b:?}");
+    assert!((44.2..44.6).contains(&b.south_deg) && (52.2..52.6).contains(&b.north_deg), "{b:?}");
+    assert!(pack.is_ukraine(pack.country_at("ukr", ll(30.52, 50.45)).unwrap()));
+    assert!(!pack.is_ukraine(pack.country_at("ukr", ll(21.0, 52.2)).unwrap()), "Warsaw is a neighbour");
+    let place = |n: &str| pack.places().features.iter().find(|p| p.name == n).unwrap();
+    assert!(pack.place_is_ukraine("ukr", place("Simferopol")));
+    assert!(!pack.place_is_ukraine("defacto", place("Simferopol")), "Crimea follows the variant");
+    assert!(!pack.place_is_ukraine("ukr", place("Warsaw")));
+}
+
+#[test]
+fn a_manifest_edit_that_mis_georeferences_the_detail_relief_is_refused() {
+    let Some(copy) = copy_with_edited_manifest(|m| {
+        m["relief_detail"]["bounds"]["west_deg"] = 23.0.into();
+        m["relief_detail"]["bounds"]["east_deg"] = 41.5.into();
+    }) else {
+        return;
+    };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("relief_detail") && detail.contains("mis-georeferenced")),
+        "{err:?}"
+    );
+    // A pack without the detail keys (an old pack) still opens.
+    let Some(copy) = copy_with_edited_manifest(|m| {
+        m.as_object_mut().unwrap().remove("relief_detail");
+    }) else {
+        return;
+    };
+    let old = AtlasPack::open(copy.path());
+    // The detail files are still listed in assets (so verified), the layers are still there.
+    assert!(old.is_ok(), "{:?}", old.err());
+    assert!(old.unwrap().relief_detail().is_none());
 }

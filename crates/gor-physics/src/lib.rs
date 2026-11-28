@@ -43,8 +43,10 @@ mod error;
 mod grid;
 mod layout;
 mod mjcf;
+mod models;
 mod neighbourhood;
 mod scene;
+mod texture;
 
 pub use error::PhysicsError;
 pub use layout::limits;

@@ -1,0 +1,178 @@
+# The whole product story through the real UI, on a fresh profile folder (see SELFTEST.md).
+# atlas -> Ridge Road -> edit "After storm" -> save/reopen -> profile -> plan, outage, rover ->
+# run Baseline and After storm -> compare -> export -> import -> rerun.
+
+wait 0.5
+expect-json store.ok true
+click-label "Open the regional atlas"
+wait-text "Back" 30
+capture 01-atlas.png
+click-label "Back"
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+expect-json mode edit
+set-view 2d
+capture 02-baseline.png
+
+# --- Stage 2: author "After storm" ---------------------------------------------------------
+click-map-entity vy-tower
+expect-json selection entity:vy-tower
+click-label "Topple"
+expect-json edit.fallen "[\"vy-tower\"]"
+click-map-entity vy-vacant-house
+expect-json selection entity:vy-vacant-house
+click-label "Remove"
+expect-json edit.has_vy_vacant_house false
+click-label "Add object"
+click-map-entity vy-tower 8 6
+expect-json edit.debris_count 1
+click-label "Close segment"
+click-map-km 41.5
+expect-json-has edit.closed_segments seg-041
+click-label "Raise terrain"
+type-label "Brush radius (m)" 96
+click-map-landmark yard-gate
+expect-json edit.terrain_changed true
+expect-json edit.dirty true
+expect-text "Unsaved changes"
+capture 03-edited.png
+
+click-label "Save as revision..."
+expect-text "Changes since the baseline"
+capture 04-save-dialog.png
+type-label "Revision label" "After storm"
+click-label "Save"
+expect-json edit.dirty false
+expect-json edit.revision_label "After storm"
+expect-json edit.revisions.0.id after-storm
+capture 05-saved.png
+
+# --- reopen the baseline and After storm -------------------------------------------------------
+click-label "Open baseline"
+expect-json edit.revision_label Baseline
+expect-json edit.has_vy_vacant_house true
+expect-json edit.debris_count 0
+capture 06-baseline-reopened.png
+click-label "Open revision After storm"
+expect-json edit.revision_label "After storm"
+expect-json edit.has_vy_vacant_house false
+expect-json edit.debris_count 1
+expect-json-has edit.closed_segments seg-041
+expect-json edit.fallen "[\"vy-tower\"]"
+capture 07-after-storm-reopened.png
+dump-state after-storm-edit.json
+
+# --- Stage 3: a profile ----------------------------------------------------------------------
+click-label "Mode: Profiles"
+click-label "Edit profile ridge-camera-v1"
+click-label "Duplicate profile"
+type-label "New profile ID" ridge-camera-pause
+type-label "New display name" "Ridge camera (pause)"
+click-label "Create duplicate"
+type-label "Speed (m/s)" 6
+type-label "Battery capacity (Wh)" 90
+# (the combo boxes carry no accessible name of their own: found by the text they show)
+click-label "buffer_observations"
+click-label "pause_until_restored"
+click-label "Save version"
+wait-text "Saved as v1" 5
+expect-json profiles.latest.ridge-camera-pause.on_service_outage pause_until_restored
+capture 08-profile.png
+
+# --- plan the run -------------------------------------------------------------------------------
+click-label "Mode: Run setup"
+type-label "Run ID" story-run
+type-label "Title" "Story run"
+type-label "New vehicle ID" drone-1
+type-label "New vehicle name" "Ridge camera inspector"
+click-label "Add vehicle"
+click-label "(assign a profile version)"
+click-label-contains "ridge-camera-pause v1"
+click-label "Vehicle 1: authored air path"
+click-label "(choose an air path)"
+click-label-contains "valley-yard-loop"
+click-label "Schedule telemetry outage"
+type-label "Outage 1 start tick" 200
+type-label "Outage 1 end tick" 420
+click-label-contains "Aerial"
+click-label-contains "Ground"
+type-label "New vehicle ID" rover-1
+type-label "New vehicle name" "Valley maintenance rover"
+click-label "Add vehicle"
+click-label "(assign a profile version)"
+click-label-contains "valley-rover-v1 v1"
+type-label "Vehicle 2 start (km)" 36
+type-label "Vehicle 2 end (km)" 47
+click-label "Vehicle 2 stop mast-hill"
+click-label "Vehicle 2 stop valley-yard"
+click-label "Vehicle 2 stop ridge-pumping"
+type-label "Duration (ticks)" 2400
+capture 09-setup.png
+dump-state setup-after-storm.json
+
+# --- Stage 3: run on After storm (open now), to the end ------------------------------------
+click-label "Run"
+wait-text "Tick 0 / 2400" 20
+expect-json run.paused true
+expect-json run.tick 0
+click-label "30 ticks per frame"
+click-label "Resume"
+wait-json run.finished true 90
+expect-json run.revision "After storm"
+capture 10-run-after-storm.png
+# the 3D worker shows the recorded snapshot at the cursor: its digest must match
+set-view split
+wait-3d 90
+expect-3d match
+capture 10b-run-after-storm-3d.png
+set-view 2d
+click-label "Save run"
+wait-text "Run saved as" 10
+dump-state run-after-storm.json
+
+# --- the same plan on the Baseline ---------------------------------------------------------------
+click-label "Mode: Edit"
+click-label "Open baseline"
+click-label "Mode: Run setup"
+type-label "Run ID" story-run
+click-label "Run"
+wait-text "Tick 0 / 2400" 20
+click-label "30 ticks per frame"
+click-label "Resume"
+wait-json run.finished true 90
+expect-json run.revision Baseline
+capture 11-run-baseline.png
+click-label "Save run"
+wait-text "Run saved as" 10
+dump-state run-baseline.json
+
+# --- Stage 4: compare ---------------------------------------------------------------------------------
+click-label "Mode: Compare"
+# both pickers show "Pick a saved run" until used (the combo boxes have no accessible name);
+# a click finds the last one, the variant picker, first.
+click-label "Pick a saved run"
+click-label-contains "revision after-storm | final tick"
+click-label "Pick a saved run"
+click-label-contains "baseline (no revision) | final tick"
+expect-json-has compare.causes seg-041
+expect-json-has compare.causes 838
+capture 12-compare.png
+click-label "Answers"
+expect-text "Why was an inspection missed?"
+expect-text "What did the vehicles record while the service was unavailable?"
+expect-text "When did those observations reach the dashboard?"
+capture 13-answers.png
+dump-state compare.json
+click-label "Bundle"
+click-label "Export bundle"
+wait-json compare.export.ok true 30
+capture 14-export.png
+type-label "Import path" comparison.gorbundle
+click-label "Import bundle"
+wait-text "Checksums verified" 30
+click-label "Rerun"
+wait-text "Reproduced" 90
+expect-json compare.rerun.outcome Reproduced
+capture 15-reproduced.png
+dump-state final.json
+exit

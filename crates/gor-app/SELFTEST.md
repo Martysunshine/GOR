@@ -58,7 +58,19 @@ are escapes). File names are plain names (no folders); they are written inside `
 | `expect-3d ready\|unavailable\|match` | `match`: the picture is of the current snapshot and every vehicle's MuJoCo read-back is within 1 mm of it |
 | `dump-state <name>.json` | write the state dump below |
 | `jump-km <km>` | centre the 2D map on that chainage (what "Jump to km" does); timed in `perf.json` |
+| `click-label-contains "<text>"` | click the widget whose name or text contains `<text>` (long list entries, such as a saved run) |
+| `type-label "<field>" "<text>"` | click the text field named `<field>`, select its content and type `<text>`; checks the field now holds it and retries up to 3 times |
+| `click-map <x_m> <y_m>` | centre the 2D map on the point (zoom in to at most 1 m per point) and click it with the pointer |
+| `click-map-entity <id> [dx dy]`, `click-map-landmark <id> [dx dy]`, `click-map-km <km> [dx dy]` | the same, on an object, a landmark or a distance along the road (offset in metres) |
+| `expect-json <path> <value>` / `expect-json-has <path> <text>` | a value of the `dump-state` JSON (dotted path, array index as a number) equals / contains the text; retried for 3 s |
+| `wait-json <path> <value> [seconds]` | wait for a `dump-state` value (default 30 s) |
 | `exit` | close the window (a script without `exit` closes at its end) |
+
+Every `click-label`/`type-label` first sends AccessKit `ScrollIntoView` for the widget (so a field inside a
+scroll area is reachable) and then clicks with a real pointer. Text fields are found by their role
+(`TextInput`), buttons before labels. **Combo boxes have no accessible name** (a defect of `gor-ui`: the name set
+on the response is lost), so a script clicks the text a combo shows (`buffer_observations`,
+`(assign a profile version)`, `Pick a saved run`) and then the entry it wants.
 
 ## `dump-state`
 
@@ -111,3 +123,23 @@ gor.exe --ui-script crates\gor-app\scripts\fault_3d.script --capture-dir out\fau
 
 `GOR_3D_TIMEOUT_SECS=<n>` shortens the worker watchdog (default 3 s) for the `timeout` fault.
 A missing worker program is the same: `--worker Z:\nowhere\gor-view3d.exe`.
+
+## The whole product story
+
+`scriptsull_story.script` drives the product through the real UI on a fresh profile folder, with `expect-*`
+checks and a capture at each step: atlas, Ridge Road, Edit mode (topple the tower, remove the vacant house, add
+debris, close seg-041, raise a terrain patch at the gate), save "After storm", reopen the baseline and After storm,
+Profiles (duplicate `ridge-camera-v1` as `ridge-camera-pause`, speed 6, battery 90, pause until restored, Save
+version), Run setup (drone with the authored loop, outage [200, 420), rover 36 to 47 km with three stops), Run on
+After storm and on the Baseline to the end, Save run, Compare (expects `seg-041`, tick `838` and the three
+answers), Export bundle, Import, Rerun (expects `Reproduced`).
+
+`scriptsun_full_story.ps1 [-NoBuild] [-Worker <gor-view3d.exe>]` builds if needed, runs the script with a fresh
+temporary profile folder, collects `out/full-story/*.png`, the `dump-state` JSON files, `gor.log` and the exit
+code, and then runs `gor-headless --profile-dir <that folder> run-manifest <the manifest the UI wrote> --no-store`
+for the Baseline and After storm runs and compares the event digest with the UI's (both are printed).
+
+`dump-state` now also carries `mode`, `notice`, `store`, and the sections `edit` (revision, `dirty`, `state_hash`,
+history, change summary, fallen objects, closed segments, revisions, recovery and branch offers), `profiles`,
+`setup`, `run` (live/finished, tick, cursor, event digest, manifest path, per-vehicle summary, first blocked tick)
+and `compare` (causes, answers, export / import / rerun results).

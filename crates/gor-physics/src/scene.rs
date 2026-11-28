@@ -5,6 +5,7 @@ use crate::error::PhysicsError;
 use crate::grid::Grid;
 use crate::layout::{self, Layout, RoutePiece, Spec, Um3};
 use crate::mjcf::{self, SceneOptions};
+use crate::texture;
 use gor_core::geom::{PointMm, PosMm, RectMm};
 use gor_core::scene3d::SceneNeighbourhood;
 use gor_core::terrain::HeightPatch;
@@ -191,6 +192,30 @@ fn write_hfield_block(
     }
 }
 
+/// Name of the terrain colour texture declared (empty) in the MJCF.
+const TERRAIN_TEXTURE: &str = "terrain_tex";
+
+/// Bakes the colour map of `grid` into the compiled model's terrain texture.
+fn write_terrain_texture(model: &mut MjModel, grid: &Grid) -> Result<(), PhysicsError> {
+    let id = model
+        .name_to_id(MjtObjBase::mjOBJ_TEXTURE, TERRAIN_TEXTURE)
+        .ok_or_else(|| PhysicsError::Internal("compiled model has no terrain texture".into()))?;
+    let (w, h, px) = texture::bake(grid);
+    let size_ok = model.tex_width()[id] as u32 == w
+        && model.tex_height()[id] as u32 == h
+        && model.tex_nchannel()[id] == 3;
+    let adr = usize::try_from(model.tex_adr()[id]).ok();
+    match adr {
+        Some(adr) if size_ok && adr + px.len() <= model.tex_data().len() => {
+            model.tex_data_mut()[adr..adr + px.len()].copy_from_slice(&px);
+            Ok(())
+        }
+        _ => Err(PhysicsError::Internal(
+            "compiled terrain texture does not have the baked size".into(),
+        )),
+    }
+}
+
 /// MuJoCo's `mjuu_z2quat`: the rotation taking +z to `d`.
 fn quat_z_to(d: [f64; 3]) -> [f64; 4] {
     let (ax, ay) = (-d[1], d[0]); // z x d
@@ -284,6 +309,7 @@ impl PhysicsScene {
             spec.grid.cols,
             spec.grid.rows,
         );
+        write_terrain_texture(&mut model, &spec.grid)?;
         let mut data =
             MjData::try_new(Box::new(model)).map_err(|e| PhysicsError::Data(e.to_string()))?;
         data.forward_kinematics();
@@ -575,6 +601,7 @@ impl PhysicsScene {
             cols,
             rows,
         );
+        write_terrain_texture(&mut model, &self.spec.grid)?;
         reseat(&mut model, &self.ids, &layout);
         self.data
             .try_swap_model(Box::new(model))
@@ -583,6 +610,14 @@ impl PhysicsScene {
         self.xml = mjcf::render(&self.spec, &layout, &self.opts);
         self.layout = layout;
         Ok(())
+    }
+
+    /// Index of the terrain colour texture in the compiled model, for a renderer that re-uploads
+    /// it (with the height field) when [`terrain_generation`](Self::terrain_generation) changes.
+    pub fn terrain_texture_id(&self) -> Option<usize> {
+        self.data
+            .model()
+            .name_to_id(MjtObjBase::mjOBJ_TEXTURE, TERRAIN_TEXTURE)
     }
 
     /// Size of the scene.

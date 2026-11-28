@@ -2,7 +2,7 @@
   "schema_version": 1,
   "pack_type": "atlas",
   "pack_id": "ukraine-region",
-  "pack_version": "2026.11.28",
+  "pack_version": "2026.11.29",
   "title": "Ukraine and neighbouring countries — regional reference atlas",
   "retrieved": "2026-11-28",
   "projection": {
@@ -73,6 +73,34 @@
       "N56_00_E019_00"
     ]
   },
+  "relief_detail": {
+    "asset": "relief_ukraine_30s.i16le.bin",
+    "mask_asset": "relief_ukraine_30s_mask.u8.bin",
+    "cols": 2220,
+    "rows": 1032,
+    "cell_arcsec": 30,
+    "bounds": {
+      "west_deg": 22.0,
+      "east_deg": 40.5,
+      "south_deg": 44.0,
+      "north_deg": 52.6
+    },
+    "row_order": "north_to_south",
+    "sample_type": "int16_le",
+    "unit": "m",
+    "nodata": -32768,
+    "mask_bits": {
+      "1": "source tile present and elevation finite",
+      "2": "cell centre inside Natural Earth land"
+    },
+    "product": "Copernicus DEM GLO-90",
+    "kind": "digital surface model (includes vegetation and structures)",
+    "native_sampling": "3 arc-seconds (about 90 m)",
+    "release": "2021 release (AWS Open Data copy, objects dated 2022-05-09)",
+    "acquisition": "TanDEM-X, 2011-2015",
+    "resampling": "exact area-weighted mean of the 12 arc-second overview pixels",
+    "label": "Copernicus DEM GLO-90 (native 3″ ≈ 90 m), 2021 release, resampled to 30″ (~0.9 km) overview; Ukraine detail"
+  },
   "layers": [
     {
       "id": "countries_ukr",
@@ -112,6 +140,18 @@
       "asset": "places.json",
       "geometry": "point",
       "feature_count": 362
+    },
+    {
+      "id": "oblasts_ukr",
+      "asset": "oblasts_ukr.json",
+      "geometry": "polygon",
+      "feature_count": 27
+    },
+    {
+      "id": "roads_ukr",
+      "asset": "roads_ukr.json",
+      "geometry": "line",
+      "feature_count": 90
     }
   ],
   "sources": [
@@ -2289,6 +2329,11 @@
       "sha256": "28a1a17d7327cad576083d5122b867843f957468b1bb11168ded23fd5aea342e"
     },
     {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_1_states_provinces.geojson",
+      "bytes": 40726851,
+      "sha256": "22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5"
+    },
+    {
       "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_lakes.geojson",
       "bytes": 5043554,
       "sha256": "2d036f53dedec578001c5c30c2959ee7d4eebc1306900fa4367c49929ec8f2d9"
@@ -2302,13 +2347,18 @@
       "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_rivers_lake_centerlines.geojson",
       "bytes": 7307743,
       "sha256": "bb854a900ecbd3b408df46d5e16e3e0f974ba55993f9d8b5c26e855273c0905a"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_roads.geojson",
+      "bytes": 50474096,
+      "sha256": "66a0c7b438e92fd124822cc5921cfa11042f48c294ade5e0f03f2c6640fd0248"
     }
   ],
   "assets": [
     {
       "path": "ATTRIBUTION.md",
-      "bytes": 7676,
-      "sha256": "81830b87824eabd79949825ecd0e9d3004b80abf1e8d702c5523eb5c72a0fd23"
+      "bytes": 10840,
+      "sha256": "f016f520677381597634e14fbb42d504cf12420e0d23293b4441b67f4a7f2e2a"
     },
     {
       "path": "countries_defacto.json",
@@ -2331,6 +2381,11 @@
       "sha256": "f9ce8bc932718deecdc5c6d00096059bd011eb8b1aab7075998d783a879def73"
     },
     {
+      "path": "oblasts_ukr.json",
+      "bytes": 197853,
+      "sha256": "d4631f37650492712d26efe54bdd19babcd064b9044e93498898deae584fee9c"
+    },
+    {
       "path": "places.json",
       "bytes": 62636,
       "sha256": "47ba40ca5026c3be518709326f96b030e8a5cfd298530d8e88459dc7c458ddf3"
@@ -2346,10 +2401,25 @@
       "sha256": "3370b02e770375b2d9b709d9fdc37e5034d109ab03a28817d0b868310650f492"
     },
     {
+      "path": "relief_ukraine_30s.i16le.bin",
+      "bytes": 4582080,
+      "sha256": "94b2544dc8528b65d61e8b2fdd8113634a62b9f0ccbc6b70cc6ee8bdc431d076"
+    },
+    {
+      "path": "relief_ukraine_30s_mask.u8.bin",
+      "bytes": 2291040,
+      "sha256": "72be4687fe93d74883f5252dc4e232fe104fefe9c06c9883d4b1e6747cf10b3b"
+    },
+    {
       "path": "rivers.json",
       "bytes": 111371,
       "sha256": "9d80a4769696a6b82d21d147fdcf319a3652032a5b187295420cead1305e6d8e"
+    },
+    {
+      "path": "roads_ukr.json",
+      "bytes": 28716,
+      "sha256": "6c07ac852c4541384a08560fde9b4d2702735b1aac32b307cf3b26443fd0370e"
     }
   ],
-  "content_hash": "58629ab83a036836c85e5bca54969f04ed7bc04101bd61b5d352a1b51252ce8c"
+  "content_hash": "af6bbc552f06dd25d30b36141b2cf33288eca5f79d088c08c97017f4ff0778af"
 }

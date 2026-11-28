@@ -288,13 +288,22 @@ pub struct ViewState {
     pub view3d_rect: Option<Rect>,
     /// Fit the whole exercise on the next canvas frame (set on open).
     pub fit_pending: bool,
+    /// Canvas frames left in which a change of the canvas rectangle (the side panels and the 3D
+    /// pane are still settling) re-fits the road. Set by the first fit, cleared by any user
+    /// camera input; never re-arms by itself.
+    pub fit_settle_frames: u32,
+    /// The camera (centre, metres per point) the last fit produced: a settling re-fit happens only
+    /// while the camera still equals it, so a selection that moved the camera is never undone.
+    pub fit_camera: Option<([f64; 2], f64)>,
 }
 
 impl Default for ViewState {
     fn default() -> Self {
         Self {
             camera: Camera2d::default(),
-            orbit: OrbitCamera::default(),
+            // Close enough to read pylons and houses from the followed drone (the shared default
+            // is 400 m at -35 degrees).
+            orbit: OrbitCamera { distance_m: 220.0, elevation_deg: -25.0, ..OrbitCamera::default() },
             selection: None,
             layers: Layers::default(),
             mode: ViewMode::default(),
@@ -304,6 +313,8 @@ impl Default for ViewState {
             canvas_rect: None,
             view3d_rect: None,
             fit_pending: true,
+            fit_settle_frames: 0,
+            fit_camera: None,
         }
     }
 }

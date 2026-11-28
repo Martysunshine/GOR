@@ -119,6 +119,137 @@ pub fn demo_neighbourhood(revision: u64) -> SceneNeighbourhood {
     }
 }
 
+/// Samples per side of the showcase patch (128 cells = 2.048 km).
+pub const SHOWCASE_SIDE: u32 = 129;
+
+/// Height of the showcase terrain at exercise-wide metres: broad hills, a ridge and a valley.
+pub fn showcase_ground_m(x: f64, y: f64) -> f64 {
+    let g =
+        |cx: f64, cy: f64, s: f64| (-((x - cx).powi(2) + (y - cy).powi(2)) / (2.0 * s * s)).exp();
+    90.0 + 38.0 * (x / 330.0).sin() * (y / 400.0).cos()
+        + 14.0 * (x / 95.0 + 1.0).sin() * (y / 130.0).sin()
+        + 120.0 * g(1700.0, 1650.0, 330.0)
+        - 40.0 * g(700.0, 600.0, 300.0)
+}
+
+/// A 2 km showcase: a hill-and-valley patch with a line of seven pylons, a cluster of houses, a
+/// depot, a barrier, rubble, a fallen pylon, a road and the demo drone. For looking at, not for
+/// the exact-value tests.
+pub fn showcase_neighbourhood(revision: u64) -> SceneNeighbourhood {
+    let mut heights_q = Vec::with_capacity((SHOWCASE_SIDE * SHOWCASE_SIDE) as usize);
+    for j in 0..SHOWCASE_SIDE {
+        for i in 0..SHOWCASE_SIDE {
+            let (x, y) = (f64::from(i) * 16.0, f64::from(j) * 16.0);
+            heights_q.push((showcase_ground_m(x, y) * 10.0).round() as i16);
+        }
+    }
+    let at = |x: i64, y: i64| PointMm::new(x * 1000, y * 1000);
+    let mast = |h: i64| Shape::Mast {
+        height_mm: h,
+        radius_mm: 400,
+    };
+    let bx = |l: i64, w: i64, h: i64| Shape::Box {
+        length_mm: l,
+        width_mm: w,
+        height_mm: h,
+    };
+    let mut entities = Vec::new();
+    // Pylons along a straight line towards the north-east, arms across the line.
+    let (x0, y0, dx, dy) = (420i64, 520i64, 200i64, 100i64);
+    for k in 0..7 {
+        let mut e = entity(
+            &format!("pylon-{k}"),
+            EntityKind::UtilityTower,
+            at(x0 + k * dx, y0 + k * dy),
+            mast(32_000),
+            EntityStatus::Standing,
+        );
+        // Line direction atan2(100, 200) = 26.6 degrees; the arms run along local y.
+        e.yaw_mdeg = 26_565;
+        entities.push(e);
+    }
+    let mut fallen = entity(
+        "pylon-down",
+        EntityKind::UtilityTower,
+        at(x0 + 7 * dx, y0 + 7 * dy),
+        mast(32_000),
+        EntityStatus::Fallen,
+    );
+    fallen.yaw_mdeg = 20_000;
+    entities.push(fallen);
+    for (k, (x, y, yaw, l, w, h, kind)) in [
+        (900i64, 760i64, 15_000, 11_000, 8_000, 5_500, EntityKind::Building),
+        (935, 800, 100_000, 9_000, 7_000, 5_000, EntityKind::Building),
+        (880, 810, 70_000, 12_000, 8_500, 5_800, EntityKind::Building),
+        (960, 735, 30_000, 8_000, 6_500, 4_800, EntityKind::Building),
+        (1010, 790, 0, 20_000, 12_000, 6_500, EntityKind::Depot),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut e = entity(
+            &format!("house-{k}"),
+            kind,
+            at(x, y),
+            bx(l, w, h),
+            EntityStatus::Intact,
+        );
+        e.yaw_mdeg = yaw;
+        entities.push(e);
+    }
+    entities.push(entity(
+        "gate",
+        EntityKind::Barrier,
+        at(800, 700),
+        bx(6_000, 300, 1_200),
+        EntityStatus::Intact,
+    ));
+    entities.push(entity(
+        "rubble",
+        EntityKind::Debris,
+        at(1100, 900),
+        Shape::Pile {
+            radius_mm: 3_000,
+            height_mm: 1_600,
+        },
+        EntityStatus::Present,
+    ));
+    SceneNeighbourhood {
+        revision,
+        origin: at(1024, 1024),
+        cell_mm: CELL_MM,
+        z_quantum_mm: QUANTUM_MM,
+        z_min_mm: Z_MIN_MM,
+        z_max_mm: Z_MAX_MM,
+        terrain: HeightPatch {
+            origin: SampleIx::new(0, 0),
+            cols: SHOWCASE_SIDE,
+            rows: SHOWCASE_SIDE,
+            heights_q,
+        },
+        entities,
+        routes: vec![gor_core::scene3d::RoutePolyline {
+            id: "road".to_owned(),
+            points: [
+                (150, 250),
+                (600, 500),
+                (900, 700),
+                (1300, 900),
+                (1700, 1150),
+                (2000, 1500),
+            ]
+            .iter()
+            .map(|&(x, y)| at(x, y))
+            .collect(),
+            closed_spans: vec![(4, 5)],
+        }],
+        vehicles: vec![VehicleBody {
+            id: DRONE_ID.to_owned(),
+            motion: MotionKind::AerialWaypoints,
+        }],
+    }
+}
+
 /// A snapshot that places each `(id, position)` vehicle.
 pub fn snapshot_with(tick: u64, vehicles: &[(&str, PosMm)]) -> WorldSnapshot {
     WorldSnapshot {

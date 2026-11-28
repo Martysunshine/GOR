@@ -1,15 +1,22 @@
 //! The app's state machine, with no window in it.
 //!
 //! `AppCore` owns everything that matters: which screen is showing, the opened atlas, the
-//! exercise session (world + run controller + view state), and the 3D side. The egui shell
-//! (`gui.rs`) draws the current screen with `gor-ui`, hands every returned [`UiAction`] to
-//! [`AppCore::apply`] and calls [`AppCore::advance_frame`] once per frame. Because the whole
-//! machine runs without a window, the same code is tested here and driven by the self-test
-//! script in the real app.
+//! exercise session (the editable draft, the run, the comparison, the profile registry), the
+//! profile folder's [`Store`], and the 3D side. The egui shell (`gui.rs`) draws the current screen
+//! with `gor-ui`, hands every returned action to the matching `apply_*` method and calls
+//! [`AppCore::advance_frame`] once per frame. Because the whole machine runs without a window,
+//! the same code is tested here and driven by the self-test script in the real app.
+//!
+//! Inside an opened exercise there are five modes ([`Mode`]): **Edit** (the scenario editor over a
+//! `Draft`), **Profiles**, **Run setup**, **Run** (live run, then replay of the recording) and
+//! **Compare**. Each mode's logic lives in its own module ([`crate::edit`], [`crate::profile_mode`],
+//! [`crate::run_mode`], [`crate::compare_mode`]); this file holds the navigation and the playback
+//! wiring.
 //!
 //! **The UI never advances time itself.** Time moves only through `RunController`:
 //! `frame(ticks_per_frame)` once per frame while running, `step()` for Step, `reset()` for Reset.
-//! Playback speed only changes the number of ticks per frame.
+//! Playback speed only changes the number of ticks per frame. Replay of a finished run only moves
+//! the replay cursor over the recording; it never computes anything.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,10 +30,16 @@ use gor_core::snapshot::{Selection, WorldSnapshot};
 use gor_core::world::World;
 use gor_exercise::{ExercisePack, list_exercises};
 use gor_sim::RunController;
+use gor_store::{FaultInjector, Store};
+use gor_ui::run_ui::SavedRunEntry;
 use gor_ui::{AtlasState, ExerciseListEntry, ExerciseStatus, PlaybackStatus, ReliefCache, UiAction, ViewMode, ViewState};
 
+use crate::compare_mode::CompareSession;
+use crate::edit::EditSession;
 use crate::perf::{Measure, PerfRecorder};
-use crate::view3d::{ClientFactory, ThreeD};
+use crate::profile_mode::ProfilesSession;
+use crate::run_mode::{RunSession, SetupSession};
+use crate::view3d::{ClientFactory, FrameInputs, Outcome, ThreeD};
 
 /// Which screen is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +49,68 @@ pub enum Screen {
     Exercise,
     /// A pack could not be opened: names the asset and the remedy, with a Back button.
     Error,
+}
+
+/// What the opened exercise is showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// The scenario editor (Stage 2). The exercise opens here.
+    Edit,
+    /// Vehicle profiles (Stage 3).
+    Profiles,
+    /// Plan a run: vehicles, profiles, waypoints, outages.
+    RunSetup,
+    /// The live run, then the replay of its recording.
+    Run,
+    /// Compare two saved runs, and export / import / rerun a bundle (Stage 4).
+    Compare,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 5] = [Mode::Edit, Mode::Profiles, Mode::RunSetup, Mode::Run, Mode::Compare];
+
+    /// The button text of the mode bar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Edit => "Edit",
+            Mode::Profiles => "Profiles",
+            Mode::RunSetup => "Run setup",
+            Mode::Run => "Run",
+            Mode::Compare => "Compare",
+        }
+    }
+
+    /// The accessible name of the mode-bar button (and what scripts click).
+    pub fn button_name(self) -> String {
+        format!("Mode: {}", self.label())
+    }
+
+    /// A stable lowercase key (dump-state, scripts).
+    pub fn key(self) -> &'static str {
+        match self {
+            Mode::Edit => "edit",
+            Mode::Profiles => "profiles",
+            Mode::RunSetup => "run_setup",
+            Mode::Run => "run",
+            Mode::Compare => "compare",
+        }
+    }
+}
+
+/// One line the mode bar shows until it is replaced (a save result, a refused action ...).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+}
+
+impl Notice {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self { text: text.into(), error: false }
+    }
+    pub fn error(text: impl Into<String>) -> Self {
+        Self { text: text.into(), error: true }
+    }
 }
 
 /// What the error screen says. Built only from failures: nothing here is ever a panic.
@@ -78,17 +153,14 @@ pub struct AppConfig {
     pub profile_dir: Option<PathBuf>,
     /// `--no-3d`: 2D only; the worker is never started.
     pub no_3d: bool,
+    /// Stop saves on purpose (tests; `None` reads `GOR_FAULT` like every other front end).
+    pub faults: Option<FaultInjector>,
 }
 
-/// The default per-user data folder.
+/// The default per-user data folder (`GOR_HOME`, else `%APPDATA%\gor`, ...): the same rule as
+/// `gor-headless`, so both programs see the same revisions, profiles and runs.
 pub fn default_profile_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("APPDATA").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir).join("GOR");
-    }
-    if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir).join("gor");
-    }
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), |h| PathBuf::from(h).join(".local").join("share").join("gor"))
+    gor_cli::home::default_profile_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 /// The opened atlas and its view state. The pack is opened once and only read.
@@ -100,11 +172,26 @@ pub struct AtlasView {
 /// One opened exercise.
 pub struct ExerciseSession {
     pub id: ExerciseId,
+    /// The installed baseline: only ever read.
+    pub baseline: Arc<World>,
+    /// The world of the Edit-mode preview run (the Stage 1 demonstration on the baseline).
     pub world: Arc<World>,
+    /// The Edit-mode preview run. Real runs are made in [`Mode::Run`].
     pub controller: RunController,
     pub ticks_per_frame: u32,
     pub view: ViewState,
     pub relief: ReliefCache,
+    pub mode: Mode,
+    pub edit: EditSession,
+    pub profiles: ProfilesSession,
+    pub setup: SetupSession,
+    pub run: Option<RunSession>,
+    pub compare: CompareSession,
+    /// The "Open saved run" list of the Run screen.
+    pub saved_runs: Vec<SavedRunEntry>,
+    pub notice: Option<Notice>,
+    scene_key: (Mode, u64, u64),
+    scene_epoch: u64,
 }
 
 /// `PlaybackStatus` over the run controller.
@@ -135,10 +222,40 @@ impl PlaybackStatus for Playback<'_> {
 }
 
 impl ExerciseSession {
+    pub fn new(id: ExerciseId, baseline: Arc<World>, controller: RunController, view: ViewState) -> Self {
+        let mut session = Self {
+            id,
+            world: baseline.clone(),
+            edit: EditSession::new(&baseline),
+            baseline,
+            controller,
+            ticks_per_frame: 1,
+            view,
+            relief: ReliefCache::default(),
+            mode: Mode::Edit,
+            profiles: ProfilesSession::default(),
+            setup: SetupSession::default(),
+            run: None,
+            compare: CompareSession::default(),
+            saved_runs: Vec::new(),
+            notice: None,
+            scene_key: (Mode::Edit, 0, 0),
+            scene_epoch: 0,
+        };
+        // Start the 3D camera over the first vehicle (view state only).
+        if let Some(v) = session.snapshot().vehicles.first() {
+            session.view.orbit.lookat_m = [v.pos.x_mm as f64 / 1000.0, v.pos.y_mm as f64 / 1000.0, v.pos.z_mm as f64 / 1000.0];
+            session.view.orbit.distance_m = 220.0;
+        }
+        session
+    }
+
+    /// The Edit-mode preview run's snapshot.
     pub fn snapshot(&self) -> &WorldSnapshot {
         self.controller.engine().snapshot()
     }
 
+    /// The Edit-mode preview run's tick.
     pub fn tick(&self) -> u64 {
         self.controller.engine().tick()
     }
@@ -147,25 +264,116 @@ impl ExerciseSession {
         Playback { controller: &self.controller, ticks_per_frame: self.ticks_per_frame }
     }
 
-    /// Whether the run is advancing by itself (so the app must keep drawing frames).
+    /// Whether the Edit-mode preview run is advancing by itself.
     pub fn is_running(&self) -> bool {
         !self.controller.is_paused() && !self.controller.engine().is_finished()
+    }
+
+    /// The tick the active run is at: the live run's, or the preview's.
+    pub fn active_tick(&self) -> Option<u64> {
+        match self.mode {
+            Mode::Run => self.run.as_ref().map(RunSession::tick),
+            Mode::Edit => Some(self.tick()),
+            _ => None,
+        }
+    }
+
+    /// The world the current mode draws: the draft, the run's, the compared variant's.
+    pub fn displayed_world(&self) -> &World {
+        match self.mode {
+            Mode::Edit => self.edit.draft.current(),
+            Mode::Run => self.run.as_ref().map_or(&self.edit.open_world, |r| &r.world),
+            Mode::Compare => self.compare.loaded.as_ref().map_or(&self.edit.open_world, |l| &l.world),
+            Mode::Profiles | Mode::RunSetup => &self.edit.open_world,
+        }
+    }
+
+    /// The snapshot both views of the current mode show: the preview's in Edit mode, **the
+    /// recorded snapshot at the replay cursor** in Run mode, the variant's recorded snapshot in
+    /// Compare mode.
+    pub fn displayed_snapshot(&self) -> &WorldSnapshot {
+        match self.mode {
+            Mode::Run => self.run.as_ref().and_then(RunSession::snapshot).unwrap_or_else(|| self.snapshot()),
+            Mode::Compare => self.compare.recorded().unwrap_or_else(|| self.snapshot()),
+            _ => self.snapshot(),
+        }
     }
 
     /// Point the 3D camera at a vehicle (view state only; time is untouched).
     pub fn focus_3d_on(&mut self, selection: &Selection) {
         if let Selection::Vehicle(id) = selection
-            && let Some(v) = self.controller.engine().snapshot().vehicle(id)
+            && let Some(v) = self.displayed_snapshot().vehicle(id)
         {
-            self.view.orbit.lookat_m = [v.pos.x_mm as f64 / 1000.0, v.pos.y_mm as f64 / 1000.0, v.pos.z_mm as f64 / 1000.0];
+            let at = [v.pos.x_mm as f64 / 1000.0, v.pos.y_mm as f64 / 1000.0, v.pos.z_mm as f64 / 1000.0];
+            self.view.orbit.lookat_m = at;
+        }
+    }
+
+    /// A number that changes whenever the world the 3D view must show is another one or was
+    /// edited (so the worker gets a new scene).
+    pub fn scene_epoch(&mut self) -> u64 {
+        let key = (self.mode, self.edit.generation, self.run.as_ref().map_or(0, |r| r.generation));
+        if key != self.scene_key {
+            self.scene_key = key;
+            self.scene_epoch += 1;
+        }
+        self.scene_epoch
+    }
+
+    /// Whether the app must keep drawing frames because something advances by itself.
+    pub fn is_animating(&self) -> bool {
+        match self.mode {
+            Mode::Edit => self.is_running(),
+            Mode::Run => self.run.as_ref().is_some_and(RunSession::is_animating),
+            _ => false,
+        }
+    }
+
+    /// Switch mode. Relief textures belong to the world that was drawn, so they are rebuilt.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.relief.clear();
+            self.view.hover = None;
+        }
+    }
+
+    /// Playback buttons act on the run the current mode shows.
+    pub(crate) fn playback_action(&mut self, action: &UiAction) -> Result<(), String> {
+        match self.mode {
+            Mode::Run => {
+                if let Some(run) = &mut self.run {
+                    return run.playback_action(action);
+                }
+                Ok(())
+            }
+            Mode::Edit => {
+                match action {
+                    UiAction::Pause => self.controller.pause(),
+                    UiAction::Resume => self.controller.resume(),
+                    UiAction::Step => {
+                        self.controller.step();
+                    }
+                    UiAction::Reset => self.controller.reset().map_err(|e| e.to_string())?,
+                    _ => {}
+                }
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 }
 
+/// The asset root, if one was found.
+pub type AppAssets<'a> = Option<&'a AssetRoot>;
+
 /// The app.
 pub struct AppCore {
     pub config: AppConfig,
-    assets: Result<AssetRoot, String>,
+    pub(crate) assets: Result<AssetRoot, String>,
+    /// The profile folder (revisions, drafts, profiles, plans, runs). `Err` carries why it could
+    /// not be opened; the app stays up and says so wherever something needs it.
+    pub store: Result<Store, String>,
     pub exercises: Vec<ExerciseListEntry>,
     pub screen: Screen,
     pub error: Option<ErrorPanel>,
@@ -236,16 +444,32 @@ fn broken_entry(known: Option<(ExerciseId, String, gor_core::world::ExerciseKind
     }
 }
 
+/// Open the profile folder the way `gor-headless` does (and install the builtin profiles once).
+fn open_store(config: &AppConfig) -> Result<Store, String> {
+    let dir = gor_cli::home::resolve(config.profile_dir.as_deref())?;
+    let opened = match config.faults {
+        Some(faults) => Store::open_with(&dir, faults),
+        None => Store::open(&dir),
+    };
+    let store = opened.map_err(|e| format!("cannot open the profile directory {}: {}", dir.display(), gor_cli::home::store_message(&e)))?;
+    store
+        .install_builtin_profiles()
+        .map_err(|e| format!("cannot install the builtin profiles in {}: {}", dir.display(), gor_cli::home::store_message(&e)))?;
+    Ok(store)
+}
+
 impl AppCore {
     /// `factory` builds the 3D client the first time a 3D view is visible; it is ignored (and
     /// never called) with `--no-3d`.
     pub fn new(config: AppConfig, factory: ClientFactory) -> Self {
         let assets = AssetRoot::discover(config.assets.as_deref()).map_err(|e| e.to_string());
         let exercises = assets.as_ref().map(exercise_entries).unwrap_or_default();
+        let store = open_store(&config);
         let mut core = Self {
             three_d: ThreeD::new((!config.no_3d).then_some(factory)),
             config,
             assets: assets.clone(),
+            store,
             exercises,
             screen: Screen::Start,
             error: None,
@@ -260,6 +484,14 @@ impl AppCore {
                 message.split(" Remedy: ").next().unwrap_or(message).to_owned(),
                 message.split_once(" Remedy: ").map_or("Pass --assets <dir> or set GOR_ASSETS.", |(_, r)| r).to_owned(),
             ));
+        } else if let Err(message) = &core.store {
+            // The app stays up: browsing and the preview still work, saving says why it cannot.
+            let panel = ErrorPanel::other(
+                "The profile folder could not be opened",
+                message.split(". Remedy:").next().unwrap_or(message).to_owned(),
+                message.split_once("Remedy: ").map_or("Pass --profile-dir <dir> with a writable folder.", |(_, r)| r).to_owned(),
+            );
+            core.fail(panel);
         }
         core
     }
@@ -269,7 +501,7 @@ impl AppCore {
         self.assets.as_ref().ok()
     }
 
-    fn fail(&mut self, panel: ErrorPanel) {
+    pub(crate) fn fail(&mut self, panel: ErrorPanel) {
         self.error = Some(panel);
         self.screen = Screen::Error;
     }
@@ -277,25 +509,10 @@ impl AppCore {
     /// Apply one action from a screen, the 3D worker or a script.
     pub fn apply(&mut self, action: UiAction, now: Instant) {
         match action {
-            UiAction::Pause => {
-                if let Some(s) = &mut self.session {
-                    s.controller.pause();
-                }
-            }
-            UiAction::Resume => {
-                if let Some(s) = &mut self.session {
-                    s.controller.resume();
-                }
-            }
-            UiAction::Step => {
-                if let Some(s) = &mut self.session {
-                    s.controller.step();
-                }
-            }
-            UiAction::Reset => {
-                let failure = self.session.as_mut().and_then(|s| s.controller.reset().err());
+            UiAction::Pause | UiAction::Resume | UiAction::Step | UiAction::Reset => {
+                let failure = self.session.as_mut().and_then(|s| s.playback_action(&action).err());
                 if let Some(e) = failure {
-                    self.fail(ErrorPanel::other("The run could not be reset", e.to_string(), "Go back and open the exercise again."));
+                    self.fail(ErrorPanel::other("The run could not be reset", e, "Go back and open the exercise again."));
                 }
             }
             UiAction::SetTicksPerFrame(n) => {
@@ -362,8 +579,8 @@ impl AppCore {
         self.screen = Screen::Atlas;
     }
 
-    /// Open an exercise: verify and load its world, build the run (paused at tick 0) and a
-    /// fresh view with nothing selected.
+    /// Open an exercise: verify and load its world, build the preview run (paused at tick 0), the
+    /// editor on a clean draft of the baseline, and a fresh view with nothing selected.
     pub fn open_exercise(&mut self, id: &ExerciseId) {
         let dir = match &self.assets {
             Ok(a) => a.exercise_dir(id.as_str()),
@@ -389,20 +606,12 @@ impl AppCore {
         if self.config.no_3d {
             view.mode = ViewMode::TwoD;
         }
-        let mut session = ExerciseSession {
-            id: id.clone(),
-            world,
-            controller,
-            ticks_per_frame: 1,
-            view,
-            relief: ReliefCache::default(),
-        };
-        // Start the 3D camera over the first vehicle (view state only).
-        if let Some(v) = session.snapshot().vehicles.first() {
-            session.view.orbit.lookat_m = [v.pos.x_mm as f64 / 1000.0, v.pos.y_mm as f64 / 1000.0, v.pos.z_mm as f64 / 1000.0];
-            session.view.orbit.distance_m = 700.0;
-        }
+        let mut session = ExerciseSession::new(id.clone(), world, controller, view);
         session.relief.clear();
+        match &self.store {
+            Ok(store) => crate::edit::on_open(&mut session, store),
+            Err(why) => session.notice = Some(Notice::error(format!("Saving is not available: {why}"))),
+        }
         self.three_d.reset_for_new_exercise();
         self.session = Some(session);
         self.error = None;
@@ -410,24 +619,62 @@ impl AppCore {
     }
 
     /// One frame of simulation: while running, advance `ticks_per_frame` ticks through the
-    /// controller. Returns whether the app must keep drawing frames.
+    /// controller (Edit: the preview; Run: the live run) or move the replay cursor. Returns
+    /// whether the app must keep drawing frames.
     pub fn advance_frame(&mut self) -> bool {
         if self.screen != Screen::Exercise {
             return false;
         }
         let Some(s) = &mut self.session else { return false };
-        s.controller.frame(s.ticks_per_frame);
-        s.is_running()
+        let tpf = s.ticks_per_frame;
+        match s.mode {
+            Mode::Edit => {
+                s.controller.frame(tpf);
+                s.is_running()
+            }
+            Mode::Run => s.run.as_mut().is_some_and(|r| r.advance(tpf)),
+            _ => false,
+        }
     }
 
-    /// The tick of the open run, if any.
+    /// The tick of the active run (Edit: the preview; Run: the live run), if any.
     pub fn tick(&self) -> Option<u64> {
-        self.session.as_ref().map(ExerciseSession::tick)
+        self.session.as_ref().and_then(ExerciseSession::active_tick)
     }
 
-    /// Where the profile folder is (created only when something is written there).
+    /// The mode of the opened exercise, if one is open.
+    pub fn mode(&self) -> Option<Mode> {
+        self.session.as_ref().map(|s| s.mode)
+    }
+
+    /// Per frame, in Edit and Run mode: show the 3D worker the world and the snapshot of the mode
+    /// (the edited draft; the **recorded snapshot at the replay cursor**).
+    pub fn update_3d(&mut self, pixels_per_point: f32, now: Instant) -> Option<Outcome> {
+        if self.screen != Screen::Exercise {
+            return None;
+        }
+        let s = self.session.as_mut()?;
+        if !matches!(s.mode, Mode::Edit | Mode::Run) {
+            return None;
+        }
+        let epoch = s.scene_epoch();
+        let s = &*s;
+        Some(self.three_d.update(&FrameInputs {
+            world: s.displayed_world(),
+            snapshot: s.displayed_snapshot(),
+            view: &s.view,
+            pixels_per_point,
+            now,
+            world_epoch: epoch,
+        }))
+    }
+
+    /// Where the profile folder is (created when the store is opened).
     pub fn profile_dir(&self) -> PathBuf {
-        self.config.profile_dir.clone().unwrap_or_else(default_profile_dir)
+        match &self.store {
+            Ok(store) => store.root().to_path_buf(),
+            Err(_) => self.config.profile_dir.clone().unwrap_or_else(default_profile_dir),
+        }
     }
 
     /// Where a file named `name` goes when the user gave no explicit path.
@@ -463,12 +710,35 @@ mod tests {
         Box::new(move || Box::new(FakeClient::new(log.clone())) as Box<dyn View3dClient>)
     }
 
-    fn core_with(config: AppConfig) -> (AppCore, Arc<Mutex<FakeLog>>) {
-        let log = Arc::new(Mutex::new(FakeLog::default()));
-        (AppCore::new(config, factory(&log)), log)
+    /// An app over its own temporary profile folder (a test never touches the user's).
+    struct Env {
+        core: AppCore,
+        _tmp: Option<tempfile::TempDir>,
     }
 
-    fn core() -> (AppCore, Arc<Mutex<FakeLog>>) {
+    impl std::ops::Deref for Env {
+        type Target = AppCore;
+        fn deref(&self) -> &AppCore {
+            &self.core
+        }
+    }
+
+    impl std::ops::DerefMut for Env {
+        fn deref_mut(&mut self) -> &mut AppCore {
+            &mut self.core
+        }
+    }
+
+    fn core_with(mut config: AppConfig) -> (Env, Arc<Mutex<FakeLog>>) {
+        let log = Arc::new(Mutex::new(FakeLog::default()));
+        let tmp = config.profile_dir.is_none().then(|| tempfile::tempdir().unwrap());
+        if let Some(t) = &tmp {
+            config.profile_dir = Some(t.path().to_path_buf());
+        }
+        (Env { core: AppCore::new(config, factory(&log)), _tmp: tmp }, log)
+    }
+
+    fn core() -> (Env, Arc<Mutex<FakeLog>>) {
         core_with(AppConfig::default())
     }
 
@@ -738,7 +1008,8 @@ mod tests {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Box::new(FakeClient::new(log.clone()))
         });
-        let mut core = AppCore::new(AppConfig { no_3d: true, ..Default::default() }, factory);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut core = AppCore::new(AppConfig { no_3d: true, profile_dir: Some(tmp.path().to_path_buf()), ..Default::default() }, factory);
         open_ridge_road(&mut core);
         let s = core.session.as_mut().unwrap();
         assert_eq!(s.view.mode, ViewMode::TwoD, "2D only by default");
@@ -753,6 +1024,7 @@ mod tests {
                 view: &s.view,
                 pixels_per_point: 1.0,
                 now: Instant::now(),
+                world_epoch: 0,
             });
         }
         core.apply(UiAction::Retry3d, Instant::now());

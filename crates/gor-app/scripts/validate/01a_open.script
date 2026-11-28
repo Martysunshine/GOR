@@ -1,0 +1,20 @@
+# Validation 1a: the real Ukraine pack in the start screen, then opened. Captures + state dumps.
+wait 0.5
+expect-json store.ok true
+expect-text "Open Ridge Road"
+expect-text "Open Fastiv power line"
+expect-text "Real terrain"
+expect-no-text "Fictional exercise in local metres" 
+capture 01a-start.png
+click-label "Open the regional atlas"
+wait-text "Back" 30
+capture 01a-atlas.png
+click-label "Back"
+click-label-contains "Open Fastiv power line"
+wait-text "Tick 0 /" 60
+expect-no-text "Fictional exercise"
+expect-text "Indicative simulation"
+set-view 2d
+wait 1
+capture 01a-2d.png
+dump-state 01a-state.json

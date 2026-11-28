@@ -1,0 +1,128 @@
+{
+  "assets": [
+    {
+      "bytes": 4210,
+      "path": "ATTRIBUTION.md",
+      "sha256": "607773d17fd6db6a6734394bd3dcc9d699c452000b2ae570e154836339a06c37"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0000.i16le",
+      "sha256": "e103d33c6d163af83ef31e589fa0f2bef771f3f46374edd9d9ba9b84257f5f1b"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0001.i16le",
+      "sha256": "fa04c39280547c02472b47bdf40a36ff37d056c1e92567a8d66afe15e52db79e"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0002.i16le",
+      "sha256": "30b864d87ee5313496b8633bd2f87b48ad0daba4c5c159ff32466b0b0afe7cd6"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0000.i16le",
+      "sha256": "a9126759cc1a24a200717ca2a896ae8e467d22022b33e1e8ababfb959a1cc931"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0001.i16le",
+      "sha256": "74a5ea139e5e1ce12deac192471ca6937cb30ed6f23e16798720fae9be42d114"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0002.i16le",
+      "sha256": "515632d396481e86f761ae191d83d088308041b7200d62ee5257f56a2fe3936f"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0000.i16le",
+      "sha256": "4e6d30a66a84a48aa8cc187c217b02503f61beed41e0534d7e744aaf8b312fcf"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0001.i16le",
+      "sha256": "b2c1afe6c3f5de5dcc43897c319013f58c7de3280b28f39281547ec551ef3768"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0002.i16le",
+      "sha256": "5a9b3c85c1be3e85b95e1d133e4358c1f1606a0c1d5be84e795223fb058c1368"
+    },
+    {
+      "bytes": 477981,
+      "path": "world.json",
+      "sha256": "48d5f16141ad27f58fe90d0b56edf29e783cf2e9835b1c6c4adb56886e57610a"
+    }
+  ],
+  "chunk_spec": {
+    "cell_mm": 30000,
+    "cells_per_side": 64,
+    "z_max_mm": 3000000,
+    "z_min_mm": -100000,
+    "z_quantum_mm": 100
+  },
+  "chunks": [
+    {
+      "cx": 0,
+      "cy": 0
+    },
+    {
+      "cx": 0,
+      "cy": 1
+    },
+    {
+      "cx": 0,
+      "cy": 2
+    },
+    {
+      "cx": 1,
+      "cy": 0
+    },
+    {
+      "cx": 1,
+      "cy": 1
+    },
+    {
+      "cx": 1,
+      "cy": 2
+    },
+    {
+      "cx": 2,
+      "cy": 0
+    },
+    {
+      "cx": 2,
+      "cy": 1
+    },
+    {
+      "cx": 2,
+      "cy": 2
+    }
+  ],
+  "content_hash": "bafcf96b3912382927d52798aa5f5d8ae4f09ccc56406dc17bdc3b3eb812abd4",
+  "coordinate_precision_mm": 1,
+  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route. A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning.",
+  "exercise_id": "ukraine-fastiv-power",
+  "frame": "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse Mercator (PROJ: +proj=tmerc +lat_0=50.0520000 +lon_0=29.8770000 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs) with its origin at lon 29.8770000, lat 50.0520000 (WGS84 degrees) at local (0,0); sample (i,j) is at x = i*30 m, y = j*30 m; terrain heights are bilinear samples of GLO-30 at the sample's longitude/latitude.",
+  "generator": "tools/area-prep/prepare_area.py v1",
+  "geo_source": {
+    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0)",
+    "buildings_source": "OpenStreetMap contributors, ODbL 1.0, extract retrieved 2026-11-28 (OSM data as of 2026-11-28T19:30:33Z)",
+    "east_e7": 299575129,
+    "elevation_source": "Copernicus DEM GLO-30 (COP-DEM_GLO-30, 1 arc-second posts, about 30 m; digital surface model incl. vegetation and buildings; AWS Open Data bucket copernicus-dem-30m; tiles Copernicus_DSM_COG_10_N50_00_E029_00_DEM)",
+    "north_e7": 501037844,
+    "origin_lat_e7": 500520000,
+    "origin_lon_e7": 298770000,
+    "retrieved": "2026-11-28",
+    "south_e7": 500519721,
+    "west_e7": 298770000
+  },
+  "kind": "real_terrain",
+  "pack_type": "exercise",
+  "pack_version": "2026.11.28",
+  "route_length_tolerance_um": 1000,
+  "schema_version": 1,
+  "title": "Fastiv power line (Ukraine, real terrain)"
+}

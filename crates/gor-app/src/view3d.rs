@@ -130,6 +130,9 @@ pub struct FrameInputs<'a> {
     pub view: &'a ViewState,
     pub pixels_per_point: f32,
     pub now: Instant,
+    /// Changes whenever the world being shown is another one or was edited: the scene around
+    /// the camera is then cut again and sent to the worker (`LoadScene` with a new revision).
+    pub world_epoch: u64,
 }
 
 /// What [`ThreeD::update`] asks the host to do.
@@ -155,6 +158,8 @@ pub struct ThreeD {
     new_image: Option<ColorImage>,
     scene: Option<Arc<SceneNeighbourhood>>,
     scene_centre: Option<PointMm>,
+    /// The `world_epoch` the scene was cut for.
+    world_epoch: u64,
     next_revision: u64,
     last_key: Option<RenderKey>,
     generation: u64,
@@ -178,6 +183,7 @@ impl ThreeD {
             new_image: None,
             scene: None,
             scene_centre: None,
+            world_epoch: 0,
             next_revision: 1,
             last_key: None,
             generation: 0,
@@ -336,6 +342,12 @@ impl ThreeD {
         self.ensure_client();
         if matches!(self.panel.status, View3dStatus::Unavailable { .. }) {
             return out;
+        }
+        if inp.world_epoch != self.world_epoch {
+            // Another world (an edit, a reopened revision, a run): cut the scene again.
+            self.world_epoch = inp.world_epoch;
+            self.scene = None;
+            self.scene_centre = None;
         }
 
         // The layout of the 3D area is known only after the panel has been drawn once.
@@ -546,7 +558,7 @@ mod tests {
     }
 
     fn step(t: &mut ThreeD, f: &Fixture, v: &ViewState, now: Instant) -> Outcome {
-        t.update(&FrameInputs { world: &f.world, snapshot: f.engine.snapshot(), view: v, pixels_per_point: 1.0, now })
+        t.update(&FrameInputs { world: &f.world, snapshot: f.engine.snapshot(), view: v, pixels_per_point: 1.0, now, world_epoch: 0 })
     }
 
     #[test]

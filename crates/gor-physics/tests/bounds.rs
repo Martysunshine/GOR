@@ -94,11 +94,11 @@ fn scene_cost_scales_with_the_neighbourhood_not_the_world() {
         (small.hfield_rows, small.hfield_cols, small.hfield_samples),
         (65, 65, 4_225)
     );
-    assert!(small.n_geoms <= 120, "geoms {}", small.n_geoms);
+    assert!(small.n_geoms <= 200, "geoms {}", small.n_geoms);
     assert!(small.n_bodies <= 40, "bodies {}", small.n_bodies);
     assert!(small.entity_count <= 30, "entities {}", small.entity_count);
     assert_eq!(small.vehicle_count, 2);
-    // About 490 KB of every model is the two generated textures (sky and ground checker); the rest grows with the scene.
+    // About 490 KB of every model is the two textures (sky and the baked ground colours); the rest grows with the scene. Entities carry decorative geoms (pylon lattices, roofs, rubble).
     assert!(
         small.mjmodel_bytes <= 650_000,
         "bytes {}",
@@ -116,13 +116,13 @@ fn scene_cost_scales_with_the_neighbourhood_not_the_world() {
             && large.hfield_samples <= 16 * small.hfield_samples
     );
     assert!(
-        large.n_geoms > small.n_geoms && large.n_geoms <= 600,
+        large.n_geoms > small.n_geoms && large.n_geoms <= 2_000,
         "geoms {}",
         large.n_geoms
     );
     assert!(large.entity_count > small.entity_count && large.entity_count <= 220);
     assert!(
-        large.mjmodel_bytes > small.mjmodel_bytes && large.mjmodel_bytes <= 1_300_000,
+        large.mjmodel_bytes > small.mjmodel_bytes && large.mjmodel_bytes <= 5_000_000,
         "bytes {}",
         large.mjmodel_bytes
     );
@@ -209,7 +209,7 @@ fn an_eighty_kilometre_road_never_becomes_one_scene() {
     println!("jump to 0, 40 and 80 km: {:?}", stats);
     for s in &stats {
         assert_eq!(s.hfield_samples, 65 * 65);
-        assert!(s.n_geoms <= 120 && s.mjmodel_bytes <= 650_000, "{s:?}");
+        assert!(s.n_geoms <= 200 && s.mjmodel_bytes <= 650_000, "{s:?}");
     }
 
     // The closure at 40 km is drawn red, the open road is not.
@@ -684,7 +684,8 @@ fn bad_entities_vehicles_and_routes_are_named() {
         polyline("s", &[], vec![]),
     ];
     let scene = PhysicsScene::build(&n).unwrap();
-    assert_eq!(scene.stats().n_geoms, 1 + 1, "terrain and the house");
+    // The terrain, the house's collision box, its stone skirt and two roof slabs.
+    assert_eq!(scene.stats().n_geoms, 1 + 1 + 3, "terrain and the dressed house");
 
     // Options.
     let bad = SceneOptions {

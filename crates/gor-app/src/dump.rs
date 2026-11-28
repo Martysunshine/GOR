@@ -14,10 +14,10 @@
 
 use gor_core::scene3d::Scene3dFrame;
 use gor_core::snapshot::WorldSnapshot;
-use gor_ui::View3dStatus;
+use gor_ui::{PlaybackStatus, View3dStatus};
 use serde_json::{Value, json};
 
-use crate::app_core::{AppCore, Screen};
+use crate::app_core::{AppCore, ExerciseSession, Mode, Screen};
 use crate::script::NodeInfo;
 
 /// The most the 3D read-back may differ from the snapshot, per axis, millimetres (decision D-16).
@@ -119,18 +119,190 @@ fn inspector_position(nodes: &[NodeInfo]) -> Value {
     }
 }
 
+/// A value of the dump as text, by dotted path (`run.finished`, `edit.history.0`): strings as they
+/// are, numbers and booleans as written, anything else as compact JSON.
+pub fn json_text(json: &Value, path: &str) -> Option<String> {
+    let mut at = json;
+    for part in path.split('.') {
+        at = match at {
+            Value::Object(map) => map.get(part)?,
+            Value::Array(items) => items.get(part.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(match at {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
+fn names<T: ToString>(items: impl IntoIterator<Item = T>) -> Vec<String> {
+    items.into_iter().map(|i| i.to_string()).collect()
+}
+
+/// The state of the editor: what is open, what changed, what the world looks like.
+fn edit_json(s: &ExerciseSession) -> Value {
+    let e = &s.edit;
+    let world = e.draft.current();
+    let fallen: Vec<String> =
+        world.entities.values().filter(|x| x.status == gor_core::entity::EntityStatus::Fallen).map(|x| x.id.to_string()).collect();
+    let debris = world.entities.values().filter(|x| x.kind == gor_core::entity::EntityKind::Debris).count();
+    let changed: Vec<Value> = e
+        .changes
+        .entities
+        .iter()
+        .map(|c| json!({ "id": c.entity_id.as_str(), "kind": c.kind.label(), "entity_kind": c.entity_kind.key() }))
+        .collect();
+    json!({
+        "revision_id": e.open_id.as_ref().map(ToString::to_string),
+        "revision_label": e.parent_label(),
+        "dirty": e.dirty,
+        "command_count": e.draft.command_count(),
+        "can_undo": e.draft.can_undo(),
+        "can_redo": e.draft.can_redo(),
+        "state_hash": e.state_hash(),
+        "history": names(e.history.iter().map(|h| h.summary.as_str())),
+        "changes": e.changes.summary_lines(),
+        "changed_entities": changed,
+        "terrain_changed": e.changes.terrain.is_some(),
+        "closed_segments": names(world.closed_segments.iter()),
+        "fallen": fallen,
+        "has_vy_vacant_house": world.entities.contains_key(&gor_core::ids::EntityId::new("vy-vacant-house").expect("valid id")),
+        "debris_count": debris,
+        "entity_count": world.entities.len(),
+        "revisions": e.rows.iter().map(|r| json!({
+            "id": r.id.as_str(), "label": r.label, "commands": r.command_count, "is_head": r.is_head,
+        })).collect::<Vec<_>>(),
+        "save_dialog_open": e.st.save_open,
+        "errors": e.st.errors.iter().map(|f| format!("{}: {}", f.field, f.message)).collect::<Vec<_>>(),
+        "tool": e.st.tool.label(),
+        "journal_commands": e.journal.as_ref().map(gor_store::DraftJournal::len),
+        "recover_offer": e.recover.as_ref().map(|r| json!({ "draft": r.draft_id, "commands": r.commands })),
+        "branch_offer": e.branch.as_ref().map(|b| b.message.clone()),
+    })
+}
+
+fn profiles_json(s: &ExerciseSession) -> Value {
+    let p = &s.profiles;
+    let latest: serde_json::Map<String, Value> = p
+        .registry
+        .ids()
+        .filter_map(|id| {
+            let v = p.registry.latest(id)?;
+            Some((
+                id.to_string(),
+                json!({
+                    "version": v.version,
+                    "versions": p.registry.versions(id).len(),
+                    "hash": v.hash,
+                    "name": v.profile.display_name,
+                    "on_service_outage": v.profile.on_service_outage.key(),
+                }),
+            ))
+        })
+        .collect();
+    json!({
+        "ids": names(p.registry.ids()),
+        "latest": latest,
+        "drafts": p.drafts.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+        "feedback": p.feedback.as_ref().map(gor_ui::run_ui::ProfileFeedback::text),
+    })
+}
+
+fn run_json(s: &ExerciseSession) -> Value {
+    let Some(r) = &s.run else { return Value::Null };
+    let (manifest, final_tick) = match (&r.data, &r.controller) {
+        (Some(d), _) => (Some(&d.record.manifest), d.record.states.len().saturating_sub(1) as u64),
+        (None, Some(c)) => (Some(c.engine().manifest()), c.engine().tick()),
+        (None, None) => (None, 0),
+    };
+    let summary = r.data.as_ref().map(|d| &d.record.summary);
+    let event_count = match (&r.data, &r.controller) {
+        (Some(d), _) => d.record.events.len(),
+        (None, Some(c)) => c.engine().events().events().len(),
+        (None, None) => 0,
+    };
+    json!({
+        "live": r.is_live(),
+        "finished": r.data.is_some(),
+        "paused": r.controller.as_ref().map(gor_sim::RunController::is_paused),
+        "tick": r.tick(),
+        "final_tick": final_tick,
+        "cursor_tick": r.cursor.tick,
+        "replaying": r.cursor.playing,
+        "revision": r.revision_label,
+        "world_revision_id": r.world.exercise.revision_id.as_ref().map(ToString::to_string),
+        "plan_id": manifest.map(|m| m.plan.plan_id.to_string()),
+        "title": manifest.map(|m| m.plan.title.clone()),
+        "manifest_hash": manifest.map(gor_sim::RunManifest::manifest_hash),
+        "event_digest": summary.map(|x| x.event_digest.clone()),
+        "event_count": event_count,
+        "outage_ticks": summary.map(|x| x.outage_ticks),
+        "comparable": summary.map(|x| x.comparable),
+        "saved_as": r.saved_as.as_ref().map(ToString::to_string),
+        "manifest_path": r.manifest_path.as_ref().map(|p| p.display().to_string()),
+        "vehicles": summary.map(|x| x.vehicles.iter().map(|v| json!({
+            "id": v.vehicle_id.as_str(),
+            "completed_stops": names(v.completed_stops.iter()),
+            "assigned_stops": names(v.assigned_stops.iter()),
+            "first_blocked_tick": v.first_blocked.as_ref().map(|b| b.tick),
+            "first_blocked_segment": v.first_blocked.as_ref().map(|b| b.segment_id.to_string()),
+            "captured": v.captured, "delivered": v.delivered, "delayed": v.delayed, "overflow": v.overflow, "undelivered": v.undelivered,
+        })).collect::<Vec<_>>()),
+    })
+}
+
+fn compare_json(s: &ExerciseSession) -> Value {
+    use gor_ui::compare_ui::{ExportOutcome, ImportOutcome, RerunOutcome, cause_rows};
+    let c = &s.compare;
+    let loaded = c.loaded.as_ref();
+    json!({
+        "choices": c.choices.len(),
+        "baseline": c.baseline.as_ref().map(ToString::to_string),
+        "variant": c.variant.as_ref().map(ToString::to_string),
+        "locked": c.state.locked,
+        "cursor_tick": c.cursor_tick,
+        "summary": loaded.map(|l| l.comparison.summary_lines()),
+        "matched": loaded.map(|l| l.comparison.is_matched()),
+        "comparable": loaded.map(|l| l.comparison.is_comparable()),
+        "causes": loaded.map(|l| cause_rows(&l.comparison).iter().map(|r| format!("{}: {}", r.title, r.cause)).collect::<Vec<_>>()),
+        "answers": loaded.map(|l| l.answers.text_lines()),
+        "evidence": c.evidence.as_ref().map(|e| json!({ "cursor_tick": e.cursor_tick, "events": e.event_seqs.len(), "description": e.description })),
+        "export": c.export.as_ref().map(|e| match e {
+            ExportOutcome::Done(r) => json!({ "ok": true, "path": r.path, "bytes": r.bytes, "sha256": r.sha256 }),
+            ExportOutcome::Failed(m) => json!({ "ok": false, "message": m }),
+        }),
+        "import": c.import.as_ref().map(|i| match i {
+            ImportOutcome::Imported(x) => json!({ "ok": true, "runs": x.runs, "revisions": x.revisions, "profiles": x.profiles, "assets": x.asset_count }),
+            ImportOutcome::Failed(f) => json!({ "ok": false, "asset": f.asset, "message": f.message }),
+        }),
+        "rerun": c.rerun.as_ref().map(|r| match r {
+            RerunOutcome::Reproduced { event_digest } => json!({ "outcome": "Reproduced", "event_digest": event_digest }),
+            RerunOutcome::NotReproduced { what_differs } => json!({ "outcome": "NotReproduced", "what_differs": what_differs }),
+            RerunOutcome::NotAttempted { reason } => json!({ "outcome": "NotAttempted", "reason": reason }),
+        }),
+        "report_path": c.report_path.as_ref().map(|p| p.display().to_string()),
+    })
+}
+
 /// The JSON `dump-state` writes.
 pub fn dump_state(core: &AppCore, nodes: &[NodeInfo]) -> Value {
+    let store = match &core.store {
+        Ok(st) => json!({ "ok": true, "dir": st.root().display().to_string() }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    };
     let Some(s) = core.session.as_ref().filter(|_| core.screen == Screen::Exercise) else {
         return json!({
             "screen": screen_name(core.screen),
+            "mode": null,
             "tick": null,
+            "store": store,
             "error": core.error.as_ref().map(|e| json!({
                 "title": e.title, "asset": e.asset, "message": e.message, "remedy": e.remedy,
             })),
         });
     };
-    let snapshot = s.snapshot();
+    let snapshot = s.displayed_snapshot();
     let panel = &core.three_d.panel;
     let m = three_d_matches(snapshot, panel.frame.as_ref());
     let (reason, remedy) = match &panel.status {
@@ -139,8 +311,9 @@ pub fn dump_state(core: &AppCore, nodes: &[NodeInfo]) -> Value {
     };
     json!({
         "screen": screen_name(core.screen),
+        "mode": s.mode.key(),
         "tick": snapshot.tick,
-        "paused": s.controller.is_paused(),
+        "paused": match (s.mode, &s.run) { (Mode::Run, Some(r)) => r.playback(1).is_paused(), _ => s.controller.is_paused() },
         "ticks_per_frame": s.ticks_per_frame,
         "view_mode": s.view.mode.label(),
         "selection": s.view.selection.as_ref().map(gor_core::snapshot::Selection::key),
@@ -163,6 +336,18 @@ pub fn dump_state(core: &AppCore, nodes: &[NodeInfo]) -> Value {
             "max_delta_mm": m.max_delta_mm,
             "note": m.note,
         },
+        "notice": s.notice.as_ref().map(|n| json!({ "text": n.text, "error": n.error })),
+        "store": store,
+        "baseline_base_hash": s.baseline.exercise.base_hash,
+        "edit": edit_json(s),
+        "profiles": profiles_json(s),
+        "setup": {
+            "vehicles": s.setup.state.vehicles.len(),
+            "outages": s.setup.state.outages.len(),
+            "plan_errors": s.setup.plan_errors.iter().map(|e| format!("{}: {}", e.field, e.message)).collect::<Vec<_>>(),
+        },
+        "run": run_json(s),
+        "compare": compare_json(s),
     })
 }
 
@@ -220,7 +405,7 @@ mod tests {
 
     #[test]
     fn the_inspector_position_is_read_from_the_labels() {
-        let node = |t: &str| NodeInfo { label: None, value: Some(t.to_owned()), bounds: None, disabled: false, clickable: false };
+        let node = |t: &str| NodeInfo { id: egui::accesskit::NodeId(0), role: egui::accesskit::Role::Label, label: None, value: Some(t.to_owned()), bounds: None, disabled: false, clickable: false };
         let nodes = vec![node("Tick 1 / 900"), node("x 29647.192 m"), node("y 17976.818 m"), node("z 224.000 m"), node("3D view: x 29647.192 m y 17976.818 m z 224.000 m (\u{394} 0 mm)")];
         let v = inspector_position(&nodes);
         assert_eq!(v["inspector_mm"], json!({"x_mm": 29_647_192, "y_mm": 17_976_818, "z_mm": 224_000}));

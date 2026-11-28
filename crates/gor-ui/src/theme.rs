@@ -60,15 +60,18 @@ pub const BANNER_BG: Color32 = Color32::from_rgb(0x2b, 0x25, 0x16);
 /// Text of the scope banner (soft amber, high contrast on [`BANNER_BG`]).
 pub const BANNER_TEXT: Color32 = Color32::from_rgb(0xf0, 0xd9, 0xa0);
 
+/// Decorative conductor line between consecutive utility towers.
+pub const POWER_LINE: Color32 = Color32::from_rgba_premultiplied(0xd8, 0xdc, 0xe0, 0xb0);
+
 /// Hypsometric ramp for the terrain tint, from the pack's `z_min` (0.0) to
 /// `z_max` (1.0). Muted so markers stay readable on top.
 pub const TERRAIN_RAMP: [(f32, Color32); 6] = [
-    (0.00, Color32::from_rgb(0x2b, 0x4a, 0x5c)), // lowest: blue-grey
-    (0.08, Color32::from_rgb(0x3d, 0x5e, 0x45)), // low valley: deep green
-    (0.20, Color32::from_rgb(0x6b, 0x7d, 0x4f)), // plains: olive
-    (0.40, Color32::from_rgb(0x9c, 0x8c, 0x62)), // hills: khaki
-    (0.70, Color32::from_rgb(0x8a, 0x72, 0x5c)), // high ground: brown
-    (1.00, Color32::from_rgb(0xe6, 0xe2, 0xda)), // highest: pale stone
+    (0.00, Color32::from_rgb(0x3a, 0x6a, 0x7c)), // lowest: blue-green
+    (0.08, Color32::from_rgb(0x4c, 0x86, 0x4c)), // low valley: green
+    (0.20, Color32::from_rgb(0x84, 0xa0, 0x5a)), // plains: light olive
+    (0.40, Color32::from_rgb(0xc2, 0xb2, 0x76)), // hills: sand
+    (0.70, Color32::from_rgb(0xa2, 0x82, 0x66)), // high ground: brown
+    (1.00, Color32::from_rgb(0xf4, 0xf0, 0xe8)), // highest: pale stone
 ];
 
 /// Terrain tint for a normalised height `t` (clamped to `0..=1`).

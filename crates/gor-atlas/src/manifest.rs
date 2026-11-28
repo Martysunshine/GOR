@@ -25,6 +25,9 @@ pub struct AtlasManifest {
     pub bounds: Bounds,
     pub boundary_convention: BoundaryConvention,
     pub relief: ReliefSpec,
+    /// The finer Ukraine-only relief, when the pack has one (absent in older packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relief_detail: Option<ReliefDetailSpec>,
     pub layers: Vec<LayerSpec>,
     pub sources: Vec<SourceSpec>,
     /// Every downloaded input, for provenance. Not read at run time.
@@ -109,6 +112,39 @@ pub struct ReliefSpec {
     pub tiles_expected: u32,
     pub tiles_present: u32,
     pub tiles_missing: Vec<String>,
+}
+
+/// The Ukraine detail relief: a finer grid over a sub-box of the pack, with its own
+/// bounds, mask and label. Same sample and mask conventions as [`ReliefSpec`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReliefDetailSpec {
+    /// `cols × rows` int16 LE metres, row 0 = north.
+    pub asset: String,
+    /// `cols × rows` bytes; same bits as [`ReliefSpec::mask_asset`].
+    pub mask_asset: String,
+    pub cols: u32,
+    pub rows: u32,
+    /// Cell size in arc-seconds (both axes).
+    pub cell_arcsec: u32,
+    /// Extent of this grid; it lies inside the pack's [`AtlasManifest::bounds`].
+    pub bounds: Bounds,
+    /// Always `"north_to_south"`.
+    pub row_order: String,
+    /// Always `"int16_le"`.
+    pub sample_type: String,
+    pub unit: String,
+    pub nodata: i32,
+    pub mask_bits: BTreeMap<String, String>,
+    pub product: String,
+    pub kind: String,
+    pub native_sampling: String,
+    pub release: String,
+    pub acquisition: String,
+    /// How the cells were made from the source, if stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resampling: Option<String>,
+    /// The acquisition/version label shown with this relief.
+    pub label: String,
 }
 
 /// Geometry of a vector layer.

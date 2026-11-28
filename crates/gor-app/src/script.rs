@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{ColorImage, Event, Modifiers, PointerButton, Pos2, Rect};
+use egui::{ColorImage, Event, Key, Modifiers, PointerButton, Pos2, Rect};
 use gor_core::snapshot::Selection;
 use gor_ui::{UiAction, View3dStatus, ViewMode};
 
@@ -26,6 +26,9 @@ use crate::perf::Measure;
 /// One accessible widget of the last frame (a button, a label, a text field ...).
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeInfo {
+    /// The widget's AccessKit node (what a `ScrollIntoView` request names).
+    pub id: egui::accesskit::NodeId,
+    pub role: egui::accesskit::Role,
     pub label: Option<String>,
     pub value: Option<String>,
     /// Points, as egui lays them out.
@@ -40,6 +43,12 @@ impl NodeInfo {
         self.label.as_deref() == Some(text) || self.value.as_deref() == Some(text)
     }
 
+    /// Whether the node's name or text contains `text` (same as [`NodeInfo::contains`], named for
+    /// the script command).
+    pub fn has_text(&self, text: &str) -> bool {
+        self.contains(text)
+    }
+
     /// Whether the node's name or text contains `text`.
     pub fn contains(&self, text: &str) -> bool {
         self.label.as_deref().is_some_and(|l| l.contains(text)) || self.value.as_deref().is_some_and(|v| v.contains(text))
@@ -51,7 +60,9 @@ pub fn nodes_from_update(update: &egui::accesskit::TreeUpdate) -> Vec<NodeInfo> 
     update
         .nodes
         .iter()
-        .map(|(_, node)| NodeInfo {
+        .map(|(id, node)| NodeInfo {
+            id: *id,
+            role: node.role(),
             label: node.label().map(str::to_owned),
             value: node.value().map(str::to_owned),
             bounds: node.bounds().map(|b| {
@@ -95,7 +106,32 @@ pub enum Command {
     Expect3d(Expect3d),
     DumpState(String),
     JumpKm(String),
+    /// Click the first widget whose name or text contains the text (a list entry whose label is
+    /// long, such as a saved run).
+    ClickLabelContains(String),
+    /// Click a text field by its name, select what it holds and type the text.
+    TypeLabel(String, String),
+    /// Centre the 2D map on a point and click it with the pointer.
+    ClickMap(MapTarget),
+    /// Drag from a map target by (dx, dy) metres with the primary button (the Move tool).
+    DragMap(MapTarget, f64, f64),
+    /// Read a value of the `dump-state` JSON (`edit.dirty`, `run.finished`, ...). Equal, or (with
+    /// `contains`) containing, the text; polled for up to 3 s.
+    ExpectJson { path: String, value: String, contains: bool },
+    /// Wait for a `dump-state` value (default 30 s).
+    WaitJson { path: String, value: String, secs: f64 },
     Exit,
+}
+
+/// A point of the map a script clicks on, in exercise metres.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MapTarget {
+    Xy { x_m: f64, y_m: f64 },
+    /// An object of the displayed world (and an offset in metres).
+    Entity { id: String, dx_m: f64, dy_m: f64 },
+    Landmark { id: String, dx_m: f64, dy_m: f64 },
+    /// A distance along the first route, in km (and an offset in metres).
+    Km { km: String, dx_m: f64, dy_m: f64 },
 }
 
 /// A line that cannot be understood.
@@ -155,6 +191,10 @@ fn seconds(word: &str) -> Result<f64, String> {
         .ok()
         .filter(|s| s.is_finite() && *s >= 0.0 && *s <= 3600.0)
         .ok_or_else(|| format!("'{word}' is not a number of seconds (0 to 3600)"))
+}
+
+fn metres(word: &str) -> Result<f64, String> {
+    word.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("'{word}' is not a number of metres"))
 }
 
 fn file_name(word: &str, ext: &str) -> Result<String, String> {
@@ -253,6 +293,52 @@ fn parse_line(words: &[String]) -> Result<Command, String> {
             gor_ui::exercise_screen::parse_jump_km(&args[0]).map_err(|e| format!("'{}': {e}", args[0]))?;
             Command::JumpKm(args[0].clone())
         }
+        "click-label-contains" => {
+            argc(1)?;
+            Command::ClickLabelContains(args[0].clone())
+        }
+        "type-label" => {
+            argc(2)?;
+            Command::TypeLabel(args[0].clone(), args[1].clone())
+        }
+        "click-map" => {
+            argc(2)?;
+            Command::ClickMap(MapTarget::Xy { x_m: metres(&args[0])?, y_m: metres(&args[1])? })
+        }
+        "click-map-entity" | "click-map-landmark" | "click-map-km" => {
+            if args.is_empty() || args.len() == 2 || args.len() > 3 {
+                return Err(format!("'{name}' takes an id and optionally an offset dx dy in metres"));
+            }
+            let (dx_m, dy_m) = if args.len() == 3 { (metres(&args[1])?, metres(&args[2])?) } else { (0.0, 0.0) };
+            let id = args[0].clone();
+            Command::ClickMap(match name.as_str() {
+                "click-map-entity" => MapTarget::Entity { id, dx_m, dy_m },
+                "click-map-landmark" => MapTarget::Landmark { id, dx_m, dy_m },
+                _ => {
+                    gor_ui::exercise_screen::parse_jump_km(&id).map_err(|e| format!("'{id}': {e}"))?;
+                    MapTarget::Km { km: id, dx_m, dy_m }
+                }
+            })
+        }
+        "drag-map-entity" | "drag-map-xy" => {
+            argc(3)?;
+            let target = if name == "drag-map-entity" {
+                MapTarget::Entity { id: args[0].clone(), dx_m: 0.0, dy_m: 0.0 }
+            } else {
+                return Err("'drag-map-xy' is not supported; use drag-map-entity <id> <dx> <dy>".into());
+            };
+            Command::DragMap(target, metres(&args[1])?, metres(&args[2])?)
+        }
+        "expect-json" | "expect-json-has" => {
+            argc(2)?;
+            Command::ExpectJson { path: args[0].clone(), value: args[1].clone(), contains: name == "expect-json-has" }
+        }
+        "wait-json" => {
+            if args.len() < 2 || args.len() > 3 {
+                return Err("'wait-json' takes a path, a value and an optional number of seconds".into());
+            }
+            Command::WaitJson { path: args[0].clone(), value: args[1].clone(), secs: if args.len() == 3 { seconds(&args[2])? } else { 30.0 } }
+        }
         "exit" => {
             argc(0)?;
             Command::Exit
@@ -293,6 +379,8 @@ pub trait ScriptHost {
     fn inject(&mut self, event: Event);
     fn request_screenshot(&mut self);
     fn take_screenshot(&mut self) -> Option<Arc<ColorImage>>;
+    /// Ask egui (through AccessKit) to scroll the widget into view, as a screen reader would.
+    fn scroll_into_view(&mut self, node: egui::accesskit::NodeId);
 }
 
 /// Frames to let the screens settle after each command.
@@ -306,13 +394,26 @@ const SHOT_WAIT: Duration = Duration::from_secs(10);
 
 enum Active {
     Wait { until: Instant },
-    Click { label: String, since: Instant, stage: ClickStage },
+    /// `contains`: the label only has to be part of the widget's name. `then_type`: type this text
+    /// into the field once it has the focus.
+    Click { label: String, contains: bool, since: Instant, stage: ClickStage, then_type: Option<(String, u32)> },
+    /// Typing into the focused field: frames to wait first, then select all and type.
+    Typing { label: String, text: String, tries: u32, wait: u32 },
+    /// Check that the field now holds the text; if not, click it and type again.
+    VerifyType { label: String, text: String, tries: u32, wait: u32 },
+    /// Centre the map on the target, then click it.
+    MapClick { target: MapTarget, since: Instant, wait: u32, placed: bool },
+    MapDrag { target: MapTarget, dx: f64, dy: f64, since: Instant, wait: u32, placed: bool },
+    /// A drag in progress: hover, press, move in steps, release.
+    Drag { from: Pos2, to: Pos2, step: u32 },
     Shot { name: String, since: Instant, asked: bool },
     Poll { since: Instant, limit: Duration, check: Check, fail_text: String },
 }
 
 enum ClickStage {
     Locate,
+    /// A `ScrollIntoView` request was sent; wait this many frames, then locate again.
+    Scrolled(egui::accesskit::NodeId, u32),
     /// Pointer moved; wait this many frames so egui has hit-tested the widget, then press.
     Hover(Pos2, u32),
     Press(Pos2),
@@ -327,6 +428,7 @@ enum Check {
     TickAtLeast(u64),
     Settled3d,
     Expect3d(Expect3d),
+    Json { path: String, value: String, contains: bool },
 }
 
 /// Runs a parsed script one step per frame.
@@ -397,7 +499,21 @@ impl ScriptRunner {
         let poll = |check, limit, fail_text: String| Some(Active::Poll { since: now, limit, check, fail_text });
         match cmd {
             Command::Wait(s) => Some(Active::Wait { until: now + Duration::from_secs_f64(s) }),
-            Command::ClickLabel(label) => Some(Active::Click { label, since: now, stage: ClickStage::Locate }),
+            Command::ClickLabel(label) => Some(Active::Click { label, contains: false, since: now, stage: ClickStage::Locate, then_type: None }),
+            Command::ClickLabelContains(label) => Some(Active::Click { label, contains: true, since: now, stage: ClickStage::Locate, then_type: None }),
+            Command::TypeLabel(label, text) => {
+                Some(Active::Click { label, contains: false, since: now, stage: ClickStage::Locate, then_type: Some((text, 3)) })
+            }
+            Command::ClickMap(target) => Some(Active::MapClick { target, since: now, wait: 0, placed: false }),
+            Command::DragMap(target, dx, dy) => Some(Active::MapDrag { target, dx, dy, since: now, wait: 0, placed: false }),
+            Command::ExpectJson { path, value, contains } => {
+                let fail_text = format!("{path} is not {}\"{value}\"", if contains { "containing " } else { "" });
+                poll(Check::Json { path, value, contains }, EXPECT_WAIT, fail_text)
+            }
+            Command::WaitJson { path, value, secs } => {
+                let fail_text = format!("{path} did not become \"{value}\"");
+                poll(Check::Json { path, value, contains: false }, Duration::from_secs_f64(secs), fail_text)
+            }
             Command::Select(selection) => {
                 host.core().apply(UiAction::Select(selection), now);
                 None
@@ -452,38 +568,188 @@ impl ScriptRunner {
             Active::Wait { until } => {
                 if now >= until { Poll::Done } else { Poll::Pending(Active::Wait { until }) }
             }
-            Active::Click { label, since, stage } => match stage {
+            Active::Click { label, contains, since, stage, then_type } => match stage {
                 ClickStage::Locate => {
                     let nodes = host.nodes();
                     let found = nodes
                         .iter()
-                        .filter(|n| n.is_named(&label) && n.bounds.is_some())
-                        .max_by_key(|n| (n.clickable, !n.disabled));
+                        .filter(|n| (if contains { n.contains(&label) } else { n.is_named(&label) }) && n.bounds.is_some())
+                        // Typing wants the text field, not the label that carries the same name.
+                        .filter(|n| then_type.is_none() || matches!(n.role, egui::accesskit::Role::TextInput | egui::accesskit::Role::MultilineTextInput))
+                        .max_by_key(|n| (!matches!(n.role, egui::accesskit::Role::Label | egui::accesskit::Role::GenericContainer | egui::accesskit::Role::Unknown), n.clickable, !n.disabled));
                     match found {
                         Some(n) if n.disabled => Poll::Failed(format!("the widget \"{label}\" is disabled")),
                         Some(n) => {
-                            let centre = n.bounds.map_or(Pos2::ZERO, |b| b.center());
-                            host.inject(Event::PointerMoved(centre));
-                            Poll::Pending(Active::Click { label, since, stage: ClickStage::Hover(centre, 2) })
+                            eprintln!("[script] clicking {:?} role {:?} clickable {} at {:?} (of {} matches)", n.label.as_deref().or(n.value.as_deref()), n.role, n.clickable, n.bounds, nodes.iter().filter(|m| m.is_named(&label) || (contains && m.contains(&label))).count());
+                            // Bring it into view first: it may be inside a scroll area, out of sight.
+                            host.scroll_into_view(n.id);
+                            Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Scrolled(n.id, 3), then_type })
                         }
                         None if now.saturating_duration_since(since) > CLICK_WAIT => {
                             Poll::Failed(format!("no widget labelled \"{label}\" appeared within {} s", CLICK_WAIT.as_secs()))
                         }
-                        None => Poll::Pending(Active::Click { label, since, stage: ClickStage::Locate }),
+                        None => Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Locate, then_type }),
                     }
                 }
-                ClickStage::Hover(pos, 0) => Poll::Pending(Active::Click { label, since, stage: ClickStage::Press(pos) }),
-                ClickStage::Hover(pos, n) => Poll::Pending(Active::Click { label, since, stage: ClickStage::Hover(pos, n - 1) }),
+                ClickStage::Scrolled(id, 0) => {
+                    let nodes = host.nodes();
+                    match nodes.iter().find(|n| n.id == id && n.bounds.is_some()) {
+                        Some(n) if n.disabled => Poll::Failed(format!("the widget \"{label}\" is disabled")),
+                        Some(n) => {
+                            let centre = n.bounds.map_or(Pos2::ZERO, |b| b.center());
+                            host.inject(Event::PointerMoved(centre));
+                            Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Hover(centre, 2), then_type })
+                        }
+                        None => Poll::Failed(format!("the widget \"{label}\" disappeared while it was brought into view")),
+                    }
+                }
+                ClickStage::Scrolled(id, n) => {
+                    Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Scrolled(id, n - 1), then_type })
+                }
+                ClickStage::Hover(pos, 0) => Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Press(pos), then_type }),
+                ClickStage::Hover(pos, n) => {
+                    Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Hover(pos, n - 1), then_type })
+                }
                 ClickStage::Press(pos) => {
                     host.inject(Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-                    Poll::Pending(Active::Click { label, since, stage: ClickStage::Held(pos, 2) })
+                    Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Held(pos, 2), then_type })
                 }
                 ClickStage::Held(pos, 0) => {
                     host.inject(Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-                    Poll::Done
+                    match then_type {
+                        Some((text, tries)) => Poll::Pending(Active::Typing { label, text, tries, wait: 3 }),
+                        None => Poll::Done,
+                    }
                 }
-                ClickStage::Held(pos, n) => Poll::Pending(Active::Click { label, since, stage: ClickStage::Held(pos, n - 1) }),
+                ClickStage::Held(pos, n) => {
+                    Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Held(pos, n - 1), then_type })
+                }
             },
+            Active::VerifyType { label, text, tries, wait } => {
+                if wait > 0 {
+                    return Poll::Pending(Active::VerifyType { label, text, tries, wait: wait - 1 });
+                }
+                let nodes = host.nodes();
+                let held = nodes.iter().find(|n| n.label.as_deref() == Some(label.as_str()) && matches!(n.role, egui::accesskit::Role::TextInput | egui::accesskit::Role::MultilineTextInput)).and_then(|n| n.value.clone());
+                if held.as_deref() == Some(text.as_str()) {
+                    Poll::Done
+                } else if tries > 1 {
+                    eprintln!("[script] typing into {label:?} left {held:?}; trying again ({tries} left)");
+                    Poll::Pending(Active::Click {
+                        label,
+                        contains: false,
+                        since: now,
+                        stage: ClickStage::Locate,
+                        then_type: Some((text, tries - 1)),
+                    })
+                } else {
+                    Poll::Failed(format!("typing \"{text}\" into \"{label}\" left {held:?}"))
+                }
+            }
+            Active::Typing { label, text, tries, wait } => {
+                if wait > 0 {
+                    return Poll::Pending(Active::Typing { label, text, tries, wait: wait - 1 });
+                }
+                // Select everything in the focused field, then replace it.
+                let key = |k: Key, pressed: bool, modifiers: Modifiers| Event::Key { key: k, physical_key: Some(k), pressed, repeat: false, modifiers };
+                host.inject(key(Key::A, true, Modifiers::COMMAND));
+                host.inject(key(Key::A, false, Modifiers::COMMAND));
+                if text.is_empty() {
+                    host.inject(key(Key::Backspace, true, Modifiers::NONE));
+                    host.inject(key(Key::Backspace, false, Modifiers::NONE));
+                } else {
+                    host.inject(Event::Text(text.clone()));
+                }
+                Poll::Pending(Active::VerifyType { label, text, tries, wait: 4 })
+            }
+            Active::MapClick { target, since, wait, placed } => {
+                let core = host.core();
+                let Some(s) = &mut core.session else { return Poll::Failed("click-map needs an open exercise".into()) };
+                if !placed {
+                    let Some((x_m, y_m)) = map_point(s.displayed_world(), &target) else {
+                        return Poll::Failed(format!("{target:?} is not in the displayed world"));
+                    };
+                    s.view.fit_pending = false;
+                    s.view.camera.centre_on(x_m, y_m);
+                    if s.view.camera.m_per_pt > 1.0 {
+                        s.view.camera.m_per_pt = 1.0;
+                    }
+                    return Poll::Pending(Active::MapClick { target, since, wait: 4, placed: true });
+                }
+                if wait > 0 {
+                    return Poll::Pending(Active::MapClick { target, since, wait: wait - 1, placed });
+                }
+                let Some(rect) = s.view.canvas_rect else {
+                    return if now.saturating_duration_since(since) > CLICK_WAIT {
+                        Poll::Failed("the 2D map is not on screen".into())
+                    } else {
+                        Poll::Pending(Active::MapClick { target, since, wait: 0, placed })
+                    };
+                };
+                let Some((x_m, y_m)) = map_point(s.displayed_world(), &target) else { return Poll::Failed("the target vanished".into()) };
+                let pos = s.view.camera.to_screen(rect, x_m, y_m);
+                if !rect.contains(pos) {
+                    return Poll::Failed(format!("{target:?} is at {pos:?}, outside the map {rect:?}"));
+                }
+                host.inject(Event::PointerMoved(pos));
+                Poll::Pending(Active::Click {
+                    label: "(map)".into(),
+                    contains: false,
+                    since,
+                    stage: ClickStage::Hover(pos, 2),
+                    then_type: None,
+                })
+            }
+            Active::MapDrag { target, dx, dy, since, wait, placed } => {
+                let core = host.core();
+                let Some(s) = &mut core.session else { return Poll::Failed("drag-map needs an open exercise".into()) };
+                if !placed {
+                    let Some((x_m, y_m)) = map_point(s.displayed_world(), &target) else {
+                        return Poll::Failed(format!("{target:?} is not in the displayed world"));
+                    };
+                    s.view.fit_pending = false;
+                    s.view.camera.centre_on(x_m, y_m);
+                    if s.view.camera.m_per_pt > 1.0 {
+                        s.view.camera.m_per_pt = 1.0;
+                    }
+                    return Poll::Pending(Active::MapDrag { target, dx, dy, since, wait: 4, placed: true });
+                }
+                if wait > 0 {
+                    return Poll::Pending(Active::MapDrag { target, dx, dy, since, wait: wait - 1, placed });
+                }
+                let Some(rect) = s.view.canvas_rect else {
+                    return if now.saturating_duration_since(since) > CLICK_WAIT {
+                        Poll::Failed("the 2D map is not on screen".into())
+                    } else {
+                        Poll::Pending(Active::MapDrag { target, dx, dy, since, wait: 0, placed })
+                    };
+                };
+                let Some((x_m, y_m)) = map_point(s.displayed_world(), &target) else { return Poll::Failed("the target vanished".into()) };
+                let from = s.view.camera.to_screen(rect, x_m, y_m);
+                let to = s.view.camera.to_screen(rect, x_m + dx, y_m + dy);
+                if !rect.contains(from) || !rect.contains(to) {
+                    return Poll::Failed(format!("drag {from:?} -> {to:?} leaves the map {rect:?}"));
+                }
+                host.inject(Event::PointerMoved(from));
+                Poll::Pending(Active::Drag { from, to, step: 0 })
+            }
+            Active::Drag { from, to, step } => {
+                const MOVES: u32 = 8;
+                match step {
+                    0..=2 => {}
+                    3 => host.inject(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }),
+                    4..=11 => {
+                        let t = (step - 3) as f32 / MOVES as f32;
+                        host.inject(Event::PointerMoved(from + (to - from) * t));
+                    }
+                    12 => {}
+                    _ => {
+                        host.inject(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                        return Poll::Done;
+                    }
+                }
+                Poll::Pending(Active::Drag { from, to, step: step + 1 })
+            }
             Active::Shot { name, since, asked } => {
                 if !asked {
                     host.request_screenshot();
@@ -507,7 +773,7 @@ impl ScriptRunner {
                 }
             }
             Active::Poll { since, limit, check, fail_text } => {
-                let nodes = if matches!(check, Check::Text(_) | Check::NoText(_)) { host.nodes() } else { Vec::new() };
+                let nodes = if matches!(check, Check::Text(_) | Check::NoText(_) | Check::Json { .. }) { host.nodes() } else { Vec::new() };
                 let (ok, detail) = evaluate(&check, host.core(), &nodes);
                 if ok {
                     Poll::Done
@@ -537,6 +803,13 @@ fn evaluate(check: &Check, core: &mut AppCore, nodes: &[NodeInfo]) -> (bool, Str
             (tick == Some(*n), format!("the run is at {}", tick.map_or("no run".to_owned(), |t| format!("tick {t}"))))
         }
         Check::TickAtLeast(n) => (core.tick().is_some_and(|t| t >= *n), format!("the run is at {:?}", core.tick())),
+        Check::Json { path, value, contains } => {
+            let json = dump::dump_state(core, nodes);
+            match dump::json_text(&json, path) {
+                Some(found) => ((if *contains { found.contains(value.as_str()) } else { found == *value }), format!("it is {}", clip(&found))),
+                None => (false, format!("{path} is not in the state dump")),
+            }
+        }
         Check::Settled3d => {
             let Some(s) = &core.session else { return (false, "no exercise is open".into()) };
             if !s.view.mode.shows_3d() {
@@ -546,7 +819,7 @@ fn evaluate(check: &Check, core: &mut AppCore, nodes: &[NodeInfo]) -> (bool, Str
             match &p.status {
                 View3dStatus::Unavailable { .. } => (true, String::new()),
                 View3dStatus::Ready => {
-                    let current = p.frame.as_ref().is_some_and(|f| f.tick == s.tick() && f.snapshot_digest == s.snapshot().digest());
+                    let current = p.frame.as_ref().is_some_and(|f| Some(f.tick) == s.active_tick() && f.snapshot_digest == s.displayed_snapshot().digest());
                     (current && p.image.is_some(), "waiting for a picture of the current tick".into())
                 }
                 View3dStatus::Starting => (false, "the 3D worker is starting".into()),
@@ -559,10 +832,41 @@ fn evaluate(check: &Check, core: &mut AppCore, nodes: &[NodeInfo]) -> (bool, Str
                 Expect3d::Unavailable => (matches!(p.status, View3dStatus::Unavailable { .. }), format!("status is {}", dump::status_name(&p.status))),
                 Expect3d::Ready => (matches!(p.status, View3dStatus::Ready) && p.frame.is_some(), format!("status is {}", dump::status_name(&p.status))),
                 Expect3d::Match => {
-                    let m = dump::three_d_matches(s.snapshot(), p.frame.as_ref());
+                    let m = dump::three_d_matches(s.displayed_snapshot(), p.frame.as_ref());
                     (m.matches, m.note)
                 }
             }
+        }
+    }
+}
+
+/// The first 120 characters of a value, for a failure message.
+fn clip(text: &str) -> String {
+    let mut out: String = text.chars().take(120).collect();
+    if text.chars().count() > 120 {
+        out.push_str("...");
+    }
+    format!("\"{out}\"")
+}
+
+/// The map point (exercise metres) a script target names, in the displayed world.
+fn map_point(world: &gor_core::world::World, target: &MapTarget) -> Option<(f64, f64)> {
+    use gor_core::ids::{EntityId, LandmarkId};
+    let mm = |x: i64, y: i64, dx: f64, dy: f64| (x as f64 / 1000.0 + dx, y as f64 / 1000.0 + dy);
+    match target {
+        MapTarget::Xy { x_m, y_m } => Some((*x_m, *y_m)),
+        MapTarget::Entity { id, dx_m, dy_m } => {
+            let p = world.entity_pos(&EntityId::new(id).ok()?)?;
+            Some(mm(p.x_mm, p.y_mm, *dx_m, *dy_m))
+        }
+        MapTarget::Landmark { id, dx_m, dy_m } => {
+            let p = world.landmark_pos(&LandmarkId::new(id).ok()?)?;
+            Some(mm(p.x_mm, p.y_mm, *dx_m, *dy_m))
+        }
+        MapTarget::Km { km, dx_m, dy_m } => {
+            let um = gor_ui::exercise_screen::parse_jump_km(km).ok()?;
+            let p = world.routes.values().next()?.point_at(um);
+            Some(mm(p.x_mm, p.y_mm, *dx_m, *dy_m))
         }
     }
 }
@@ -598,6 +902,15 @@ mod tests {
         let steps = parse_script(text).expect("the shipped script is valid");
         assert!(steps.iter().any(|(_, c)| matches!(c, Command::ClickLabel(l) if l == "Open Ridge Road")));
         assert!(steps.iter().any(|(_, c)| matches!(c, Command::ExpectTick(1))));
+        assert!(matches!(steps.last(), Some((_, Command::Exit))));
+    }
+
+    #[test]
+    fn the_full_story_script_parses() {
+        let steps = parse_script(include_str!("../scripts/full_story.script")).expect("the shipped script is valid");
+        assert!(steps.iter().any(|(_, c)| matches!(c, Command::TypeLabel(l, t) if l == "Revision label" && t == "After storm")));
+        assert!(steps.iter().any(|(_, c)| matches!(c, Command::ClickMap(MapTarget::Km { km, .. }) if km == "41.5")));
+        assert!(steps.iter().any(|(_, c)| matches!(c, Command::ExpectJson { value, .. } if value == "Reproduced")));
         assert!(matches!(steps.last(), Some((_, Command::Exit))));
     }
 
@@ -668,6 +981,8 @@ exit
         }
         fn node(label: &str, x: f32) -> NodeInfo {
             NodeInfo {
+                id: egui::accesskit::NodeId(x as u64),
+                role: egui::accesskit::Role::Button,
                 label: Some(label.to_owned()),
                 value: None,
                 bounds: Some(Rect::from_min_max(Pos2::new(x, 10.0), Pos2::new(x + 100.0, 30.0))),
@@ -697,6 +1012,7 @@ exit
         fn take_screenshot(&mut self) -> Option<Arc<ColorImage>> {
             self.shot.take()
         }
+        fn scroll_into_view(&mut self, _node: egui::accesskit::NodeId) {}
     }
 
     fn run(text: &str, host: &mut FakeHost, dir: &Path) -> ScriptRunner {
@@ -764,7 +1080,7 @@ exit
     fn expect_text_waits_for_the_screen_then_fails_if_it_never_shows() {
         let tmp = tempfile::tempdir().unwrap();
         let mut host = FakeHost::new();
-        host.nodes = vec![NodeInfo { label: None, value: Some("x 29647.192 m".into()), bounds: None, disabled: false, clickable: false }];
+        host.nodes = vec![NodeInfo { id: egui::accesskit::NodeId(0), role: egui::accesskit::Role::Label, label: None, value: Some("x 29647.192 m".into()), bounds: None, disabled: false, clickable: false }];
         let runner = run("expect-text \"x 29647.192 m\"\nexpect-text \"x 1.000 m\"\nexpect-no-text \"x 1.000 m\"\nexit\n", &mut host, tmp.path());
         assert_eq!(runner.failures.len(), 1, "{:?}", runner.failures);
         assert!(runner.failures[0].starts_with("script:2:") && runner.failures[0].contains("x 1.000 m"));

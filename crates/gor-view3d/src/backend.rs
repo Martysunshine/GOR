@@ -188,6 +188,16 @@ impl Renderer {
         Ok(())
     }
 
+    /// Re-uploads one texture after its pixels changed (the terrain colour map).
+    pub fn upload_texture(&mut self, model: &MjModel, texture: usize) -> Result<(), String> {
+        let s = self.gl_scene.as_ref().ok_or("no scene is loaded")?;
+        s.context
+            .upload_texture(model, texture)
+            .map_err(|e| format!("upload_texture: {e}"))?;
+        sys::gl_finish();
+        Ok(())
+    }
+
     fn ensure_offscreen(&mut self, size: (u32, u32)) {
         let Some(s) = self.gl_scene.as_mut() else {
             return;
@@ -238,6 +248,7 @@ impl Renderer {
         let t = Instant::now();
         s.scene
             .update(data, &self.option, &MjvPerturb::default(), &mut camera);
+        apply_atmosphere(&mut s.scene);
         if let Some(body) = highlight_body {
             highlight(&mut s.scene, data.model(), body);
         }
@@ -312,6 +323,14 @@ impl Renderer {
         Ok(s.scene
             .find_selection(data, &self.option, aspect, norm_x, 1.0 - norm_y_top))
     }
+}
+
+/// Distance fog and haze fade the far ground into the horizon (the model carries the distances and
+/// colours); the sun's shadow map and the skybox are left as the model asks.
+fn apply_atmosphere(scene: &mut MjvScene) {
+    let flags = scene.flags_mut();
+    flags[MjtRndFlag::mjRND_FOG as usize] = 1;
+    flags[MjtRndFlag::mjRND_HAZE as usize] = 1;
 }
 
 /// Mixes the selected body's colours towards amber and makes them glow a little, in the scene's

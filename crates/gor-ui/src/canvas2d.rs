@@ -18,14 +18,19 @@ use crate::pick::{DEFAULT_PICK_RADIUS_PT, entity_footprint_m, pick_2d};
 use crate::relief::{self, ReliefCache};
 use crate::theme;
 use crate::view::{Camera2d, HoverReadout, ViewState, route_bounds_m};
+use std::cell::RefCell;
+
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gor_core::entity::{EntityStatus, Shape as EntityShape};
+use gor_core::entity::{EntityKind, EntityStatus, Shape as EntityShape};
 use gor_core::geom::PointMm;
 use gor_core::snapshot::{MotionKind, Selection, VehicleMode, VehicleState, WorldSnapshot};
 use gor_core::world::World;
 
 /// Accessible name of the canvas widget.
 pub const CANVAS_LABEL: &str = "2D map";
+
+/// Frames after the first fit during which a resized canvas is fitted again.
+const SETTLE_FRAMES: u32 = 600;
 
 const MICROMETRES_PER_KM: i64 = 1_000_000_000;
 
@@ -84,6 +89,17 @@ struct Draw<'a> {
     rect: Rect,
     vmin: [f64; 2],
     vmax: [f64; 2],
+    /// Labels queued this frame; placed by priority in [`Draw::flush_labels`] so none overlap.
+    labels: RefCell<Vec<PendingLabel>>,
+}
+
+struct PendingLabel {
+    priority: u8,
+    pos: Pos2,
+    anchor: Align2,
+    text: String,
+    size: f32,
+    color: Color32,
 }
 
 impl Draw<'_> {
@@ -101,11 +117,27 @@ impl Draw<'_> {
     fn margin(&self, pt: f32) -> f64 {
         f64::from(pt) * self.cam.m_per_pt
     }
-    /// Text with a dark halo so it reads on any relief.
-    fn label(&self, pos: Pos2, anchor: Align2, text: &str, size: f32, color: Color32) {
-        let font = FontId::proportional(size);
-        self.painter.text(pos + vec2(1.0, 1.0), anchor, text, font.clone(), theme::MARKER_OUTLINE);
-        self.painter.text(pos, anchor, text, font, color);
+    /// Queue a text with a dark halo; lower `priority` wins when two labels would overlap.
+    fn label(&self, priority: u8, pos: Pos2, anchor: Align2, text: &str, size: f32, color: Color32) {
+        self.labels.borrow_mut().push(PendingLabel { priority, pos, anchor, text: text.to_owned(), size, color });
+    }
+    /// Draw the queued labels, most important first, skipping any that would overlap one already placed.
+    fn flush_labels(&self) {
+        let mut queue = std::mem::take(&mut *self.labels.borrow_mut());
+        queue.sort_by_key(|l| l.priority);
+        let mut placed: Vec<Rect> = Vec::new();
+        let clip = self.rect.expand(40.0);
+        for l in queue {
+            let font = FontId::proportional(l.size);
+            let galley = self.painter.layout_no_wrap(l.text.clone(), font.clone(), l.color);
+            let r = l.anchor.anchor_size(l.pos, galley.size()).expand(2.0);
+            if !clip.intersects(r) || placed.iter().any(|p| p.intersects(r)) {
+                continue;
+            }
+            placed.push(r);
+            self.painter.text(l.pos + vec2(1.0, 1.0), l.anchor, &l.text, font.clone(), theme::MARKER_OUTLINE);
+            self.painter.text(l.pos, l.anchor, &l.text, font, l.color);
+        }
     }
     /// Text in a translucent box.
     fn boxed(&self, pos: Pos2, anchor: Align2, text: String, color: Color32) -> Rect {
@@ -130,13 +162,32 @@ pub fn canvas_2d(
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.make_persistent_id("gor.canvas2d");
     let response = ui.interact(rect, id, Sense::click_and_drag()).accessible_name(CANVAS_LABEL);
+    // The first frames of a screen are laid out before the side panels and the 3D pane settle
+    // (Split mode most of all). Fit once the canvas has had the same rectangle two frames in a
+    // row, then keep following the rectangle while it settles (a bounded number of frames), until
+    // the user touches the camera.
+    let rect_changed = view.canvas_rect != Some(rect);
+    let had_rect = view.canvas_rect.is_some();
     view.canvas_rect = Some(rect);
-    if view.fit_pending {
+    if view.fit_pending && had_rect && !rect_changed {
         fit_world(view, world);
         view.fit_pending = false;
+        view.fit_settle_frames = SETTLE_FRAMES;
+        view.fit_camera = Some((view.camera.centre_m, view.camera.m_per_pt));
+    } else if view.fit_pending {
+        ui.ctx().request_repaint();
+    } else if view.fit_settle_frames > 0 {
+        view.fit_settle_frames -= 1;
+        if rect_changed && view.fit_camera == Some((view.camera.centre_m, view.camera.m_per_pt)) {
+            fit_world(view, world);
+            view.fit_camera = Some((view.camera.centre_m, view.camera.m_per_pt));
+        }
     }
 
     // --- input (camera changes are view state only) ---
+    if response.dragged() || response.clicked() || response.double_clicked() {
+        view.fit_settle_frames = 0;
+    }
     if response.dragged() {
         view.camera.pan(response.drag_delta());
     }
@@ -146,6 +197,7 @@ pub fn canvas_2d(
         if (factor - 1.0).abs() > 1e-6
             && let Some(hp) = response.hover_pos()
         {
+            view.fit_settle_frames = 0;
             view.camera.zoom_about(rect, hp, factor);
             ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
         }
@@ -170,7 +222,7 @@ pub fn canvas_2d(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS_BG);
     let (vmin, vmax) = view.camera.visible_world_rect(rect);
-    let d = Draw { painter: &painter, cam: view.camera, rect, vmin, vmax };
+    let d = Draw { painter: &painter, cam: view.camera, rect, vmin, vmax, labels: RefCell::new(Vec::new()) };
     let layers = view.layers;
     let sel = view.selection.as_ref();
 
@@ -203,6 +255,7 @@ pub fn canvas_2d(
     if layers.vehicles {
         draw_vehicles(&d, world, snapshot, sel, layers.labels);
     }
+    d.flush_labels();
     draw_scale_bar(&d);
     draw_north_arrow(&d);
     if let Some(h) = view.hover {
@@ -336,7 +389,7 @@ fn draw_km_markers(d: &Draw<'_>, world: &World) {
             if let Some(step) = label_step
                 && k % step == 0
             {
-                d.label(s + normal * 10.0, Align2::CENTER_CENTER, &format!("{k} km"), 11.0, theme::KM_MARKER);
+                d.label(5, s + normal * 10.0, Align2::CENTER_CENTER, &format!("{k} km"), 11.0, theme::KM_MARKER);
             }
         }
     }
@@ -362,7 +415,55 @@ fn draw_air_paths(d: &Draw<'_>, world: &World) {
     d.painter.extend(dashes);
 }
 
+/// Towers closer than this (metres) to the next one (in ID order) are joined by a conductor line.
+const TOWER_LINE_MAX_M: f64 = 600.0;
+
+/// Thin decorative lines between consecutive utility towers (a power line).
+fn draw_tower_lines(d: &Draw<'_>, world: &World) {
+    let towers: Vec<_> = world.entities.values().filter(|e| e.kind == EntityKind::UtilityTower).collect();
+    for pair in towers.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (ax, ay, bx, by) = (m(a.pos.x_mm), m(a.pos.y_mm), m(b.pos.x_mm), m(b.pos.y_mm));
+        if (bx - ax).hypot(by - ay) > TOWER_LINE_MAX_M {
+            continue;
+        }
+        let (x0, x1, y0, y1) = (ax.min(bx), ax.max(bx), ay.min(by), ay.max(by));
+        if x1 < d.vmin[0] || x0 > d.vmax[0] || y1 < d.vmin[1] || y0 > d.vmax[1] {
+            continue;
+        }
+        d.painter.line_segment([d.pt(ax, ay), d.pt(bx, by)], Stroke::new(1.2, theme::POWER_LINE));
+    }
+}
+
+/// A pylon symbol of fixed screen size: an A-frame with two cross-arms; a fallen one is a bar
+/// lying along its yaw.
+fn draw_tower_symbol(d: &Draw<'_>, e: &gor_core::entity::Entity, centre: Pos2, selected: bool) {
+    if e.status == EntityStatus::Fallen {
+        let yaw = (f64::from(e.yaw_mdeg) / 1_000.0).to_radians();
+        let len = (m(e.shape.local_footprint_mm(e.status).2) / d.cam.m_per_pt) as f32;
+        let dir = vec2(yaw.cos() as f32, -(yaw.sin() as f32)) * len.max(9.0);
+        d.painter.line_segment([centre, centre + dir], Stroke::new(4.5, theme::MARKER_OUTLINE));
+        d.painter.line_segment([centre, centre + dir], Stroke::new(2.5, theme::WARN));
+        d.painter.circle_filled(centre, 2.5, theme::WARN);
+    } else {
+        let apex = centre + vec2(0.0, -7.0);
+        let (l, r) = (centre + vec2(-5.0, 5.0), centre + vec2(5.0, 5.0));
+        let dark = Stroke::new(3.6, theme::MARKER_OUTLINE);
+        let light = Stroke::new(1.6, theme::entity_color(EntityKind::UtilityTower));
+        for stroke in [dark, light] {
+            d.painter.line_segment([apex, l], stroke);
+            d.painter.line_segment([apex, r], stroke);
+            d.painter.line_segment([centre + vec2(-3.6, 1.8), centre + vec2(3.6, 1.8)], stroke);
+            d.painter.line_segment([centre + vec2(-6.0, -3.0), centre + vec2(6.0, -3.0)], stroke);
+        }
+    }
+    if selected {
+        d.painter.circle_stroke(centre, 11.0, Stroke::new(2.0, theme::SELECTION));
+    }
+}
+
 fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool) {
+    draw_tower_lines(d, world);
     for e in world.entities.values() {
         let (ex, ey) = (m(e.pos.x_mm), m(e.pos.y_mm));
         let r_m = m(e.bounding_radius_mm());
@@ -375,6 +476,14 @@ fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: b
         let corners: Vec<Pos2> = entity_footprint_m(e).iter().map(|c| d.pt(c[0], c[1])).collect();
         let centre = d.pt(ex, ey);
         let size_pt = (r_m / d.cam.m_per_pt) as f32;
+        if e.kind == EntityKind::UtilityTower {
+            let selected = matches!(sel, Some(Selection::Entity(id)) if *id == e.id);
+            draw_tower_symbol(d, e, centre, selected);
+            if labels && d.cam.m_per_pt < 1.5 && !e.name.is_empty() {
+                d.label(3, centre + vec2(0.0, 12.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+            }
+            continue;
+        }
         let round = matches!(e.shape, EntityShape::Pile { .. })
             || (matches!(e.shape, EntityShape::Mast { .. }) && e.status != EntityStatus::Fallen);
         if size_pt < 3.0 {
@@ -388,6 +497,16 @@ fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: b
             d.painter.add(Shape::closed_line(corners.clone(), Stroke::new(1.5, fill)));
         } else {
             d.painter.add(Shape::convex_polygon(corners.clone(), fill, outline));
+            if size_pt >= 6.0 && matches!(e.kind, EntityKind::Building | EntityKind::Depot) {
+                // Roof ridge along the longer axis.
+                let mid = |a: Pos2, b: Pos2| a + (b - a) * 0.5;
+                let ridge = if (corners[1] - corners[0]).length() >= (corners[3] - corners[0]).length() {
+                    [mid(corners[0], corners[3]), mid(corners[1], corners[2])]
+                } else {
+                    [mid(corners[0], corners[1]), mid(corners[3], corners[2])]
+                };
+                d.painter.line_segment(ridge, Stroke::new(1.0, theme::MARKER_OUTLINE.gamma_multiply(0.6)));
+            }
             if e.status == EntityStatus::Damaged {
                 d.painter.line_segment([corners[0], corners[2]], outline);
                 d.painter.line_segment([corners[1], corners[3]], outline);
@@ -401,7 +520,7 @@ fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: b
             }
         }
         if labels && d.cam.m_per_pt < 1.5 && !e.name.is_empty() {
-            d.label(centre + vec2(0.0, size_pt.max(5.0) + 4.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+            d.label(3, centre + vec2(0.0, size_pt.max(5.0) + 4.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
         }
     }
 }
@@ -425,7 +544,7 @@ fn draw_stops(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool
             selection_ring(d, c);
         }
         if labels {
-            d.label(c + vec2(9.0, 7.0), Align2::LEFT_TOP, &s.name, 12.0, theme::STOP);
+            d.label(1, c + vec2(9.0, 7.0), Align2::LEFT_TOP, &s.name, 12.0, theme::STOP);
         }
     }
 }
@@ -444,7 +563,7 @@ fn draw_landmarks(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: 
             selection_ring(d, c);
         }
         if labels {
-            d.label(c + vec2(9.0, -12.0), Align2::LEFT_TOP, &l.name, 12.0, theme::LANDMARK);
+            d.label(2, c + vec2(9.0, -12.0), Align2::LEFT_TOP, &l.name, 12.0, theme::LANDMARK);
         }
     }
 }
@@ -487,7 +606,7 @@ fn draw_vehicles(d: &Draw<'_>, world: &World, snapshot: &WorldSnapshot, sel: Opt
             selection_ring(d, c);
         }
         if labels {
-            d.label(c + vec2(11.0, -14.0), Align2::LEFT_TOP, v.id.as_str(), 12.0, theme::MAP_LABEL);
+            d.label(0, c + vec2(11.0, -14.0), Align2::LEFT_TOP, v.id.as_str(), 12.0, theme::MAP_LABEL);
         }
     }
 }
@@ -686,7 +805,7 @@ mod tests {
         let points = |m_per_pt: f64, centre_x: f64| {
             let cam = Camera2d::new([centre_x, 0.0], m_per_pt);
             let (vmin, vmax) = cam.visible_world_rect(rect);
-            let d = Draw { painter: &painter, cam, rect, vmin, vmax };
+            let d = Draw { painter: &painter, cam, rect, vmin, vmax, labels: RefCell::new(Vec::new()) };
             visible_runs(&d, &vertices).iter().map(Vec::len).sum::<usize>()
         };
         let zoomed_in = points(1.0, 40_000.0); // 800 m on screen: about 80 edges

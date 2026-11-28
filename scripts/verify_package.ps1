@@ -44,16 +44,20 @@ function Invoke-Isolated {
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $psi.Environment.Clear()
+    # Keep the host's ordinary Windows variables (graphics drivers fail to initialise without SystemDrive, ProgramData...),
+    # but strip PATH to the system folders and remove every build-tree / GOR variable.
     $sysroot = $env:SystemRoot
-    $psi.Environment['SystemRoot'] = $sysroot
+    foreach ($k in @($psi.Environment.Keys)) {
+        if ($k -match '^(CARGO|RUST|MUJOCO|GOR_|PYTHON|VIRTUAL_ENV|CONDA)') { [void]$psi.Environment.Remove($k) }
+    }
     $psi.Environment['PATH'] = "$sysroot\System32;$sysroot"
-    $psi.Environment['TEMP'] = $env:TEMP
-    $psi.Environment['TMP'] = $env:TEMP
     $psi.Environment['GOR_HOME'] = $Home_
-    # No APPDATA / USERPROFILE: the profile must come from GOR_HOME only.
     foreach ($k in $ExtraEnv.Keys) { $psi.Environment[$k] = $ExtraEnv[$k] }
-    $p = [Diagnostics.Process]::Start($psi)
+    $p = $null
+    for ($try = 1; $try -le 4 -and -not $p; $try++) {
+        # A freshly unpacked exe can be briefly locked by real-time antivirus scanning ("Access is denied").
+        try { $p = [Diagnostics.Process]::Start($psi) } catch { if ($try -eq 4) { throw }; Write-Host "  start failed ($($_.Exception.InnerException.Message)); retrying in 10 s"; Start-Sleep -Seconds 10 }
+    }
     $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSecs * 1000)) { $p.Kill($true); return @{ Code = -999; Out = "TIMEOUT after ${TimeoutSecs}s"; Err = '' } }
     $p.WaitForExit()
@@ -125,7 +129,13 @@ Invoke-Main {
         Write-Step "gor.exe --ui-script first_milestone ($($v.Name))"
         $cap = Join-Path $caps $v.Name
         New-Item -ItemType Directory -Force $cap | Out-Null
-        $appArgs = @('--ui-script', $script, '--capture-dir', $cap, '--auto-exit-secs', "$AppTimeoutSecs", '--profile-dir', (Join-Path $work "profile-$($v.Name)")) + $v.Extra
+        $useScript = $script
+        if ($v.Name -eq 'no-3d') {
+            # wait-3d fails by design when 3D is switched off, so the no-3d variant runs the same script minus those lines.
+            $useScript = Join-Path $work 'first_milestone.no3d.script'
+            (Get-Content $script | Where-Object { $_ -notmatch '^\s*wait-3d' }) | Set-Content -Encoding utf8 $useScript
+        }
+        $appArgs = @('--ui-script', $useScript, '--capture-dir', $cap, '--auto-exit-secs', "$AppTimeoutSecs", '--profile-dir', (Join-Path $work "profile-$($v.Name)")) + $v.Extra
         $r = Invoke-Isolated $gor $appArgs $cwd $profileDir -TimeoutSecs ($AppTimeoutSecs + 60)
         if ($r.Code -ne 0) { ($r.Err -split "`r?`n" | Select-Object -Last 8) | ForEach-Object { Write-Host "    $_" } }
         $detail = "exit $($r.Code)"

@@ -36,7 +36,7 @@ pub const MAX_TEXTURE_SIDE: usize = 256;
 pub const DEFAULT_MAX_BUILDS_PER_FRAME: usize = 48;
 
 /// Vertical exaggeration used only for shading.
-const SHADE_EXAGGERATION: f64 = 1.5;
+const SHADE_EXAGGERATION: f64 = 4.0;
 
 /// Tint of a height (mm) normalised by the pack's fixed range.
 pub fn elevation_tint(spec: &ChunkSpec, height_mm: i64) -> Color32 {
@@ -55,7 +55,7 @@ pub fn hillshade_factor(dzdx: f64, dzdy: f64) -> f32 {
     let (h, v) = (alt.cos() * std::f64::consts::FRAC_1_SQRT_2, alt.sin());
     let (lx, ly, lz) = (-h, h, v);
     let lambert = ((nx * lx + ny * ly + nz * lz) / len).max(0.0);
-    (0.35 + 0.65 * lambert / v).clamp(0.25, 1.35) as f32
+    (0.30 + 0.70 * lambert / v).clamp(0.30, 1.30) as f32
 }
 
 fn shade(c: Color32, f: f32) -> Color32 {

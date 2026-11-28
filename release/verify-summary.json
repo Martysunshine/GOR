@@ -1,0 +1,47 @@
+{
+  "generated_utc": "2026-11-28T19:57:44Z",
+  "package": "C:\\Users\\marti\\Documents\\gor\\dist\\gor-0.1.0-windows-x64.zip",
+  "failed": 2,
+  "checks": [
+    {
+      "check": "unpacked",
+      "status": "PASS",
+      "detail": "C:\\Users\\marti\\AppData\\Local\\Temp\\gor-verify-1b3a7de7\\install\\gor-0.1.0-windows-x64"
+    },
+    {
+      "check": "SHA256SUMS (396 files)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "check": "gor-headless pack verify",
+      "status": "PASS",
+      "detail": "exit 0: pack verify: OK"
+    },
+    {
+      "check": "gor-headless smoke",
+      "status": "PASS",
+      "detail": "exit 0: SMOKE OK"
+    },
+    {
+      "check": "gor-headless golden check",
+      "status": "PASS",
+      "detail": "exit 0: golden check: OK (3 files, byte for byte)"
+    },
+    {
+      "check": "gor-view3d --self-test",
+      "status": "FAIL",
+      "detail": "exit 3: gor-view3d: 3D unavailable: The 3D self-test failed: the scene did not load"
+    },
+    {
+      "check": "gor.exe first milestone (no-3d)",
+      "status": "PASS",
+      "detail": "exit 0; tick 1, 3D status: starting"
+    },
+    {
+      "check": "gor.exe first milestone (with-3d)",
+      "status": "FAIL",
+      "detail": "exit -1"
+    }
+  ]
+}

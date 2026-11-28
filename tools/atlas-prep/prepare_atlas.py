@@ -8,7 +8,8 @@ One-time data preprocessing. Run from anywhere:
 Inputs (downloaded once into ``tools/atlas-prep/cache/``, which is git-ignored):
 
 * Natural Earth v5.1.2 GeoJSON (country outlines in three boundary variants,
-  lakes, river centre lines, populated places) - public domain.
+  lakes, river centre lines, populated places, Ukrainian oblasts from admin-1,
+  highways from roads) - public domain.
 * Copernicus DEM GLO-90, coarsest internal overview of every 1x1 degree COG in
   the bounding box, read with HTTP range requests from the AWS Open Data bucket.
 
@@ -61,13 +62,22 @@ PACK_ID = "ukraine-region"
 # Date on which the cache was filled. Baked into the manifest; the script refuses to
 # run if the cache was downloaded on a different day (see check_retrieval_date).
 RETRIEVED = "2026-11-28"
-PACK_VERSION = "2026.11.28"
+PACK_VERSION = "2026.11.29"
 TITLE = "Ukraine and neighbouring countries — regional reference atlas"
 
 WEST, EAST, SOUTH, NORTH = 13, 45, 43, 57
 CELL_ARCSEC = 60
 COLS = (EAST - WEST) * 3600 // CELL_ARCSEC  # 1920
 ROWS = (NORTH - SOUTH) * 3600 // CELL_ARCSEC  # 840
+
+# Ukraine detail relief: a finer grid over a Ukraine bounding box. Ukraine itself spans
+# about 22.13-40.23 E and 44.38-52.38 N; the box adds a margin on every side. All four
+# edges are whole multiples of 30 arc-seconds (and of 60, so each 60 arc-second cell is
+# exactly four detail cells): 18.5 deg x 120 = 2220 columns, 8.6 deg x 120 = 1032 rows.
+U_WEST, U_EAST, U_SOUTH, U_NORTH = 22.0, 40.5, 44.0, 52.6
+U_CELL_ARCSEC = 30
+U_COLS = round((U_EAST - U_WEST) * 3600 / U_CELL_ARCSEC)  # 2220
+U_ROWS = round((U_NORTH - U_SOUTH) * 3600 / U_CELL_ARCSEC)  # 1032
 NODATA = -32768
 MASK_TILE = 1  # bit 0: source tile present and elevation finite
 MASK_LAND = 2  # bit 1: cell centre inside Natural Earth land
@@ -91,6 +101,8 @@ NE_FILES = {
     "ne_10m_admin_0_countries": "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255",
     "ne_10m_admin_0_countries_pol": "4d8ef44ed174a06d678dc751bd0a29a4f36da310c3719a54dad88ad68855ed8f",
     "ne_10m_admin_0_countries_ukr": "28a1a17d7327cad576083d5122b867843f957468b1bb11168ded23fd5aea342e",
+    "ne_10m_admin_1_states_provinces": "22d0e3ad85eb3e27f17cabf8ba2d50e554fbc27a87796ff891d958185da62fb5",
+    "ne_10m_roads": "66a0c7b438e92fd124822cc5921cfa11042f48c294ade5e0f03f2c6640fd0248",
     "ne_10m_lakes": "2d036f53dedec578001c5c30c2959ee7d4eebc1306900fa4367c49929ec8f2d9",
     "ne_10m_populated_places_simple": "fd3fa867a320cbd5c5b6bb5bc550afeec2939fb2cef688e508007282a55ac42f",
     "ne_10m_rivers_lake_centerlines": "bb854a900ecbd3b408df46d5e16e3e0f974ba55993f9d8b5c26e855273c0905a",
@@ -493,14 +505,40 @@ def prepare_dem_cache() -> tuple[list[str], list[str], dict]:
 
 
 # --------------------------------------------------------------------------------------
-# Relief: exact area-weighted mean on the 60 arc-second grid
+# Relief: exact area-weighted mean on a regular grid (60 and 30 arc-second)
 # --------------------------------------------------------------------------------------
 
 # All tile and cell edges are whole multiples of a quarter arc-second, so overlap
 # lengths are exact integers and the weighted mean can be done in integer arithmetic.
 Q_PER_DEG = 3600 * 4
-CELL_Q = CELL_ARCSEC * 4
 HEIGHT_FP = 1024  # heights are carried as 1/1024 m fixed point
+
+
+class Grid:
+    """A regular lat/lon grid, row 0 northernmost, on the quarter-arc-second lattice."""
+
+    def __init__(self, west: float, north: float, cols: int, rows: int, cell_arcsec: int):
+        self.west, self.north = west, north
+        self.cols, self.rows, self.cell_arcsec = cols, rows, cell_arcsec
+        self.cell_q = cell_arcsec * 4
+        self.west_q, self.north_q = to_q(west), to_q(north)
+        self.east, self.south = west + cols * cell_arcsec / 3600.0, north - rows * cell_arcsec / 3600.0
+
+    def centres(self) -> tuple[np.ndarray, np.ndarray]:
+        """(longitudes of the columns, latitudes of the rows), cell centres in degrees."""
+        per_deg = 3600.0 / self.cell_arcsec
+        return (
+            self.west + (np.arange(self.cols) + 0.5) / per_deg,
+            self.north - (np.arange(self.rows) + 0.5) / per_deg,
+        )
+
+    def cell_of(self, lat: float, lon: float) -> tuple[int, int]:
+        """(row, col) of the cell containing a point; a point on a cell edge goes south / east."""
+        per_deg = 3600.0 / self.cell_arcsec
+        return (
+            math.floor(round((self.north - lat) * per_deg, 9)),
+            math.floor(round((lon - self.west) * per_deg, 9)),
+        )
 
 
 def to_q(deg: float) -> int:
@@ -510,27 +548,35 @@ def to_q(deg: float) -> int:
     return round(value)
 
 
-def overlap_matrix(tgt_start: int, tgt_count: int, src_start: int, src_step: int, src_count: int) -> np.ndarray:
+REGION = Grid(WEST, NORTH, COLS, ROWS, CELL_ARCSEC)
+UKRAINE = Grid(U_WEST, U_NORTH, U_COLS, U_ROWS, U_CELL_ARCSEC)
+
+
+def overlap_matrix(
+    tgt_start: int, tgt_count: int, cell_q: int, src_start: int, src_step: int, src_count: int
+) -> np.ndarray:
     """Overlap length (quarter arc-seconds) of each target cell with each source pixel."""
-    t_lo = tgt_start + CELL_Q * np.arange(tgt_count, dtype=np.int64)
+    t_lo = tgt_start + cell_q * np.arange(tgt_count, dtype=np.int64)
     s_lo = src_start + src_step * np.arange(src_count, dtype=np.int64)
     lo = np.maximum(t_lo[:, None], s_lo[None, :])
-    hi = np.minimum(t_lo[:, None] + CELL_Q, s_lo[None, :] + src_step)
+    hi = np.minimum(t_lo[:, None] + cell_q, s_lo[None, :] + src_step)
     return np.clip(hi - lo, 0, None)
 
 
-def build_relief(present: list[str]) -> tuple[np.ndarray, np.ndarray, list[dict]]:
-    """Return (int16 elevation, bool tile-valid mask, per-tile metadata)."""
-    num = np.zeros((ROWS, COLS), dtype=np.int64)  # sum of weight * height_fp
-    den = np.zeros((ROWS, COLS), dtype=np.int64)  # sum of weight over finite pixels
-    x0, s0 = WEST * Q_PER_DEG, 0  # s = distance south of the north edge
-    metas = []
+def build_relief(grid: Grid, present: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """Return (int16 elevation, bool tile-valid mask) on ``grid``.
+
+    Every cell is the exact area-weighted mean of the cached 12 arc-second source pixels
+    that overlap it (never a nearest-neighbour sample).
+    """
+    cell_q, rows, cols = grid.cell_q, grid.rows, grid.cols
+    num = np.zeros((rows, cols), dtype=np.int64)  # sum of weight * height_fp
+    den = np.zeros((rows, cols), dtype=np.int64)  # sum of weight over finite pixels
+    x0, s0 = grid.west_q, 0  # s = distance south of the north edge
     for name in present:
         meta = json.loads((TILE_CACHE / f"{name}.json").read_text("utf-8"))
-        arr = np.load(TILE_CACHE / f"{name}.npy")
-        metas.append(meta)
         left, bottom, right, top = (to_q(v) for v in meta["bounds"])
-        h, w = arr.shape
+        h, w = meta["overview_shape"]
         px, py = (right - left) // w, (top - bottom) // h
         if px * w != right - left or py * h != top - bottom:
             raise RuntimeError(f"{name}: overview pixels are not on the lattice")
@@ -540,20 +586,25 @@ def build_relief(present: list[str]) -> tuple[np.ndarray, np.ndarray, list[dict]
         if not (0 < lon * Q_PER_DEG - left < px and 0 < top - (lat + 1) * Q_PER_DEG < py):
             raise RuntimeError(f"{name}: georeferencing does not match the tile name")
 
-        c_lo = max(0, (left - x0) // CELL_Q)
-        c_hi = min(COLS, -((x0 - right) // CELL_Q))
-        s_top = NORTH * Q_PER_DEG - top  # may be negative for the northernmost row of tiles
-        r_lo = max(0, (s_top - s0) // CELL_Q)
-        r_hi = min(ROWS, -((s0 - (s_top + py * h)) // CELL_Q))
-        wx = overlap_matrix(x0 + c_lo * CELL_Q, c_hi - c_lo, left, px, w)
-        wy = overlap_matrix(s0 + r_lo * CELL_Q, r_hi - r_lo, s_top, py, h)
+        c_lo = max(0, (left - x0) // cell_q)
+        c_hi = min(cols, -((x0 - right) // cell_q))
+        s_top = grid.north_q - top  # may be negative for the northernmost row of tiles
+        r_lo = max(0, (s_top - s0) // cell_q)
+        r_hi = min(rows, -((s0 - (s_top + py * h)) // cell_q))
+        if c_hi <= c_lo or r_hi <= r_lo:
+            continue  # the tile does not touch this grid
+        arr = np.load(TILE_CACHE / f"{name}.npy")
+        if arr.shape != (h, w):
+            raise RuntimeError(f"{name}: cached array shape {arr.shape} does not match its metadata")
+        wx = overlap_matrix(x0 + c_lo * cell_q, c_hi - c_lo, cell_q, left, px, w)
+        wy = overlap_matrix(s0 + r_lo * cell_q, r_hi - r_lo, cell_q, s_top, py, h)
 
         finite = np.isfinite(arr)
         height_fp = np.rint(np.where(finite, arr, 0).astype(np.float64) * HEIGHT_FP).astype(np.int64)
         num[r_lo:r_hi, c_lo:c_hi] += wy @ height_fp @ wx.T
         den[r_lo:r_hi, c_lo:c_hi] += wy @ finite.astype(np.int64) @ wx.T
 
-    full = CELL_Q * CELL_Q
+    full = cell_q * cell_q
     if den.max() > full:
         raise RuntimeError("tiles overlap: a cell received more than its own area")
     # A cell is valid when at least half of its area is covered by finite source pixels.
@@ -564,7 +615,7 @@ def build_relief(present: list[str]) -> tuple[np.ndarray, np.ndarray, list[dict]
     metres = np.floor_divide(2 * num + safe, 2 * safe)  # round half up, exact
     metres = np.clip(metres, -32767, 32767)
     elev = np.where(valid, metres, NODATA).astype("<i2")
-    return elev, valid, metas
+    return elev, valid
 
 
 # --------------------------------------------------------------------------------------
@@ -830,16 +881,94 @@ def build_places() -> dict:
     return finish_layer("places", "point", features)
 
 
+# Natural Earth attributes Crimea and Sevastopol to Russia in its default admin-1 file (and
+# files them under adm0 RUS); their ISO 3166-2:UA codes are UA-43 and UA-40. The `ukr`
+# country layer shows both inside Ukraine, so the oblast layer follows that convention and
+# includes them, recording the source's own attribution in `source_adm0_a3`.
+CRIMEA_ISO = {"UA-43", "UA-40"}
+OBLAST_NAMES = {"UA-32": "Kyiv Oblast", "UA-30": "Kyiv City", "UA-43": "Crimea"}
+OBLAST_KINDS = {"UA-30": "city", "UA-40": "city", "UA-43": "autonomous republic"}
+HIGHWAY_TYPES = ("Major Highway", "Secondary Highway")
+ROAD_COUNTS: dict[str, int] = {}  # filled by build_roads, quoted in ATTRIBUTION.md
+
+
+def ukraine_polygon():
+    """The `ukr` Ukraine outline at full source detail (the convention of the pack)."""
+    for src in load_geojson("ne_10m_admin_0_countries_ukr"):
+        if lower_props(src)["adm0_a3"] == "UKR":
+            return only(clip_to_bbox(src), "Polygon")
+    raise RuntimeError("no UKR feature in ne_10m_admin_0_countries_ukr")
+
+
+def build_oblasts() -> dict:
+    """Ukrainian first-level divisions in the pack's `ukr` boundary convention."""
+    sources = []
+    for src in load_geojson("ne_10m_admin_1_states_provinces"):
+        props = lower_props(src)
+        if props.get("adm0_a3") == "UKR" or props.get("iso_3166_2") in CRIMEA_ISO:
+            clipped = only(clip_to_bbox(src), "Polygon")
+            if clipped is not None:
+                sources.append((props, clipped))
+    # Simplify all oblasts together as one coverage so that neighbouring oblasts keep
+    # sharing their border exactly (a separate simplification would open slivers).
+    simplified = shapely.coverage_simplify([g for _, g in sources], SIMPLIFY_TOLERANCE_DEG)
+    features = []
+    for (props, _), geom in zip(sources, simplified):
+        polygons = quantise_polygons(geom)
+        if not polygons:
+            continue
+        iso = str(props.get("iso_3166_2"))
+        out = pick_props(props, ["iso_3166_2", "name_uk", "adm1_code"])
+        out["kind"] = OBLAST_KINDS.get(iso, "oblast")
+        out["source_adm0_a3"] = str(props.get("adm0_a3"))
+        features.append(
+            {
+                "id": source_id(props, Point(0, 0)),
+                "name": OBLAST_NAMES.get(iso) or prop_string(props.get("name_en")) or str(props["name"]),
+                "props": out,
+                "polygons": polygons,
+            }
+        )
+    return finish_layer("oblasts_ukr", "polygon", features)
+
+
+def build_roads(ukraine) -> dict:
+    """Natural Earth major and secondary highways inside Ukraine (coarse, incomplete)."""
+    features = []
+    for src in load_geojson("ne_10m_roads"):
+        props = lower_props(src)
+        if props.get("type") not in HIGHWAY_TYPES or src.get("geometry") is None:
+            continue
+        geom = shape(src["geometry"])
+        if not geom.intersects(ukraine):
+            continue
+        clipped = only(shapely.intersection(geom, ukraine), "LineString")
+        if clipped is None:
+            continue
+        lines = quantise_lines(clipped.simplify(SIMPLIFY_TOLERANCE_DEG, preserve_topology=True))
+        if not lines:
+            continue
+        ROAD_COUNTS[props["type"]] = ROAD_COUNTS.get(props["type"], 0) + 1
+        features.append(
+            {
+                "id": source_id(props, geom),
+                "name": prop_string(props.get("name")) or "",
+                "props": pick_props(props, ["type", "scalerank", "expressway"]),
+                "lines": lines,
+            }
+        )
+    return finish_layer("roads_ukr", "line", features)
+
+
 def layer_bytes(layer: dict) -> bytes:
     text = json.dumps(layer, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return (text + "\n").encode("utf-8")
 
 
-def build_land_mask() -> np.ndarray:
+def build_land_mask(grid: Grid) -> np.ndarray:
     """True where the cell centre is inside (or on the edge of) any de facto country polygon."""
-    lon = WEST + (np.arange(COLS) + 0.5) / 60.0
-    lat = NORTH - (np.arange(ROWS) + 0.5) / 60.0
-    land = np.zeros((ROWS, COLS), dtype=bool)
+    lon, lat = grid.centres()
+    land = np.zeros((grid.rows, grid.cols), dtype=bool)
     for src in load_geojson("ne_10m_admin_0_countries"):
         geom = only(clip_to_bbox(src), "Polygon")  # full source detail, not simplified
         if geom is None:
@@ -901,6 +1030,54 @@ def check_relief(elev: np.ndarray, mask: np.ndarray) -> None:
     assert int(mask.max()) <= 3
 
 
+def check_relief_detail(elev: np.ndarray, mask: np.ndarray, coarse: np.ndarray) -> None:
+    """Checks of the 30 arc-second Ukraine relief, including its agreement with the 60 arc-second one."""
+    log("Ukraine detail relief sanity checks")
+    g = UKRAINE
+    assert elev.shape == (U_ROWS, U_COLS) == (1032, 2220) and mask.shape == elev.shape
+    assert elev.dtype == np.dtype("<i2") and mask.dtype == np.uint8
+    log(f"  grid shape: {U_COLS} cols x {U_ROWS} rows, {g.west}-{g.east} E, {g.south}-{g.north} N, 30 arc-second cells")
+
+    kyiv = int(elev[g.cell_of(50.45, 30.52)])
+    log(f"  Kyiv (50.45N, 30.52E): {kyiv} m (expected 80..220)")
+    assert 80 <= kyiv <= 220
+
+    def peak(lat0, lat1, lon0, lon1):
+        r0, c0 = g.cell_of(lat1, lon0)
+        r1, c1 = g.cell_of(lat0, lon1)
+        window = elev[r0:r1, c0:c1]
+        rr, cc = np.unravel_index(int(np.argmax(window)), window.shape)
+        lat, lon = g.north - (r0 + rr + 0.5) / 120, g.west + (c0 + cc + 0.5) / 120
+        return int(window[rr, cc]), lat, lon
+
+    carp = peak(47.5, 49.5, 22.0, 26.0)
+    log(f"  Carpathian maximum in 47.5-49.5N, 22-26E: {carp[0]} m at {carp[1]:.3f}N, {carp[2]:.3f}E (expected > 1700; Hoverla is 2061 m)")
+    assert carp[0] > 1700
+    crimea = peak(44.3, 45.2, 33.4, 35.0)
+    log(f"  Crimean mountains maximum in 44.3-45.2N, 33.4-35E: {crimea[0]} m at {crimea[1]:.3f}N, {crimea[2]:.3f}E (expected 900..1600; Roman-Kosh is 1545 m)")
+    assert 900 <= crimea[0] <= 1600
+    assert np.array_equal(elev == NODATA, (mask & MASK_TILE) == 0), "no-data and bit 0 disagree"
+    share = float(np.count_nonzero(mask & MASK_TILE)) / mask.size
+    log(f"  share of cells with bit 0 (tile present): {share:.6f} (expected 0.80..0.999)")
+    assert 0.80 <= share <= 0.999
+
+    # Both grids average the same source pixels with exact area weights, and every 60 arc-second
+    # cell is exactly four 30 arc-second cells: the mean of the four must match the coarse cell
+    # to within the rounding of the two stored values.
+    r0 = round((NORTH - U_NORTH) * 60)
+    c0 = round((U_WEST - WEST) * 60)
+    sub = coarse[r0 : r0 + U_ROWS // 2, c0 : c0 + U_COLS // 2].astype(np.int64)
+    quad = elev.astype(np.int64).reshape(U_ROWS // 2, 2, U_COLS // 2, 2)
+    ok = (quad != NODATA).all(axis=(1, 3)) & (sub != NODATA)
+    mean4 = quad.sum(axis=(1, 3)) / 4.0
+    worst = float(np.abs(mean4 - sub)[ok].max())
+    log(f"  mean of four 30 arc-second cells against the 60 arc-second cell: {int(ok.sum()):,} cells, largest difference {worst:.2f} m (expected <= 1)")
+    assert worst <= 1.0
+    # The two grids must also agree on which cells have data.
+    both = (quad != NODATA).all(axis=(1, 3))
+    assert np.array_equal(both, sub != NODATA) or float(np.mean(both != (sub != NODATA))) < 0.01
+
+
 PIP_TESTS = [
     # name, lat, lon, {variant: expected id}
     ("Simferopol", 44.95, 34.10, {"ukr": "UKR", "pol": "UKR", "defacto": "RUS"}),
@@ -927,6 +1104,71 @@ def check_countries() -> None:
             results.append(f"{variant}={','.join(hits) or 'none'}")
             assert hits == [expected[variant]], (name, variant, hits)
         log(f"  {name} ({lat:.2f}N, {lon:.2f}E): {'  '.join(results)}  OK")
+
+
+OBLAST_PIP_TESTS = [
+    # name, lat, lon, expected ISO 3166-2 code of the oblast
+    ("Simferopol", 44.95, 34.10, "UA-43"),
+    ("Sevastopol", 44.60, 33.52, "UA-40"),
+    ("Kyiv", 50.45, 30.52, "UA-30"),
+    ("Lviv", 49.84, 24.03, "UA-46"),
+    ("Kharkiv", 49.99, 36.23, "UA-63"),
+    ("Odesa", 46.48, 30.73, "UA-51"),
+    ("Uzhhorod", 48.62, 22.29, "UA-21"),
+    ("Dnipro", 48.46, 35.05, "UA-12"),
+]
+REQUIRED_PLACES = [  # oblast centres and the capital that the pack must carry
+    "Kyiv", "Kharkiv", "Dnipro", "Odessa", "Donetsk", "Lviv", "Zaporizhzhya", "Mykolayiv", "Luhansk",
+    "Khmelnytskyy", "Sevastopol", "Simferopol", "Vinnytsya", "Kherson", "Poltava", "Chernihiv",
+    "Chernivtsi", "Cherkasy", "Sumy", "Zhytomyr", "Rivne", "Kirovohrad", "Ternopil", "Ivano-Frankivsk",
+    "Lutsk", "Uzhgorod",
+]
+
+
+def check_oblasts() -> None:
+    """Point-in-polygon on the written oblast layer, and its agreement with the Ukraine outline."""
+    log("Oblast checks on the written layer")
+    oblasts = json.loads((STAGE / "oblasts_ukr.json").read_text("utf-8"))["features"]
+    assert len(oblasts) == 27, len(oblasts)  # 24 oblasts, Crimea, Kyiv City, Sevastopol
+    shapes = {f["id"]: shapely.multipolygons([Polygon(p[0], p[1:]) for p in f["polygons"]]) for f in oblasts}
+    by_iso = {f["props"]["iso_3166_2"]: f["id"] for f in oblasts}
+    assert len(by_iso) == 27
+    for name, lat, lon, iso in OBLAST_PIP_TESTS:
+        point = Point(round(lon * COORD_SCALE), round(lat * COORD_SCALE))
+        hits = sorted(
+            f["props"]["iso_3166_2"] for f in oblasts if shapes[f["id"]].covers(point)
+        )
+        assert hits == [iso], (name, hits, iso)
+        log(f"  {name} ({lat:.2f}N, {lon:.2f}E): {iso} {next(f['name'] for f in oblasts if f['props']['iso_3166_2'] == iso)}  OK")
+    ukr_layer = json.loads((STAGE / "countries_ukr.json").read_text("utf-8"))["features"]
+    outline = shapely.multipolygons(
+        [Polygon(p[0], p[1:]) for f in ukr_layer if f["id"] == "UKR" for p in f["polygons"]]
+    )
+    union = shapely.union_all(list(shapes.values()))
+    deg2 = COORD_SCALE * COORD_SCALE
+    only_outline = shapely.difference(outline, union).area / deg2
+    only_oblasts = shapely.difference(union, outline).area / deg2
+    log(f"  Ukraine outline area not covered by oblasts: {only_outline:.4f} deg2; oblast area outside the outline: {only_oblasts:.4f} deg2 (of {outline.area / deg2:.2f})")
+    assert only_outline < 0.05 and only_oblasts < 0.05
+
+
+def check_ukrainian_places() -> None:
+    """Every oblast centre is in places.json, and every Ukrainian place over 100 000 people."""
+    log("Ukrainian places")
+    places = json.loads((STAGE / "places.json").read_text("utf-8"))["features"]
+    names = {f["name"] for f in places}
+    missing = [n for n in REQUIRED_PLACES if n not in names]
+    assert not missing, missing
+    ukraine = shapely.multipolygons(
+        [Polygon(p[0], p[1:]) for f in json.loads((STAGE / "countries_ukr.json").read_text("utf-8"))["features"]
+         if f["id"] == "UKR" for p in f["polygons"]]
+    )
+    pts = shapely.points([f["point"] for f in places])
+    inside = shapely.covers(ukraine, pts)
+    big = [f for f, i in zip(places, inside) if i and int(f["props"].get("pop_max", "0")) > 100000]
+    log(f"  {int(inside.sum())} places inside the ukr outline, {len(big)} of them above 100 000; all {len(REQUIRED_PLACES)} oblast centres present")
+    # The source holds 55 places inside the outline (at Natural Earth 5.1.2).
+    assert int(inside.sum()) >= 50 and len(big) >= 40
 
 
 def check_places() -> None:
@@ -993,7 +1235,9 @@ def attribution_md(present: int, missing: int) -> str:
     return f"""# Attribution: atlas pack `{PACK_ID}` (version {PACK_VERSION})
 
 Regional reference atlas for 13°E–45°E, 43°N–57°N: Ukraine, Poland, Slovakia, Hungary,
-Romania, Moldova, Belarus, western Russia and the areas between them. Every source file was
+Romania, Moldova, Belarus, western Russia and the areas between them. The pack is
+Ukraine-first: Ukraine has its own finer relief (30 arc-second, section 2), its oblasts and a
+coarse highway layer; the neighbouring countries only give context. Every source file was
 retrieved on {RETRIEVED} and processed with `tools/atlas-prep/prepare_atlas.py`. The pack is a
 derived, generalised product for geographic reference only. It is not an authority on
 international boundaries and must not be used for navigation or engineering.
@@ -1016,6 +1260,8 @@ international boundaries and must not be used for navigation or engineering.
 | `lakes.json` | `ne_10m_lakes.geojson` |
 | `rivers.json` | `ne_10m_rivers_lake_centerlines.geojson` |
 | `places.json` | `ne_10m_populated_places_simple.geojson` |
+| `oblasts_ukr.json` | `ne_10m_admin_1_states_provinces.geojson` (Ukrainian features, see "Oblasts") |
+| `roads_ukr.json` | `ne_10m_roads.geojson` (type "Major Highway" or "Secondary Highway", inside Ukraine) |
 
 Changes made to the source data: clipped to the pack bounds, lines and polygon outlines
 simplified with a tolerance of {SIMPLIFY_TOLERANCE_DEG}° (about 400 m), coordinates rounded to 0.0001°, attributes
@@ -1036,6 +1282,33 @@ In Natural Earth's own words, it "draws boundaries of sovereign states according
 version 5 for users who need a different convention. The boundaries reflect the Natural Earth
 data of May 2022 and have not been updated since. The same holds for water: the Kakhovka
 Reservoir on the Dnipro, which drained after the dam was destroyed in June 2023, is still drawn.
+
+### Oblasts
+
+`oblasts_ukr.json` has the 27 first-level divisions of Ukraine: 24 oblasts, the Autonomous
+Republic of Crimea, Kyiv City and Sevastopol. It follows the `ukr` convention of the country
+layer, i.e. Crimea and Sevastopol are part of Ukraine. What the source itself shows: in
+`ne_10m_admin_1_states_provinces.geojson` (default, de facto layer) Natural Earth attributes
+the two features "Crimea" (ISO 3166-2 `UA-43`) and "Sevastopol" (`UA-40`) to Russia
+(`ADM0_A3` = `RUS`); the other 25 Ukrainian features carry `UKR`. The pack keeps the source
+attribution in the property `source_adm0_a3` of each oblast and takes the two Crimean features
+into the oblast layer only because the `ukr` country layer shows Crimea inside Ukraine. This is
+the source's depiction, not a statement by the pack. Kyiv City (`UA-30`) is a hole in the Kyiv
+Oblast polygon (`UA-32`). The oblasts were simplified together as one coverage
+(`shapely.coverage_simplify`, tolerance {SIMPLIFY_TOLERANCE_DEG}°), so neighbouring oblasts
+share their borders exactly; their outer outline can differ from the `ukr` country outline by
+the simplification tolerance. Names are Natural Earth's English names (`name_en`, with
+"Kyiv Oblast" and "Kyiv City" to tell the two Kyivs apart); `name_uk` is the Ukrainian name.
+
+### Highways
+
+`roads_ukr.json` holds the Natural Earth road segments of type "Major Highway" ({ROAD_COUNTS["Major Highway"]} pieces) or
+"Secondary Highway" ({ROAD_COUNTS["Secondary Highway"]} pieces) that lie inside the `ukr` Ukraine outline, clipped to it and
+simplified. Natural Earth's 1:10m roads are a coarse, incomplete overview of trunk roads. They
+are not a road map, are not routable and must not be used for navigation. Railways are not
+included: Natural Earth's are too coarse for Ukraine.
+
+### Places
 
 `places.json` is a single layer shared by all three variants. Its `adm0name` attribute is
 Natural Earth's de facto attribution and does not change with the variant: towns in Crimea
@@ -1091,6 +1364,19 @@ are absent and are stored as no-data, never as zero. The source defines no no-da
 own, so sea and lake surfaces that fall inside an existing tile keep the producer's
 water-surface height (about 0 m for the Black Sea, the Sea of Azov and the Baltic).
 
+### The Ukraine detail relief
+
+`relief_ukraine_30s.i16le.bin` is a second **resampled overview**, at **30 arc-seconds**
+(about 0.93 km north–south and 0.6 km east–west at 50°N), over a Ukraine bounding box of
+{U_WEST}°E–{U_EAST}°E, {U_SOUTH}°N–{U_NORTH}°N ({U_COLS} × {U_ROWS} cells, row 0 northernmost, int16
+little-endian, no-data value {NODATA}). Ukraine itself spans about 22.1°E–40.2°E and
+44.4°N–52.4°N; the box adds a margin. It is built exactly like the 60″ grid, from the same
+cached 12″ overview pixels of the tiles, by exact area-weighted averaging (never by nearest
+sampling), and is 2 × 2 finer: each 60″ cell is the mean of four detail cells to within the
+rounding of the stored whole metres. Its mask `relief_ukraine_30s_mask.u8.bin` has the same two
+bits as below. It is still an overview of a 90 m surface model: do not read spot heights,
+slopes or lines of sight from it. The 60″ relief remains the context layer for the whole region.
+
 ### How the mask was built
 
 `relief_mask.u8.bin` has one byte per relief cell, in the same layout.
@@ -1104,6 +1390,8 @@ water-surface height (about 0 m for the Black Sea, the Sea of Azov and the Balti
   `pol` file differs by about 1 km² on the Croatia–Slovenia border. Natural Earth's 1:10m
   coastline is generalised, so this land flag and the DEM's own shoreline can disagree by a
   cell or two along coasts.
+
+For the detail relief the land flag is the cell centre of the 30″ cell against the same polygons.
 
 A cell with bit 0 set and bit 1 clear is water inside a source tile; a cell with bit 1 set and
 bit 0 clear is Natural Earth land with no elevation data.
@@ -1157,6 +1445,32 @@ def build_manifest(layers, present, missing, inputs, assets) -> dict:
             "tiles_expected": len(present) + len(missing),
             "tiles_present": len(present),
             "tiles_missing": missing,
+        },
+        "relief_detail": {
+            "asset": "relief_ukraine_30s.i16le.bin",
+            "mask_asset": "relief_ukraine_30s_mask.u8.bin",
+            "cols": U_COLS,
+            "rows": U_ROWS,
+            "cell_arcsec": U_CELL_ARCSEC,
+            "bounds": {"west_deg": U_WEST, "east_deg": U_EAST, "south_deg": U_SOUTH, "north_deg": U_NORTH},
+            "row_order": "north_to_south",
+            "sample_type": "int16_le",
+            "unit": "m",
+            "nodata": NODATA,
+            "mask_bits": {
+                "1": "source tile present and elevation finite",
+                "2": "cell centre inside Natural Earth land",
+            },
+            "product": "Copernicus DEM GLO-90",
+            "kind": "digital surface model (includes vegetation and structures)",
+            "native_sampling": "3 arc-seconds (about 90 m)",
+            "release": "2021 release (AWS Open Data copy, objects dated 2022-05-09)",
+            "acquisition": "TanDEM-X, 2011-2015",
+            "resampling": "exact area-weighted mean of the 12 arc-second overview pixels",
+            "label": (
+                "Copernicus DEM GLO-90 (native 3″ ≈ 90 m), 2021 release, resampled to 30″ "
+                "(~0.9 km) overview; Ukraine detail"
+            ),
         },
         "layers": layers,
         "sources": [
@@ -1242,16 +1556,16 @@ def write_png(path: Path, rgb: np.ndarray) -> None:
 
 
 def render_preview(path: Path) -> None:
-    """Hillshaded, tinted relief in the pack projection with vectors read back from the staged pack."""
-    elev = np.frombuffer((STAGE / "relief_60s.i16le.bin").read_bytes(), dtype="<i2").reshape(ROWS, COLS)
-    mask = np.frombuffer((STAGE / "relief_mask.u8.bin").read_bytes(), dtype=np.uint8).reshape(ROWS, COLS)
+    """Ukraine-focused 30 arc-second hillshade in the pack projection, with vectors read back from the staged pack."""
+    elev = np.frombuffer((STAGE / "relief_ukraine_30s.i16le.bin").read_bytes(), dtype="<i2").reshape(U_ROWS, U_COLS)
+    mask = np.frombuffer((STAGE / "relief_ukraine_30s_mask.u8.bin").read_bytes(), dtype=np.uint8).reshape(U_ROWS, U_COLS)
     has_tile, land = (mask & MASK_TILE) > 0, (mask & MASK_LAND) > 0
 
     z = np.where(has_tile, elev, 0).astype(np.float64)
-    lat = np.radians(NORTH - (np.arange(ROWS) + 0.5) / 60.0)
-    metres_per_cell_y = 1853.2
+    lat = np.radians(U_NORTH - (np.arange(U_ROWS) + 0.5) / 120.0)
+    metres_per_cell_y = 926.6
     gy, gx = np.gradient(z)
-    exaggeration = 14.0
+    exaggeration = 10.0
     dzdx = exaggeration * gx / (metres_per_cell_y * np.cos(lat))[:, None]  # eastward slope
     dzdy = exaggeration * -gy / metres_per_cell_y  # northward slope
     norm = np.sqrt(dzdx**2 + dzdy**2 + 1.0)
@@ -1270,13 +1584,13 @@ def render_preview(path: Path) -> None:
     rgb[~has_tile & land] = (200, 60, 200)  # land without elevation: should be rare
 
     # Pack projection: equirectangular with standard parallel 50N -> stretch rows by 1/cos(50).
-    out_h = round(ROWS / math.cos(math.radians(50.0)))
-    src_row = (np.arange(out_h) + 0.5) * ROWS / out_h - 0.5
-    i0 = np.clip(np.floor(src_row).astype(int), 0, ROWS - 1)
-    i1 = np.clip(i0 + 1, 0, ROWS - 1)
+    out_h = round(U_ROWS / math.cos(math.radians(50.0)))
+    src_row = (np.arange(out_h) + 0.5) * U_ROWS / out_h - 0.5
+    i0 = np.clip(np.floor(src_row).astype(int), 0, U_ROWS - 1)
+    i1 = np.clip(i0 + 1, 0, U_ROWS - 1)
     frac = np.clip(src_row - i0, 0, 1)[:, None, None]
     img = rgb[i0] * (1 - frac) + rgb[i1] * frac
-    transform = Affine((EAST - WEST) / COLS, 0, WEST, 0, -(NORTH - SOUTH) / out_h, NORTH)
+    transform = Affine((U_EAST - U_WEST) / U_COLS, 0, U_WEST, 0, -(U_NORTH - U_SOUTH) / out_h, U_NORTH)
 
     def load(name):
         return json.loads((STAGE / name).read_text("utf-8"))["features"]
@@ -1287,9 +1601,9 @@ def render_preview(path: Path) -> None:
     def burn(shapes, all_touched):
         shapes = [s for s in shapes if not s.is_empty]
         if not shapes:
-            return np.zeros((out_h, COLS), dtype=bool)
+            return np.zeros((out_h, U_COLS), dtype=bool)
         return rasterio.features.rasterize(
-            shapes, out_shape=(out_h, COLS), transform=transform, all_touched=all_touched, dtype="uint8"
+            shapes, out_shape=(out_h, U_COLS), transform=transform, all_touched=all_touched, dtype="uint8"
         ).astype(bool)
 
     lakes = burn([Polygon(deg(p[0]), [deg(r) for r in p[1:]]) for f in load("lakes.json") for p in f["polygons"]], False)
@@ -1299,12 +1613,26 @@ def render_preview(path: Path) -> None:
         True,
     )
     img[rivers] = img[rivers] * 0.35 + np.array((40, 90, 190)) * 0.65
-    borders = burn(
-        [LineString(deg(r)) for f in load("countries_ukr.json") for p in f["polygons"] for r in p], True
+    roads = burn([LineString(deg(l)) for f in load("roads_ukr.json") for l in f["lines"]], True)
+    img[roads] = (214, 120, 40)
+    oblast_lines = burn(
+        [LineString(deg(r)) for f in load("oblasts_ukr.json") for p in f["polygons"] for r in p], True
     )
-    img[borders] = (30, 30, 30)
+    img[oblast_lines] = img[oblast_lines] * 0.4 + np.array((90, 30, 90)) * 0.6
+    countries = load("countries_ukr.json")
+    neighbours = burn(
+        [LineString(deg(r)) for f in countries if f["id"] != "UKR" for p in f["polygons"] for r in p], True
+    )
+    img[neighbours] = (120, 120, 120)  # neighbouring countries: muted
+    ukraine = burn([LineString(deg(r)) for f in countries if f["id"] == "UKR" for p in f["polygons"] for r in p], True)
+    img[dilate(ukraine)] = (20, 20, 20)  # Ukraine's own border: prominent
 
-    places = sorted(load("places.json"), key=lambda f: (-int(f["props"].get("pop_max", "0")), f["id"]))[:30]
+    in_box = [
+        f for f in load("places.json")
+        if U_WEST * COORD_SCALE <= f["point"][0] <= U_EAST * COORD_SCALE
+        and U_SOUTH * COORD_SCALE <= f["point"][1] <= U_NORTH * COORD_SCALE
+    ]
+    places = sorted(in_box, key=lambda f: (-int(f["props"].get("pop_max", "0")), f["id"]))[:45]
     for f in places:
         col, row = ~transform * (f["point"][0] / COORD_SCALE, f["point"][1] / COORD_SCALE)
         col, row = int(col), int(row)
@@ -1314,7 +1642,7 @@ def render_preview(path: Path) -> None:
         label = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode().upper()
         glyph = np.pad(text_mask(label), 1)
         gh, gw = glyph.shape
-        top, left = min(max(0, row - 4), out_h - gh), min(col + 6, COLS - gw)
+        top, left = min(max(0, row - 4), out_h - gh), min(col + 6, U_COLS - gw)
         if left < 0:
             continue
         window = img[top : top + gh, left : left + gw]
@@ -1323,7 +1651,7 @@ def render_preview(path: Path) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     write_png(path, np.clip(np.rint(img), 0, 255).astype(np.uint8))
-    log(f"QA preview: {path} ({COLS} x {out_h} px, not part of the pack)")
+    log(f"QA preview: {path} ({U_COLS} x {out_h} px, not part of the pack)")
 
 
 # --------------------------------------------------------------------------------------
@@ -1350,7 +1678,8 @@ def main() -> int:
 
     log(f"  [{lap()}]")
     log("Relief")
-    elev, tile_valid, metas = build_relief(present)
+    elev, tile_valid = build_relief(REGION, present)
+    metas = [json.loads((TILE_CACHE / f"{name}.json").read_text("utf-8")) for name in present]
     for meta in metas:
         inputs.append({"url": meta["url"], "bytes": meta["bytes_fetched"], "etag": meta["etag"]})
     inputs.sort(key=lambda item: item["url"])
@@ -1360,17 +1689,22 @@ def main() -> int:
     log(f"  tiles expected {len(present) + len(missing)}, present {len(present)}, missing {len(missing)}")
     log(f"  overview shapes (rows, cols): {shapes}; S3 object dates: {object_dates}")
     log(f"  bytes fetched from DEM tiles (range requests): {tile_bytes:,} in {sum(m['range_requests'] for m in metas)} requests")
+    log(f"  60 arc-second regional grid [{lap()}]")
+    elev_u, tile_valid_u = build_relief(UKRAINE, present)
+    log(f"  30 arc-second Ukraine grid, {U_COLS} x {U_ROWS} [{lap()}]")
 
     log(f"  [{lap()}]")
     log("Vector layers")
-    land = build_land_mask()
-    log(f"  land mask [{lap()}]")
+    land = build_land_mask(REGION)
+    land_u = build_land_mask(UKRAINE)
+    log(f"  land masks [{lap()}]")
     mask = (tile_valid.astype(np.uint8) * MASK_TILE) | (land.astype(np.uint8) * MASK_LAND)
+    mask_u = (tile_valid_u.astype(np.uint8) * MASK_TILE) | (land_u.astype(np.uint8) * MASK_LAND)
     layers = [build_countries(variant, stem) for variant, stem in COUNTRY_VARIANTS]
-    layers += [build_lakes(), build_rivers(), build_places()]
+    layers += [build_lakes(), build_rivers(), build_places(), build_oblasts(), build_roads(ukraine_polygon())]
     log(f"  layers [{lap()}]")
     layer_entries = []
-    for layer, (variant, _) in zip(layers, COUNTRY_VARIANTS + [(None, None)] * 3):
+    for layer, (variant, _) in zip(layers, COUNTRY_VARIANTS + [(None, None)] * 5):
         check_layer_format(layer)
         entry = {"id": layer["layer_id"], "asset": f"{layer['layer_id']}.json", "geometry": layer["geometry"]}
         if variant:
@@ -1381,8 +1715,12 @@ def main() -> int:
     files = {f"{layer['layer_id']}.json": layer_bytes(layer) for layer in layers}
     files["relief_60s.i16le.bin"] = elev.tobytes()
     files["relief_mask.u8.bin"] = mask.tobytes()
+    files["relief_ukraine_30s.i16le.bin"] = elev_u.tobytes()
+    files["relief_ukraine_30s_mask.u8.bin"] = mask_u.tobytes()
     files["ATTRIBUTION.md"] = attribution_md(len(present), len(missing)).encode("utf-8")
     assert len(files["relief_60s.i16le.bin"]) == COLS * ROWS * 2 and len(files["relief_mask.u8.bin"]) == COLS * ROWS
+    assert len(files["relief_ukraine_30s.i16le.bin"]) == U_COLS * U_ROWS * 2
+    assert len(files["relief_ukraine_30s_mask.u8.bin"]) == U_COLS * U_ROWS
     assets = [
         {"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         for name, data in sorted(files.items())
@@ -1396,7 +1734,10 @@ def main() -> int:
 
     # All checks run on the staged files; a failure leaves the pack in OUT untouched.
     check_relief(elev, mask)
+    check_relief_detail(elev_u, mask_u, elev)
     check_countries()
+    check_oblasts()
+    check_ukrainian_places()
     check_places()
     for entry in layer_entries:
         log(f"  layer {entry['id']}: {entry['feature_count']} features")

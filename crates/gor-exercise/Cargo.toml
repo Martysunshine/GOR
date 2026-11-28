@@ -20,6 +20,8 @@ clap.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+gor-sim.workspace = true
+gor-profiles.workspace = true
 
 [lints]
 workspace = true

@@ -37,15 +37,37 @@ pub fn builtin_registry() -> ProfileRegistry {
     registry
 }
 
-/// The Stage 1 plan for `world` (the Ridge Road baseline).
+/// The air path the preview drone flies in `world`: Ridge Road's Valley Yard
+/// loop when the exercise has it (so Ridge Road is unchanged), otherwise the
+/// first air path by ID, so every exercise (including real-terrain packs)
+/// opens. `None` when the exercise has no air path at all.
+pub fn preview_air_path(world: &World) -> Option<AirPathId> {
+    let valley = AirPathId::new(ridge_road::VALLEY_YARD_AIR_PATH).ok()?;
+    if world.air_paths.contains_key(&valley) {
+        return Some(valley);
+    }
+    world.air_paths.keys().next().cloned()
+}
+
+/// The Stage 1 plan for `world`: one aerial inspector flying the exercise's
+/// own air path (Ridge Road: the Valley Yard loop). An exercise with no air
+/// path gets the same vehicle parked (a stationary preview), so opening an
+/// exercise never fails because of the preview.
 pub fn stage1_plan(world: &World, registry: &ProfileRegistry) -> Result<RunPlan, DemoError> {
     use gor_core::ids::{PlanId, ProfileId, VehicleId};
+    let (task, title) = match preview_air_path(world) {
+        Some(path_id) => {
+            let name = world.air_paths.get(&path_id).map(|p| p.name().to_string()).unwrap_or_default();
+            (Task::AirPath { path_id, laps: 1 }, format!("Stage 1 demonstration: {name}"))
+        }
+        None => (Task::Stationary, "Stage 1 demonstration: stationary preview".to_string()),
+    };
     let profile_id = ProfileId::new("ridge-camera-v1")?;
     let version = registry.latest(&profile_id).ok_or(DemoError::MissingProfile("ridge-camera-v1"))?;
     Ok(RunPlan {
         schema_version: 1,
         plan_id: PlanId::new("stage1-demo")?,
-        title: "Stage 1 demonstration: Valley Yard inspection loop".into(),
+        title,
         exercise: world.exercise.clone(),
         tick_ms: gor_core::units::DEFAULT_TICK_MS,
         duration_ticks: DEMO_DURATION_TICKS,
@@ -57,7 +79,7 @@ pub fn stage1_plan(world: &World, registry: &ProfileRegistry) -> Result<RunPlan,
             profile_id,
             profile_hash: version.hash.clone(),
             depart_tick: Some(0),
-            task: Task::AirPath { path_id: AirPathId::new(ridge_road::VALLEY_YARD_AIR_PATH)?, laps: 1 },
+            task,
         }],
         events: Vec::new(),
     })

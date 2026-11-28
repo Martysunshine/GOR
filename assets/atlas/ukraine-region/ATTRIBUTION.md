@@ -1,7 +1,9 @@
-# Attribution: atlas pack `ukraine-region` (version 2026.11.28)
+# Attribution: atlas pack `ukraine-region` (version 2026.11.29)
 
 Regional reference atlas for 13°E–45°E, 43°N–57°N: Ukraine, Poland, Slovakia, Hungary,
-Romania, Moldova, Belarus, western Russia and the areas between them. Every source file was
+Romania, Moldova, Belarus, western Russia and the areas between them. The pack is
+Ukraine-first: Ukraine has its own finer relief (30 arc-second, section 2), its oblasts and a
+coarse highway layer; the neighbouring countries only give context. Every source file was
 retrieved on 2026-11-28 and processed with `tools/atlas-prep/prepare_atlas.py`. The pack is a
 derived, generalised product for geographic reference only. It is not an authority on
 international boundaries and must not be used for navigation or engineering.
@@ -24,6 +26,8 @@ international boundaries and must not be used for navigation or engineering.
 | `lakes.json` | `ne_10m_lakes.geojson` |
 | `rivers.json` | `ne_10m_rivers_lake_centerlines.geojson` |
 | `places.json` | `ne_10m_populated_places_simple.geojson` |
+| `oblasts_ukr.json` | `ne_10m_admin_1_states_provinces.geojson` (Ukrainian features, see "Oblasts") |
+| `roads_ukr.json` | `ne_10m_roads.geojson` (type "Major Highway" or "Secondary Highway", inside Ukraine) |
 
 Changes made to the source data: clipped to the pack bounds, lines and polygon outlines
 simplified with a tolerance of 0.004° (about 400 m), coordinates rounded to 0.0001°, attributes
@@ -44,6 +48,33 @@ In Natural Earth's own words, it "draws boundaries of sovereign states according
 version 5 for users who need a different convention. The boundaries reflect the Natural Earth
 data of May 2022 and have not been updated since. The same holds for water: the Kakhovka
 Reservoir on the Dnipro, which drained after the dam was destroyed in June 2023, is still drawn.
+
+### Oblasts
+
+`oblasts_ukr.json` has the 27 first-level divisions of Ukraine: 24 oblasts, the Autonomous
+Republic of Crimea, Kyiv City and Sevastopol. It follows the `ukr` convention of the country
+layer, i.e. Crimea and Sevastopol are part of Ukraine. What the source itself shows: in
+`ne_10m_admin_1_states_provinces.geojson` (default, de facto layer) Natural Earth attributes
+the two features "Crimea" (ISO 3166-2 `UA-43`) and "Sevastopol" (`UA-40`) to Russia
+(`ADM0_A3` = `RUS`); the other 25 Ukrainian features carry `UKR`. The pack keeps the source
+attribution in the property `source_adm0_a3` of each oblast and takes the two Crimean features
+into the oblast layer only because the `ukr` country layer shows Crimea inside Ukraine. This is
+the source's depiction, not a statement by the pack. Kyiv City (`UA-30`) is a hole in the Kyiv
+Oblast polygon (`UA-32`). The oblasts were simplified together as one coverage
+(`shapely.coverage_simplify`, tolerance 0.004°), so neighbouring oblasts
+share their borders exactly; their outer outline can differ from the `ukr` country outline by
+the simplification tolerance. Names are Natural Earth's English names (`name_en`, with
+"Kyiv Oblast" and "Kyiv City" to tell the two Kyivs apart); `name_uk` is the Ukrainian name.
+
+### Highways
+
+`roads_ukr.json` holds the Natural Earth road segments of type "Major Highway" (6 pieces) or
+"Secondary Highway" (84 pieces) that lie inside the `ukr` Ukraine outline, clipped to it and
+simplified. Natural Earth's 1:10m roads are a coarse, incomplete overview of trunk roads. They
+are not a road map, are not routable and must not be used for navigation. Railways are not
+included: Natural Earth's are too coarse for Ukraine.
+
+### Places
 
 `places.json` is a single layer shared by all three variants. Its `adm0name` attribute is
 Natural Earth's de facto attribution and does not change with the variant: towns in Crimea
@@ -99,6 +130,19 @@ are absent and are stored as no-data, never as zero. The source defines no no-da
 own, so sea and lake surfaces that fall inside an existing tile keep the producer's
 water-surface height (about 0 m for the Black Sea, the Sea of Azov and the Baltic).
 
+### The Ukraine detail relief
+
+`relief_ukraine_30s.i16le.bin` is a second **resampled overview**, at **30 arc-seconds**
+(about 0.93 km north–south and 0.6 km east–west at 50°N), over a Ukraine bounding box of
+22.0°E–40.5°E, 44.0°N–52.6°N (2220 × 1032 cells, row 0 northernmost, int16
+little-endian, no-data value -32768). Ukraine itself spans about 22.1°E–40.2°E and
+44.4°N–52.4°N; the box adds a margin. It is built exactly like the 60″ grid, from the same
+cached 12″ overview pixels of the tiles, by exact area-weighted averaging (never by nearest
+sampling), and is 2 × 2 finer: each 60″ cell is the mean of four detail cells to within the
+rounding of the stored whole metres. Its mask `relief_ukraine_30s_mask.u8.bin` has the same two
+bits as below. It is still an overview of a 90 m surface model: do not read spot heights,
+slopes or lines of sight from it. The 60″ relief remains the context layer for the whole region.
+
 ### How the mask was built
 
 `relief_mask.u8.bin` has one byte per relief cell, in the same layout.
@@ -112,6 +156,8 @@ water-surface height (about 0 m for the Black Sea, the Sea of Azov and the Balti
   `pol` file differs by about 1 km² on the Croatia–Slovenia border. Natural Earth's 1:10m
   coastline is generalised, so this land flag and the DEM's own shoreline can disagree by a
   cell or two along coasts.
+
+For the detail relief the land flag is the cell centre of the 30″ cell against the same polygons.
 
 A cell with bit 0 set and bit 1 clear is water inside a source tile; a cell with bit 1 set and
 bit 0 clear is Natural Earth land with no elevation data.

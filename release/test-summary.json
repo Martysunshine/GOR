@@ -1,16 +1,16 @@
 {
-  "generated_utc": "2026-11-28T18:56:32Z",
+  "generated_utc": "2026-11-28T20:10:33Z",
   "mode": "quick",
-  "failed_suites": 8,
-  "seconds": 2.4,
+  "failed_suites": 1,
+  "seconds": 2486.7,
   "suites": [
     {
       "suite": "cargo test --workspace --lib",
       "status": "FAIL",
       "passed": 0,
       "failed": 0,
-      "detail": "cargo test exited 1 (0 passed, 0 failed)",
-      "seconds": 0.9
+      "detail": "cargo test exited 101 (0 passed, 0 failed)",
+      "seconds": 2364.6
     },
     {
       "suite": "cargo clippy -D warnings",
@@ -21,20 +21,12 @@
       "seconds": 0
     },
     {
-      "suite": "build gor-headless",
-      "status": "FAIL",
-      "passed": null,
-      "failed": null,
-      "detail": "'cargo build -p gor-cli' failed with exit code 1",
-      "seconds": 0.0
-    },
-    {
       "suite": "gor-headless pack verify",
-      "status": "FAIL",
+      "status": "PASS",
       "passed": null,
-      "failed": null,
-      "detail": "gor-headless was not built",
-      "seconds": 0.0
+      "failed": 0,
+      "detail": "pack verify: OK",
+      "seconds": 0.8
     },
     {
       "suite": "gor-headless smoke",
@@ -46,43 +38,43 @@
     },
     {
       "suite": "gor-headless golden check",
-      "status": "FAIL",
+      "status": "PASS",
       "passed": null,
-      "failed": null,
-      "detail": "gor-headless was not built",
-      "seconds": 0.0
+      "failed": 0,
+      "detail": "golden check: OK (3 files, byte for byte)",
+      "seconds": 2.7
     },
     {
       "suite": "audit: no network crates (D-20, X-16)",
-      "status": "FAIL",
-      "passed": null,
-      "failed": null,
-      "detail": "'cargo tree -p gor-app -e normal,build --target all --prefix none --offline' failed with exit code 1",
-      "seconds": 0.2
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "detail": "gor-app (355 crates), gor-cli (71 crates)",
+      "seconds": 3.4
     },
     {
       "suite": "audit: headless has no window/MuJoCo (X-15)",
-      "status": "FAIL",
-      "passed": null,
-      "failed": null,
-      "detail": "'cargo tree -p gor-cli -e normal,build --target all --prefix none --offline' failed with exit code 1",
-      "seconds": 0.2
+      "status": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "detail": "gor-cli tree clean",
+      "seconds": 1.6
     },
     {
       "suite": "audit: gor.exe does not link MuJoCo (X-17)",
-      "status": "FAIL",
-      "passed": null,
-      "failed": null,
-      "detail": "'cargo tree -p gor-app -e normal,build --target all --prefix none --offline' failed with exit code 1",
-      "seconds": 0.1
+      "status": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "detail": "gor-app tree clean",
+      "seconds": 3.0
     },
     {
       "suite": "audit: only gor-app uses gor-ui (X-18)",
-      "status": "FAIL",
-      "passed": null,
-      "failed": null,
-      "detail": "'cargo tree -i gor-ui -e normal,build --prefix none --offline' failed with exit code 1",
-      "seconds": 0.2
+      "status": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "detail": "dependents: gor-app",
+      "seconds": 2.1
     }
   ]
 }

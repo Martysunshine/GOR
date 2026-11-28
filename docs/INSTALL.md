@@ -12,8 +12,8 @@ build tools, crates and MuJoCo). After that, everything runs offline.
 | Need | Detail |
 | --- | --- |
 | Windows 11, x64 | The only platform the package was built and tested on (see `KNOWN_LIMITS.md`). |
-| The zip | `gor-<version>-windows-x64.zip` (about 30 MiB; size and SHA-256 are in `RELEASE_NOTES.md`). |
-| Visual C++ runtime | **Shipped app-locally if the build needs it** - `package.ps1` audits every exe/dll's imports and copies `vcruntime140*.dll` / `msvcp140*.dll` next to the programs. Nothing to install. If `RELEASE_NOTES.md` says "VC++ runtime needed: False" there are none to ship. |
+| The zip | `gor-<version>-windows-x64.zip` (about 19 MiB; size and SHA-256 are in `RELEASE_NOTES.md`). |
+| Visual C++ Redistributable 2015-2022 (x64), **14.40 or newer** | **Install once if it is not already on the machine** (Microsoft's `vc_redist.x64.exe`). `gor.exe`, `gor-view3d.exe`, `gor-headless.exe` and `mujoco.dll` import `vcruntime140.dll` / `msvcp140.dll`. The build laptop only has an older (14.29) redist, and older DLLs placed next to `mujoco.dll` break it, so they are **not** shipped app-locally. `RELEASE_NOTES.md` says what the build actually did. |
 | A GPU driver with OpenGL (optional) | Only the optional 3D view needs an OpenGL context (compatibility profile, 3.3+). Without it the 2D views work and the app says "3D unavailable". |
 | About 150 MiB free disk | Plus room for your runs (every snapshot of a run is recorded; long runs use memory and disk). |
 
@@ -90,7 +90,7 @@ Delete the unzipped folder. To remove your data as well, delete the profile dire
 | Symptom | What to do |
 | --- | --- |
 | "3D unavailable" | Expected on a machine without a usable OpenGL driver. The 2D views and everything else keep working. Run `gor.exe --probe-3d` for the reason, update the graphics driver, or use `--no-3d`. |
-| "The code execution cannot proceed because ... .dll was not found" | A file was removed from the folder, or the VC++ runtime is required but was not shipped. Re-extract the zip; run `verify_package.ps1`; if `vcruntime140.dll` or `msvcp140.dll` is named, install the Microsoft Visual C++ Redistributable (x64) once. |
+| "The code execution cannot proceed because ... .dll was not found" | A file was removed from the folder, or the Visual C++ Redistributable is missing. Re-extract the zip; if `vcruntime140.dll`, `vcruntime140_1.dll` or `msvcp140.dll` is named, install the Microsoft Visual C++ Redistributable (x64, 14.40+) once. |
 | Windows SmartScreen "Windows protected your PC" | The programs are not code-signed. Choose "More info" then "Run anyway" only if the zip's SHA-256 matches the published one. |
 | "The bundled assets were not found" | `assets\` must sit beside `gor.exe`. Pass `--assets <dir>` or set `GOR_ASSETS`. |
 | Antivirus quarantines a file | Restore it and re-check against `SHA256SUMS`. |

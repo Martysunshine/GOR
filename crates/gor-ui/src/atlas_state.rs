@@ -8,6 +8,15 @@
 //!
 //! ## Frame of reference
 //!
+//! ## Ukraine first
+//!
+//! When the pack has a Ukraine ([`AtlasPack::ukraine_bounds`]) the first frame fits
+//! Ukraine rather than the whole region ([`AtlasState::fit_initial`]), the other
+//! countries are drawn dimmed, and places in neighbouring countries are hidden
+//! unless [`AtlasState::show_neighbours`] is set. A pack without a Ukraine (the
+//! synthetic test pack, an older pack) behaves as before: the whole region is
+//! fitted and every place is shown.
+//!
 //! The camera lives in the pack's own projection (kilometres, x east, y north,
 //! see [`gor_atlas::Projection`]); on screen east is right and north is up.
 //! `km_per_pt` is the number of kilometres in one logical screen point.
@@ -19,7 +28,7 @@ use std::collections::BTreeMap;
 /// Closest zoom: 0.1 km per point (the relief cells are 1.9 km wide, so this is
 /// already far finer than the data).
 pub const MIN_KM_PER_PT: f64 = 0.1;
-/// Space kept free around the region by "Fit region", in points.
+/// Space kept free around the region (or Ukraine) by the fit operations, in points.
 pub const FIT_MARGIN_PT: f32 = 12.0;
 /// Viewport assumed for camera operations before the map has been drawn once.
 const FALLBACK_VIEWPORT: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 800.0, y: 600.0 } };
@@ -220,8 +229,20 @@ pub struct AtlasState {
     pub hover: Option<AtlasHover>,
     /// Where the map was drawn last frame.
     pub map_rect: Option<Rect>,
-    /// Fit the whole region on the next map frame (true until the first frame).
+    /// Fit Ukraine (the whole region when the pack has no Ukraine) on the next map frame
+    /// (true until the first frame).
     pub fit_pending: bool,
+    /// Draw the oblast borders and names (default on; only when the pack has oblasts).
+    pub show_oblasts: bool,
+    /// Draw the coarse highways of Ukraine (default on; only when the pack has them).
+    pub show_roads: bool,
+    /// Draw the 30 arc-second Ukraine detail relief over the regional relief (default on).
+    pub show_detail_relief: bool,
+    /// Show places of neighbouring countries on the map (default off). The neighbours'
+    /// outlines are always drawn, dimmed.
+    pub show_neighbours: bool,
+    /// The oblast under the cursor (name), if the pack has oblasts.
+    pub hover_oblast: Option<String>,
 
     identity: (String, String),
     projection: Projection,
@@ -229,10 +250,16 @@ pub struct AtlasState {
     bounds_km: ([f64; 2], [f64; 2]),
     relief_texture: Option<TextureHandle>,
     relief_builds: u32,
+    detail_tiles: Vec<DetailTile>,
+    detail_builds: u32,
+    /// Ukraine's bounding box (south-west, north-east) in the default convention.
+    ukraine_box: Option<(LonLat, LonLat)>,
     /// Indices into the place layer, most prominent first.
     place_order: Vec<usize>,
     /// Country name of each place (by index) per variant, by point-in-polygon.
     place_countries: BTreeMap<String, Vec<Option<String>>>,
+    /// Whether each place (by index) lies in Ukraine per variant, by point-in-polygon.
+    place_ukraine: BTreeMap<String, Vec<bool>>,
 }
 
 impl std::fmt::Debug for AtlasState {
@@ -248,8 +275,9 @@ impl std::fmt::Debug for AtlasState {
 }
 
 impl AtlasState {
-    /// A fresh state for `atlas`: default variant, every layer on, the whole
-    /// region fitted on the first frame.
+    /// A fresh state for `atlas`: default variant, every layer on, Ukraine (or the
+    /// whole region if the pack has none) fitted on the first frame, neighbouring
+    /// countries' places hidden.
     pub fn new(atlas: &AtlasPack) -> Self {
         let m = atlas.manifest();
         let projection = *atlas.projection();
@@ -264,7 +292,10 @@ impl AtlasState {
                 .then(pb.pop_max.cmp(&pa.pop_max))
                 .then_with(|| pa.id.cmp(&pb.id))
         });
-        Self {
+        let ukraine_box = atlas
+            .ukraine_bounds()
+            .map(|b| (LonLat::new(b.west_deg, b.south_deg), LonLat::new(b.east_deg, b.north_deg)));
+        let mut state = Self {
             camera: AtlasCamera {
                 centre_km: [(bounds_km.0[0] + bounds_km.1[0]) * 0.5, (bounds_km.0[1] + bounds_km.1[1]) * 0.5],
                 km_per_pt: 1.0,
@@ -279,15 +310,26 @@ impl AtlasState {
             hover: None,
             map_rect: None,
             fit_pending: true,
+            show_oblasts: true,
+            show_roads: true,
+            show_detail_relief: true,
+            show_neighbours: false,
+            hover_oblast: None,
             identity: (m.pack_id.clone(), m.content_hash.clone()),
             projection,
             bounds: m.bounds,
             bounds_km,
             relief_texture: None,
             relief_builds: 0,
+            detail_tiles: Vec::new(),
+            detail_builds: 0,
+            ukraine_box,
             place_order,
             place_countries: BTreeMap::new(),
-        }
+            place_ukraine: BTreeMap::new(),
+        };
+        state.ensure_place_countries(atlas);
+        state
     }
 
     /// Whether this state was made for `atlas`.
@@ -362,12 +404,32 @@ impl AtlasState {
         }
     }
 
-    /// Show the whole region.
+    /// Show the whole region ("Region" button).
     pub fn fit_region(&mut self, viewport: Rect) {
         let (lo, hi) = self.bounds_km;
         self.camera.centre_km = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
         self.camera.km_per_pt = self.fit_km_per_pt(viewport);
         self.clamp(viewport);
+    }
+
+    /// Whether the pack has a Ukraine to focus on.
+    pub fn has_ukraine(&self) -> bool {
+        self.ukraine_box.is_some()
+    }
+
+    /// Show Ukraine's bounding box (default convention). Returns `false`, changing
+    /// nothing, when the pack has no Ukraine.
+    pub fn fit_ukraine(&mut self, viewport: Rect) -> bool {
+        let Some((sw, ne)) = self.ukraine_box else { return false };
+        self.fit_box(viewport, sw, ne);
+        true
+    }
+
+    /// The first-frame camera: Ukraine, or the whole region when there is none.
+    pub fn fit_initial(&mut self, viewport: Rect) {
+        if !self.fit_ukraine(viewport) {
+            self.fit_region(viewport);
+        }
     }
 
     /// Show a longitude/latitude box (south-west, north-east corner) with a margin.
@@ -465,6 +527,61 @@ impl AtlasState {
         })
     }
 
+    /// The tiles of the Ukraine detail-relief image (empty until built). The image is
+    /// split because it is wider than the smallest texture size a GPU must support.
+    pub fn detail_tiles(&self) -> &[DetailTile] {
+        &self.detail_tiles
+    }
+
+    /// How many times the detail relief image has been rendered (0 or 1).
+    pub fn detail_build_count(&self) -> u32 {
+        self.detail_builds
+    }
+
+    /// Build the detail-relief textures once; returns whether the pack has a detail relief.
+    ///
+    /// The image is the same shaded relief as the regional one, with its outer
+    /// [`DETAIL_FEATHER_CELLS`] cells fading to transparent so the detail blends into the
+    /// regional relief underneath instead of ending in a hard edge. It is cut into tiles no
+    /// larger than the context's maximum texture side (2048 by default), each carrying one
+    /// extra row/column of its neighbours so linear filtering shows no seam.
+    pub fn ensure_detail_texture(&mut self, ctx: &egui::Context, atlas: &AtlasPack) -> bool {
+        let Some(relief) = atlas.relief_detail() else { return false };
+        if self.detail_tiles.is_empty() {
+            self.detail_builds += 1;
+            let (cols, rows) = (relief.cols as usize, relief.rows as usize);
+            let mut rgba = relief.shaded_rgba(&ShadeStyle::default());
+            feather_edges(&mut rgba, cols, rows, DETAIL_FEATHER_CELLS);
+            let side = ctx.input(|i| i.max_texture_side).max(64) - 2;
+            let (nx, ny) = (cols.div_ceil(side), rows.div_ceil(side));
+            for j in 0..ny {
+                for i in 0..nx {
+                    let (c0, c1) = (i * cols / nx, (i + 1) * cols / nx);
+                    let (r0, r1) = (j * rows / ny, (j + 1) * rows / ny);
+                    let (e0, e1) = (c0.saturating_sub(1), (c1 + 1).min(cols));
+                    let (f0, f1) = (r0.saturating_sub(1), (r1 + 1).min(rows));
+                    let (w, h) = (e1 - e0, f1 - f0);
+                    let mut buf = Vec::with_capacity(w * h * 4);
+                    for r in f0..f1 {
+                        buf.extend_from_slice(&rgba[(r * cols + e0) * 4..(r * cols + e1) * 4]);
+                    }
+                    let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &buf);
+                    let texture = ctx.load_texture(
+                        format!("gor.atlas.relief.detail.{i}.{j}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    let uv = Rect::from_min_max(
+                        pos2((c0 - e0) as f32 / w as f32, (r0 - f0) as f32 / h as f32),
+                        pos2((c1 - e0) as f32 / w as f32, (r1 - f0) as f32 / h as f32),
+                    );
+                    self.detail_tiles.push(DetailTile { texture, cols: c0..c1, rows: r0..r1, uv });
+                }
+            }
+        }
+        true
+    }
+
     // ------------------------------------------------------------------ places
 
     /// Indices into `atlas.places().features`, national capitals first, then by
@@ -477,6 +594,10 @@ impl AtlasState {
     /// (point-in-polygon, never `adm0name`). Called by the screen every frame;
     /// does work only once per variant.
     pub fn ensure_place_countries(&mut self, atlas: &AtlasPack) {
+        if !self.place_ukraine.contains_key(&self.variant) {
+            let flags = atlas.places().features.iter().map(|p| atlas.place_is_ukraine(&self.variant, p)).collect();
+            self.place_ukraine.insert(self.variant.clone(), flags);
+        }
         if !self.place_countries.contains_key(&self.variant) {
             let names = atlas
                 .places()
@@ -488,11 +609,57 @@ impl AtlasState {
         }
     }
 
+    /// Whether place number `index` is a neighbour's: the pack has a Ukraine and the place
+    /// is not in it under the active variant (by point-in-polygon). `false` when the pack
+    /// has no Ukraine or the cache is not filled yet, so such places are never hidden.
+    pub fn place_is_neighbour(&self, index: usize) -> bool {
+        self.ukraine_box.is_some()
+            && self.place_ukraine.get(&self.variant).and_then(|v| v.get(index)).is_some_and(|in_ukraine| !in_ukraine)
+    }
+
+    /// Whether place number `index` may be drawn: Ukrainian places always, neighbours'
+    /// only with [`AtlasState::show_neighbours`].
+    pub fn place_shown(&self, index: usize) -> bool {
+        self.show_neighbours || !self.place_is_neighbour(index)
+    }
+
     /// The country of place number `index` under the active variant, by
     /// point-in-polygon (`None` if the cache is not filled yet, or the place is
     /// outside every outline).
     pub fn place_country_name(&self, index: usize) -> Option<&str> {
         self.place_countries.get(&self.variant)?.get(index)?.as_deref()
+    }
+}
+
+/// One texture of the detail relief: the cells `cols × rows` of the grid, drawn from `uv`.
+#[derive(Clone)]
+pub struct DetailTile {
+    pub texture: TextureHandle,
+    /// Columns of the detail grid this tile shows (west to east).
+    pub cols: std::ops::Range<usize>,
+    /// Rows of the detail grid this tile shows (north to south).
+    pub rows: std::ops::Range<usize>,
+    /// The part of the texture to draw (the texture holds one more cell on interior sides).
+    pub uv: Rect,
+}
+
+/// Cells at the edge of the detail relief image that fade out (about 11 km at 30 arc-seconds).
+pub const DETAIL_FEATHER_CELLS: usize = 12;
+
+/// Scale the alpha of an RGBA image to nearly 0 at its outer edge and back to 255 `cells` cells in.
+fn feather_edges(rgba: &mut [u8], cols: usize, rows: usize, cells: usize) {
+    if cells == 0 || cols == 0 || rows == 0 {
+        return;
+    }
+    for r in 0..rows {
+        let dr = r.min(rows - 1 - r);
+        for c in 0..cols {
+            let d = dr.min(c).min(cols - 1 - c);
+            if d < cells {
+                let a = &mut rgba[(r * cols + c) * 4 + 3];
+                *a = ((u32::from(*a) * (d as u32 * 2 + 1)) / (cells as u32 * 2)).min(255) as u8;
+            }
+        }
     }
 }
 
@@ -524,6 +691,19 @@ mod tests {
     }
 
     #[test]
+    fn the_detail_image_fades_at_its_edge_only() {
+        let (cols, rows) = (40, 30);
+        let mut img = vec![255u8; cols * rows * 4];
+        feather_edges(&mut img, cols, rows, 12);
+        let alpha = |c: usize, r: usize| img[(r * cols + c) * 4 + 3];
+        assert!(alpha(0, 15) < 20 && alpha(20, 0) < 20, "the outermost cells are nearly transparent");
+        assert_eq!(alpha(20, 15), 255, "the middle is untouched");
+        assert!(alpha(3, 15) > alpha(0, 15) && alpha(11, 15) > alpha(3, 15), "alpha ramps up");
+        assert_eq!(alpha(12, 15), 255);
+        assert_eq!(img[0], 255, "colour channels are not touched");
+    }
+
+    #[test]
     fn hover_lines_say_what_the_data_says() {
         let h = AtlasHover {
             at: LonLat::new(30.5234, 50.4501),
@@ -534,6 +714,7 @@ mod tests {
         let lines = h.lines(60);
         assert_eq!(lines[0], "lat 50.4501, lon 30.5234");
         assert_eq!(lines[1], "elevation 187 m (surface model, 60 arc-second overview cell)");
+        assert_eq!(h.lines(30)[1], "elevation 187 m (surface model, 30 arc-second overview cell)");
         assert_eq!(lines[2], "country: Ukraine");
         assert_eq!(lines[3], "nearest place: Kyiv (2 km)");
     }

@@ -2,7 +2,10 @@
 //!
 //! Loads the atlas pack (`assets/atlas/ukraine-region/`): country outlines
 //! under three boundary conventions, lakes, rivers, populated places and a
-//! low-resolution relief overview, each with its source attribution.
+//! low-resolution relief overview, each with its source attribution. A
+//! Ukraine-first pack also carries a finer 30 arc-second relief over Ukraine
+//! ([`AtlasPack::relief_detail`]), the oblasts ([`AtlasPack::oblasts`]) and
+//! coarse highways ([`AtlasPack::roads`]); all three are optional.
 //!
 //! * [`AtlasPack::open`] verifies every listed asset (presence, size,
 //!   SHA-256, content hash) through [`gor_core::pack::verify_assets`] before
@@ -36,7 +39,8 @@ pub use layers::{
     LineLayer, Mesh2, PointFeature, PointLayer, PolygonFeature, PolygonLayer,
 };
 pub use manifest::{
-    AtlasManifest, BoundaryConvention, Bounds, Geometry, InputSpec, LayerSpec, ProjectionSpec, ReliefSpec, SourceSpec,
+    AtlasManifest, BoundaryConvention, Bounds, Geometry, InputSpec, LayerSpec, ProjectionSpec, ReliefDetailSpec,
+    ReliefSpec, SourceSpec,
 };
 pub use pack::{AtlasPack, DirSource};
 pub use projection::{EARTH_RADIUS_KM, LonLat, Projection};
@@ -61,3 +65,8 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 pub const LAKES_LAYER: &str = "lakes";
 pub const RIVERS_LAYER: &str = "rivers";
 pub const PLACES_LAYER: &str = "places";
+/// Optional layers of a Ukraine-first pack (absent in older packs).
+pub const OBLASTS_LAYER: &str = "oblasts_ukr";
+pub const ROADS_LAYER: &str = "roads_ukr";
+/// Feature id of Ukraine in the country layers (`ADM0_A3`).
+pub const UKRAINE_ID: &str = "UKR";

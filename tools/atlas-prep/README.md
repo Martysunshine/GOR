@@ -24,7 +24,7 @@ tools\atlas-prep\.venv\Scripts\python tools\atlas-prep\prepare_atlas.py
 ```
 
 No arguments. The first run needs network access and downloads about 160 MB. Every later run
-uses only `tools/atlas-prep/cache/` and makes no requests (about 10 seconds). With the same
+uses only `tools/atlas-prep/cache/` and makes no requests (about 70 seconds: two relief grids, the land masks and the vectors). With the same
 cache the pack files are byte-identical from run to run.
 
 `tools/atlas-prep/.venv/` and `tools/atlas-prep/cache/` are git-ignored. Raw downloads must
@@ -34,7 +34,7 @@ never be committed; only the derived pack under `assets/atlas/ukraine-region/` i
 
 | Source | What is fetched | Where it lands in `cache/` |
 | --- | --- | --- |
-| Natural Earth 5.1.2 (tag `v5.1.2`, commit `f1890d9f`, 2022-05-13), public domain | six GeoJSON files from `raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/`, 57 MB, each checked against a pinned SHA-256 | `natural_earth/` |
+| Natural Earth 5.1.2 (tag `v5.1.2`, commit `f1890d9f`, 2022-05-13), public domain | eight GeoJSON files from `raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/` (the six country/lake/river/place files, 57 MB, plus `ne_10m_admin_1_states_provinces` 41 MB and `ne_10m_roads` 50 MB), each checked against a pinned SHA-256 (the two newest also against the git blob ids of the tagged tree) | `natural_earth/` |
 | Copernicus DEM GLO-90, 2021 release, AWS Open Data bucket `copernicus-dem-90m` | `tileList.txt` (1.1 MB) and, for each of the 426 existing 1°×1° tiles in the bounds, the header plus the coarsest internal overview of the COG, read with two HTTP range requests (102 MB in total, of 1.7 GB of objects) | `dem/tileList.txt`, `dem/tiles/<tile>.npy` (float32 overview) and `<tile>.json` (URL, ETag, Content-Length, Last-Modified, bytes fetched, overview shape and bounds) |
 
 Also kept in the cache: `dem/missing_check.json` (HTTP status of a HEAD request for each of the
@@ -53,6 +53,10 @@ Everything in `assets/atlas/ukraine-region/`:
 | `manifest.json` | pack description, source and licence records, every input (URL, bytes, SHA-256 or ETag), every asset (bytes, SHA-256) and the `content_hash` |
 | `relief_60s.i16le.bin` | 1920 × 840 int16 little-endian metres, row 0 northernmost, column 0 westernmost, 60″ cells, no-data −32768 |
 | `relief_mask.u8.bin` | 1920 × 840 bytes; bit 0 = source tile present and elevation finite, bit 1 = cell centre inside Natural Earth land |
+| `relief_ukraine_30s.i16le.bin` | Ukraine detail relief: 2220 × 1032 int16 little-endian metres, 30″ cells, over 22.0–40.5°E, 44.0–52.6°N (west and north edges 22.0°E / 52.6°N), row 0 northernmost, no-data −32768; built from the same 12″ overview pixels by exact area averaging |
+| `relief_ukraine_30s_mask.u8.bin` | 2220 × 1032 bytes, same two mask bits |
+| `oblasts_ukr.json` | the 27 first-level divisions of Ukraine in the `ukr` convention (24 oblasts, Crimea, Kyiv City, Sevastopol) from Natural Earth admin-1 |
+| `roads_ukr.json` | Natural Earth major and secondary highways inside Ukraine (coarse, incomplete, 90 pieces) |
 | `countries_ukr.json`, `countries_pol.json`, `countries_defacto.json` | country polygons in the three boundary variants |
 | `lakes.json`, `rivers.json`, `places.json` | lake polygons, river centre lines, populated places |
 | `ATTRIBUTION.md` | sources, licences, required credit lines, boundary convention, what the relief is |
@@ -62,7 +66,7 @@ integers, `round(degrees * 10000)`, in `[lon, lat]` order. Features are sorted b
 
 - Polygon rings are closed, outer ring first, outer rings counter-clockwise and holes clockwise.
   Polygons of a feature are ordered largest first. Every polygon is valid after rounding.
-- `id`: countries use `ADM0_A3`; lakes and places use Natural Earth's `ne_id`; rivers have no
+- `id`: countries use `ADM0_A3`; lakes, places and oblasts use Natural Earth's `ne_id`; roads have none and use a hash of name and geometry; rivers have no
   `ne_id` in the source, so they use `<rivernum>-<feature class>` such as `116-river` and
   `116-lake-centerline`. A repeated id would get the suffix `-2`, `-3`, ... in an order defined
   by the feature content; none repeats in this pack.
@@ -74,7 +78,7 @@ integers, `round(degrees * 10000)`, in `[lon, lat]` order. Features are sorted b
 the same text `sha256sum` prints. To recompute it from Git Bash inside the pack directory:
 
 ```sh
-sha256sum ATTRIBUTION.md countries_*.json lakes.json places.json relief_*.bin rivers.json | sed 's/ \*/  /' | LC_ALL=C sort -k2 | sha256sum
+sha256sum ATTRIBUTION.md countries_*.json lakes.json oblasts_ukr.json places.json relief_*.bin rivers.json roads_ukr.json | sed 's/ \*/  /' | LC_ALL=C sort -k2 | sha256sum
 ```
 
 ## How the relief is derived
@@ -90,13 +94,39 @@ area is covered by finite source pixels; that is the case exactly when the tile 
 contains the cell exists. Cells on the south and east edges of the bounds are averaged over the
 part of their area that the fetched tiles cover (96 to 97.5 %).
 
+## The Ukraine detail relief
+
+`relief_ukraine_30s.i16le.bin` uses the same code path as the 60″ grid (`build_relief(grid, tiles)`):
+the overlap of every 30″ cell with every cached 12″ overview pixel as exact integers, area-weighted
+mean, no nearest-neighbour sampling. Its box (lon 22.0–40.5°E, lat 44.0–52.6°N) has edges on whole
+multiples of 60″, so each 60″ cell is exactly four detail cells; the script checks that the mean of
+the four equals the 60″ value to within 1 m (largest difference found: 0.75 m over 554,760 cells).
+Ukraine itself spans about 22.1–40.2°E and 44.4–52.4°N. The 30″ mask has the same two bits; its
+land bit tests the 30″ cell centre against the same Natural Earth land polygons.
+
+## Oblasts, highways and places
+
+* `oblasts_ukr.json`: Natural Earth admin-1 features with `ADM0_A3` = `UKR` plus the two Crimean
+  features (`UA-43`, `UA-40`), which the source files under `RUS` in its default layer. They are
+  included because the pack's `ukr` country layer shows Crimea in Ukraine; each oblast keeps the
+  source attribution in `props.source_adm0_a3`. The 27 polygons are simplified together
+  (`shapely.coverage_simplify`) so that shared borders stay shared. Props: `iso_3166_2`,
+  `name_uk`, `adm1_code`, `kind`, `source_adm0_a3`. Kyiv City is a hole in the Kyiv Oblast polygon.
+* `roads_ukr.json`: road segments of type "Major Highway" (6) and "Secondary Highway" (84),
+  clipped to the `ukr` Ukraine outline. Natural Earth has only these coarse trunk roads; railways
+  are not included. Not a road map.
+* Places: nothing added. All 55 places of `ne_10m_populated_places_simple` inside Ukraine are in
+  `places.json` (43 over 100,000 people, every oblast centre); the script asserts this.
+
 ## Checks the script runs
 
 The pack is first written to `cache/staging/` and checked there. It is copied to
 `assets/atlas/ukraine-region/` only if every check passes; a failed run exits with an error and
 leaves the committed pack untouched. The checks, whose values are printed:
 
-- grid shape 1920 × 840; no-data cells and mask bit 0 agree everywhere;
+- grid shape 1920 × 840; no-data cells and mask bit 0 agree everywhere; the same for the 30″ grid
+  (2220 × 1032), plus Kyiv, a Carpathian maximum above 1700 m, a Crimean maximum of 900–1600 m,
+  and agreement with the 60″ grid;
 - Kyiv (50.45°N, 30.52°E) between 80 and 220 m;
 - a Carpathian maximum above 1500 m within 47.5–49.5°N, 22–26°E;
 - the open Black Sea at 43.5°N, 34.0°E is no-data;
@@ -106,11 +136,16 @@ leaves the committed pack untouched. The checks, whose values are printed:
 - point-in-polygon on the written files: Simferopol in `UKR` for `ukr` and `pol` and in `RUS`
   for `defacto`; Kyiv in `UKR`, Warsaw in `POL`, Chisinau in `MDA`, Minsk in `BLR` in all three.
 
+- oblasts: 27 features; Simferopol, Sevastopol, Kyiv (Kyiv City), Lviv, Kharkiv, Odesa, Uzhhorod
+  and Dnipro fall in the right oblast; oblasts and the `ukr` outline differ by under 0.05 deg²;
+- every oblast centre and at least 40 places over 100,000 people are in `places.json`.
+
 It also lists the places whose Natural Earth country differs from the polygon they fall in (six
 Crimean towns in the `ukr` and `pol` variants; see "Things to know").
 
-`cache/preview.png` is a hillshaded, tinted render in the pack projection with the `ukr`
-outlines, lakes, larger rivers and the 30 largest places. Open it to confirm by eye that north
+`cache/preview.png` is a hillshaded, tinted render of the 30″ Ukraine relief in the pack projection with
+Ukraine's border (bold), neighbouring borders (grey), oblast borders (purple), highways (orange), lakes, larger
+rivers and the 45 largest places in the box. Open it to confirm by eye that north
 is up, that the Carpathian arc and the Crimean mountains sit inside the outlines, and that
 there is no border across the Perekop isthmus. Dark blocks at sea are missing source tiles.
 
