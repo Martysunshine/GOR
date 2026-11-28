@@ -13,9 +13,11 @@
 
 pub mod area;
 pub mod build;
+pub mod cache;
 pub mod cli;
 pub mod dem;
 pub mod error;
+pub mod extract;
 pub mod geo;
 pub mod net;
 pub mod osm;

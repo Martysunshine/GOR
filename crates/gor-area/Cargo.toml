@@ -24,6 +24,7 @@ clap.workspace = true
 ureq.workspace = true
 tiff.workspace = true
 png.workspace = true
+flate2.workspace = true
 
 [dev-dependencies]
 gor-sim.workspace = true

@@ -25,9 +25,8 @@ use egui::{Pos2, Rect, TextureHandle, Vec2, pos2};
 use gor_atlas::{AtlasPack, Bounds, LonLat, Projection, ShadeStyle};
 use std::collections::BTreeMap;
 
-/// Closest zoom: 0.1 km per point (the relief cells are 1.9 km wide, so this is
-/// already far finer than the data).
-pub const MIN_KM_PER_PT: f64 = 0.1;
+/// Closest zoom: 2 m per point (street level; the 30 m relief is far coarser, the map vectors are not).
+pub const MIN_KM_PER_PT: f64 = 0.002;
 /// Space kept free around the region (or Ukraine) by the fit operations, in points.
 pub const FIT_MARGIN_PT: f32 = 12.0;
 /// Viewport assumed for camera operations before the map has been drawn once.
@@ -243,6 +242,8 @@ pub struct AtlasState {
     pub show_neighbours: bool,
     /// The oblast under the cursor (name), if the pack has oblasts.
     pub hover_oblast: Option<String>,
+    /// Street-level map, field selection and the convert flow.
+    pub map: crate::map_ui::MapState,
 
     identity: (String, String),
     projection: Projection,
@@ -315,6 +316,7 @@ impl AtlasState {
             show_detail_relief: true,
             show_neighbours: false,
             hover_oblast: None,
+            map: crate::map_ui::MapState::new(),
             identity: (m.pack_id.clone(), m.content_hash.clone()),
             projection,
             bounds: m.bounds,
@@ -465,6 +467,12 @@ impl AtlasState {
             anchor[0] - f64::from(screen_point.x - c.x) * self.camera.km_per_pt,
             anchor[1] + f64::from(screen_point.y - c.y) * self.camera.km_per_pt,
         ];
+        self.clamp(viewport);
+    }
+
+    /// Zoom to `km_per_pt` about the centre of the map.
+    pub fn zoom_to(&mut self, viewport: Rect, km_per_pt: f64) {
+        self.camera.km_per_pt = km_per_pt;
         self.clamp(viewport);
     }
 

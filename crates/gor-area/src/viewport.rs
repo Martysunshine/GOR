@@ -399,21 +399,39 @@ pub fn viewport_data(net: &Net, cache: &Cache, req: &ViewportRequest) -> Result<
     let mut docs = Vec::new();
     let mut flags = Vec::new();
     net.reporter.event(&Event { step: "viewport", detail: format!("{} tile(s)", tiles.len()), done: 0, total: tiles.len() as u64 });
+    let before = net.stats();
     for (k, (ix, iy)) in tiles.iter().enumerate() {
         net.cancel.check("viewport")?;
         let path = cache.viewport_path(*ix, *iy);
         let mut sub = |d: &str| net.reporter.event(&Event { step: "viewport", detail: d.to_string(), done: k as u64, total: tiles.len() as u64 });
+        let served_before = net.stats().extract_served;
         let (doc, cached) = net.osm_single(cache, &path, &VIEWPORT_CLASS, tile_bbox(*ix, *iy), &mut sub)?;
+        let from_extract = net.stats().extract_served > served_before;
         net.reporter.event(&Event {
             step: "viewport",
-            detail: format!("tile {ix}_{iy} ({})", if cached { "cache" } else { "downloaded" }),
+            detail: format!("tile {ix}_{iy} ({})", if from_extract { "extract" } else if cached { "cache" } else { "downloaded" }),
             done: k as u64 + 1,
             total: tiles.len() as u64,
         });
         docs.push(doc);
         flags.push((*ix, *iy, cached));
     }
-    build_viewport_json(docs, req, &flags)
+    net.finish_cache(cache);
+    let after = net.stats();
+    let from_ex = after.extract_served - before.extract_served;
+    let mut v = build_viewport_json(docs, req, &flags)?;
+    let kind = if from_ex == 0 { "overpass" } else if from_ex as usize == tiles.len() { "extract" } else { "mixed" };
+    let mut source = json!({"kind": kind});
+    if from_ex > 0
+        && let Some(ex) = net.extract
+    {
+        source["extract_timestamp"] = json!(ex.timestamp());
+        source["attribution"] = json!(format!("(c) OpenStreetMap contributors, ODbL 1.0. {}", ex.source_note()));
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.insert("source".into(), source);
+    }
+    Ok(v)
 }
 
 /// Hillshade of a box as an 8-bit grayscale PNG (sun from the north-west, 45 degrees, no exaggeration).

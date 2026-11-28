@@ -308,7 +308,10 @@ fn a_synthetic_area_builds_verifies_loads_and_rebuilds_identically_offline() {
         let v: Value = serde_json::from_str(&e.to_json_line()).unwrap();
         assert!(v["done"].as_u64().unwrap() <= v["total"].as_u64().unwrap().max(1));
     }
-    assert!(out.stats.dem_bytes > 0 && out.stats.requests == 9, "1 DEM + 8 classes: {:?}", out.stats);
+    // 1 DEM + 6 single-request classes + the two heavy classes (buildings, roads), which a
+        // 36 km2 field splits into 2 km tiles (4 requests each) so that dense towns do not
+        // time out on one big Overpass query.
+        assert!(out.stats.dem_bytes > 0 && out.stats.requests == 15, "1 DEM + 6 + 2x4 tiles: {:?}", out.stats);
 
     // Rebuild offline from the cache into another folder: identical bytes, and no request was made.
     let f2 = FakeFetcher::default();

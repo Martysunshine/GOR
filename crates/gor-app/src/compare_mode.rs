@@ -160,7 +160,11 @@ fn export(s: &mut ExerciseSession, store: &Store, assets: Option<&AssetRoot>, pa
         let exercise = l.baseline.manifest.plan.exercise.exercise_id.to_string();
         let rev_a = revision_of(store, &exercise, &l.baseline)?;
         let rev_b = revision_of(store, &exercise, &l.variant)?;
-        let pack_root = assets.exercise_dir(&exercise);
+        let mut pack_root = assets.exercise_dir(&exercise);
+        let field = store.root().join("areas").join(&exercise);
+        if !pack_root.is_dir() && field.is_dir() {
+            pack_root = field; // a converted field lives in <profile>/areas
+        }
         let bytes = BundleBuilder::new(&pack_root, &l.baseline_world)
             .baseline(&l.baseline, rev_a.as_ref())
             .variant(&l.variant, rev_b.as_ref())

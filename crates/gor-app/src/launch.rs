@@ -86,7 +86,7 @@ pub fn run(cli: Cli, main_started: Instant) -> ExitCode {
     let script = steps.map(|steps| ScriptRunner::new(steps, capture_dir.clone()));
     let exit_code = Arc::new(AtomicI32::new(0));
 
-    let config = AppConfig { assets: cli.assets.clone(), profile_dir: Some(profile_dir), no_3d: cli.no_3d, faults: None };
+    let config = AppConfig { assets: cli.assets.clone(), profile_dir: Some(profile_dir), no_3d: cli.no_3d, faults: None, area_tool: cli.area_tool.clone() };
     let worker_exe = find_worker_exe(cli.worker.as_deref());
     let options = GuiOptions {
         script,

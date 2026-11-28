@@ -1,0 +1,30 @@
+# Real end-to-end of the street-level map (needs the network once and gor-area):
+#   start -> Ukraine map -> Kharkiv -> street zoom (live OSM data) -> 5 km field -> Convert -> Open -> run view
+# Run with:  gor --ui-script this.script --capture-dir <dir> --profile-dir <fresh dir> --area-tool <gor-area.exe>
+wait 1
+click-label "Open Ukraine map"
+wait-text "Ukraine atlas" 20
+capture map_01_country.png
+click-label "Kharkiv"
+wait 1
+capture map_02_kharkiv_40km.png
+click-label "Street"
+wait-text "Loading map data" 10
+capture map_03_loading.png
+wait-text "buildings," 600
+wait 2
+capture map_04_street.png
+click-label "Select field"
+type-label "Field size (km)" "5"
+wait 1
+capture map_05_select.png
+click-label "Convert to field"
+wait-text "Download and convert" 10
+capture map_06_confirm.png
+click-label "Download and convert"
+wait-text "is ready" 900
+capture map_07_done.png
+click-label "Open this field"
+wait 4
+capture map_08_field_opened.png
+exit

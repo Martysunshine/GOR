@@ -48,4 +48,8 @@ pub struct Cli {
     /// The 3D worker program (default: beside this program, or in a sibling build folder).
     #[arg(long, value_name = "FILE")]
     pub worker: Option<PathBuf>,
+
+    /// The `gor-area` map tool (default: beside this program, `GOR_AREA_EXE`, or a sibling build folder).
+    #[arg(long, value_name = "FILE")]
+    pub area_tool: Option<PathBuf>,
 }

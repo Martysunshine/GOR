@@ -44,6 +44,8 @@ tempfile   = "3"
 # --- area tool (only gor-area; the one place with network code, a separate executable) ---
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
+# zlib for the Geofabrik PBF extract reader/index (pure Rust miniz_oxide backend; MIT OR Apache-2.0; already in the lock via png/zip)
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 
 # --- MuJoCo (only gor-physics and gor-view3d) ---
 mujoco-rs = { version = "=7.1.0", default-features = false }

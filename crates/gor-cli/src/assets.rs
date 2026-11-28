@@ -18,6 +18,8 @@ pub struct AssetRoot {
     root: PathBuf,
     /// How it was found, for diagnostics ("--assets", "GOR_ASSETS", ...).
     pub found_by: &'static str,
+    /// Folder of converted fields (`<profile>/areas`) searched after `exercises/`; `None` uses the default profile folder.
+    fields_dir: Option<PathBuf>,
 }
 
 /// Why no asset root could be found.
@@ -38,7 +40,7 @@ pub fn is_asset_root(dir: &Path) -> bool {
 impl AssetRoot {
     /// Use `dir` as the root without checking it.
     pub fn at(dir: impl Into<PathBuf>) -> AssetRoot {
-        AssetRoot { root: dir.into(), found_by: "explicit" }
+        AssetRoot { root: dir.into(), found_by: "explicit", fields_dir: None }
     }
 
     /// Locate the asset root (see the module docs for the order).
@@ -46,7 +48,7 @@ impl AssetRoot {
         let mut searched = Vec::new();
         let mut consider = |dir: PathBuf, how: &'static str| -> Option<AssetRoot> {
             searched.push(format!("{} ({how})", dir.display()));
-            is_asset_root(&dir).then_some(AssetRoot { root: dir, found_by: how })
+            is_asset_root(&dir).then_some(AssetRoot { root: dir, found_by: how, fields_dir: None })
         };
         if let Some(dir) = explicit {
             // An explicit choice is final: never silently fall back to another tree.
@@ -88,9 +90,27 @@ impl AssetRoot {
     pub fn exercises_dir(&self) -> PathBuf {
         self.root.join("exercises")
     }
+    /// Use `dir` (`<profile>/areas`) as the place converted fields live.
+    pub fn with_fields_dir(mut self, dir: impl Into<PathBuf>) -> AssetRoot {
+        self.fields_dir = Some(dir.into());
+        self
+    }
+
+    /// The folder of converted fields: the explicit one, else `<default profile>/areas`.
+    pub fn fields_dir(&self) -> Option<PathBuf> {
+        self.fields_dir.clone().or_else(|| crate::home::default_profile_dir().ok().map(|d| d.join("areas")))
+    }
+
     /// One exercise pack by ID.
     pub fn exercise_dir(&self, exercise_id: &str) -> PathBuf {
-        self.exercises_dir().join(exercise_id)
+        let bundled = self.exercises_dir().join(exercise_id);
+        if bundled.is_dir() {
+            return bundled;
+        }
+        match self.fields_dir().map(|d| d.join(exercise_id)) {
+            Some(field) if field.is_dir() => field,
+            _ => bundled,
+        }
     }
 }
 
@@ -111,6 +131,19 @@ mod tests {
         assert_eq!(found.found_by, "--assets");
         assert_eq!(found.exercise_dir("ridge-road"), tmp.path().join("exercises").join("ridge-road"));
         assert_eq!(found.atlas_dir(), tmp.path().join("atlas").join("ukraine-region"));
+    }
+
+    #[test]
+    fn converted_fields_are_found_after_the_bundled_exercises() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (assets, fields) = (tmp.path().join("assets"), tmp.path().join("areas"));
+        std::fs::create_dir_all(assets.join("exercises").join("bundled")).unwrap();
+        std::fs::create_dir_all(fields.join("mine")).unwrap();
+        std::fs::create_dir_all(fields.join("bundled")).unwrap();
+        let root = AssetRoot::at(&assets).with_fields_dir(&fields);
+        assert_eq!(root.exercise_dir("bundled"), assets.join("exercises").join("bundled"), "installed packs win");
+        assert_eq!(root.exercise_dir("mine"), fields.join("mine"));
+        assert_eq!(root.exercise_dir("nowhere"), assets.join("exercises").join("nowhere"));
     }
 
     #[test]

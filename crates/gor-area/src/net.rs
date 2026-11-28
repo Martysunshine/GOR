@@ -4,11 +4,13 @@
 //! Nothing here runs in the desktop app: `gor-area` is a separate executable.
 
 use crate::error::{AreaError, Cancel, Clock, Reporter};
+use crate::cache::{CacheManager, DEFAULT_CACHE_MAX_MB, Evicted};
+use crate::extract::{ExtractIndex, ExtractMode};
 use crate::osm::{self, ClassDef};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Overpass mirrors tried in rotation. The first three are the ones named by the owner and were
@@ -162,6 +164,8 @@ pub struct NetConfig {
     pub max_backoff: Duration,
     /// Pause after a successful request, to stay polite.
     pub politeness: Duration,
+    /// Cache size cap in MiB for dem + osm + viewport tiles (0 = unlimited); least recently used tiles go first.
+    pub cache_max_mb: u64,
 }
 
 impl Default for NetConfig {
@@ -176,6 +180,7 @@ impl Default for NetConfig {
             base_backoff: Duration::from_secs(4),
             max_backoff: Duration::from_secs(90),
             politeness: Duration::from_millis(1500),
+            cache_max_mb: DEFAULT_CACHE_MAX_MB,
         }
     }
 }
@@ -192,6 +197,13 @@ pub struct NetStats {
     pub mirror_by_class: BTreeMap<String, String>,
     /// One line per retry, for the report.
     pub retry_log: Vec<String>,
+    /// Tiles / classes / DEM files served from the cache, and fetched from the network.
+    pub cache_hits: u64,
+    pub cache_downloads: u64,
+    /// Served from the offline extract index.
+    pub extract_served: u64,
+    pub cache_evicted_files: u64,
+    pub cache_evicted_bytes: u64,
 }
 
 /// The cache directory layout: `dem/<tile>.tif`, `osm/<class>.json`, `retrieved.json`, `cancel`.
@@ -233,6 +245,11 @@ pub struct Net<'a> {
     pub reporter: &'a dyn Reporter,
     pub cfg: NetConfig,
     pub offline: bool,
+    /// The offline OSM source (a Geofabrik extract index); when set, OSM classes never touch Overpass.
+    pub extract: Option<&'a ExtractIndex>,
+    pub extract_mode: ExtractMode,
+    overpass_down: AtomicBool,
+    pinned: Mutex<HashSet<PathBuf>>,
     stats: Mutex<NetStats>,
     rng: Mutex<u64>,
     sticky: AtomicUsize,
@@ -267,10 +284,62 @@ impl<'a> Net<'a> {
             reporter,
             cfg,
             offline,
+            extract: None,
+            extract_mode: ExtractMode::Off,
+            overpass_down: AtomicBool::new(false),
+            pinned: Mutex::new(HashSet::new()),
             stats: Mutex::new(NetStats::default()),
             rng: Mutex::new(0x9E37_79B9_7F4A_7C15),
             sticky: AtomicUsize::new(0),
         }
+    }
+
+    /// Serve OSM data from a local extract index instead of Overpass.
+    pub fn with_extract(mut self, extract: Option<&'a ExtractIndex>, mode: ExtractMode) -> Self {
+        self.extract = extract;
+        self.extract_mode = if extract.is_some() { mode } else { ExtractMode::Off };
+        self
+    }
+
+    /// Mark a cache file as used now and keep it safe from eviction for the rest of this run.
+    pub fn used(&self, cache: &Cache, path: &Path) {
+        CacheManager::new(&cache.dir, self.cfg.cache_max_mb).touch(path);
+        self.pinned.lock().unwrap().insert(path.to_path_buf());
+    }
+
+    fn hit(&self, cache: &Cache, path: &Path) {
+        self.stats.lock().unwrap().cache_hits += 1;
+        self.used(cache, path);
+    }
+
+    fn downloaded(&self, cache: &Cache, path: &Path) {
+        self.stats.lock().unwrap().cache_downloads += 1;
+        self.used(cache, path);
+    }
+
+    /// Evict least recently used tiles above the cap (never the ones this run used). Call once at the end of a run.
+    pub fn finish_cache(&self, cache: &Cache) -> Evicted {
+        let ev = CacheManager::new(&cache.dir, self.cfg.cache_max_mb).enforce(&self.pinned.lock().unwrap());
+        let mut st = self.stats.lock().unwrap();
+        st.cache_evicted_files += ev.files;
+        st.cache_evicted_bytes += ev.bytes;
+        ev
+    }
+
+    fn serve_extract(&self, class: &str, bbox: osm::BBox) -> Result<serde_json::Value, AreaError> {
+        let ex = self.extract.expect("extract mode needs an index");
+        let doc = ex.class_doc(class, bbox)?;
+        let mut st = self.stats.lock().unwrap();
+        st.extract_served += 1;
+        st.mirror_by_class.insert(class.to_string(), "extract".to_string());
+        Ok(doc)
+    }
+
+    /// May a failed Overpass request be answered from the extract instead?
+    fn fall_back(&self, e: &AreaError, bbox: osm::BBox) -> bool {
+        self.extract_mode == ExtractMode::Fallback
+            && e.kind == crate::error::Kind::Failure
+            && self.extract.is_some_and(|x| x.covers(&bbox))
     }
 
     pub fn stats(&self) -> NetStats {
@@ -441,11 +510,36 @@ impl<'a> Net<'a> {
         tile_m: Option<f64>,
         counter: &mut dyn FnMut(&str),
     ) -> Result<serde_json::Value, AreaError> {
+        if self.extract_mode == ExtractMode::Only {
+            return self.serve_extract(class.name, bbox);
+        }
+        if self.overpass_down.load(Ordering::Relaxed) && self.extract.is_some_and(|x| x.covers(&bbox)) && self.extract_mode == ExtractMode::Fallback {
+            return self.serve_extract(class.name, bbox);
+        }
+        match self.osm_class_live(cache, class, bbox, tile_m, counter) {
+            Err(e) if self.fall_back(&e, bbox) => {
+                self.reporter.note(&format!("  Overpass failed for '{}' ({}); using the registered extract", class.name, e.message));
+                self.overpass_down.store(true, Ordering::Relaxed);
+                self.serve_extract(class.name, bbox)
+            }
+            r => r,
+        }
+    }
+
+    fn osm_class_live(
+        &self,
+        cache: &Cache,
+        class: &ClassDef,
+        bbox: osm::BBox,
+        tile_m: Option<f64>,
+        counter: &mut dyn FnMut(&str),
+    ) -> Result<serde_json::Value, AreaError> {
         let step = osm::step_of(class.name);
         let final_path = cache.osm_path(class.name);
         if let Ok(bytes) = std::fs::read(&final_path)
             && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
                 && v.get("elements").is_some() {
+                    self.hit(cache, &final_path);
                     return Ok(v);
                 }
         if self.offline {
@@ -462,6 +556,7 @@ impl<'a> Net<'a> {
         if regions.len() == 1 {
             let doc = self.region(cache, class, regions[0], 0, false, counter)?;
             write_bytes(step, &final_path, &doc.raw)?;
+            self.downloaded(cache, &final_path);
             return Ok(doc.value);
         }
         let mut docs = Vec::new();
@@ -473,6 +568,7 @@ impl<'a> Net<'a> {
         let merged = osm::merge_docs(docs);
         let raw = serde_json::to_vec(&merged).map_err(|e| AreaError::new(step, e.to_string(), "report this bug"))?;
         write_bytes(step, &final_path, &raw)?;
+        self.downloaded(cache, &final_path);
         Ok(merged)
     }
 
@@ -485,11 +581,37 @@ impl<'a> Net<'a> {
         bbox: osm::BBox,
         counter: &mut dyn FnMut(&str),
     ) -> Result<(serde_json::Value, bool), AreaError> {
+        if self.extract_mode == ExtractMode::Only {
+            return Ok((self.serve_extract(class.name, bbox)?, true));
+        }
+        if self.overpass_down.load(Ordering::Relaxed) && self.extract_mode == ExtractMode::Fallback && self.extract.is_some_and(|x| x.covers(&bbox)) && !path.exists() {
+            // A tile already cached stays preferred; otherwise do not wait for Overpass again.
+            return Ok((self.serve_extract(class.name, bbox)?, true));
+        }
+        match self.osm_single_live(cache, path, class, bbox, counter) {
+            Err(e) if self.fall_back(&e, bbox) => {
+                self.reporter.note(&format!("  Overpass failed for map tile {} ({}); using the registered extract", bbox.key(), e.message));
+                self.overpass_down.store(true, Ordering::Relaxed);
+                Ok((self.serve_extract(class.name, bbox)?, true))
+            }
+            r => r,
+        }
+    }
+
+    fn osm_single_live(
+        &self,
+        cache: &Cache,
+        path: &Path,
+        class: &ClassDef,
+        bbox: osm::BBox,
+        counter: &mut dyn FnMut(&str),
+    ) -> Result<(serde_json::Value, bool), AreaError> {
         let step = osm::step_of(class.name);
         if let Ok(bytes) = std::fs::read(path)
             && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
             && v.get("elements").is_some()
         {
+            self.hit(cache, path);
             return Ok((v, true));
         }
         if self.offline {
@@ -501,6 +623,7 @@ impl<'a> Net<'a> {
         }
         let doc = self.region(cache, class, bbox, 0, false, counter)?;
         write_bytes(step, path, &doc.raw)?;
+        self.downloaded(cache, path);
         Ok((doc.value, false))
     }
 
@@ -520,6 +643,7 @@ impl<'a> Net<'a> {
         if cache_part
             && let Ok(bytes) = std::fs::read(&part)
                 && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    self.used(cache, &part);
                     return Ok(RawDoc { raw: bytes, value });
                 }
         let query = format!("[out:json][timeout:90][bbox:{}];{}", bbox.overpass(), class.body);
@@ -529,6 +653,7 @@ impl<'a> Net<'a> {
                     .map_err(|e| AreaError::new(step, format!("Overpass reply is not JSON: {e}"), "run again"))?;
                 if cache_part {
                     write_bytes(step, &part, &raw)?;
+                    self.used(cache, &part);
                 }
                 Ok(RawDoc { raw, value })
             }
@@ -553,6 +678,7 @@ impl<'a> Net<'a> {
     pub fn dem_tile(&self, cache: &Cache, name: &str) -> Result<PathBuf, AreaError> {
         let path = cache.dem_path(name);
         if path.exists() {
+            self.hit(cache, &path);
             return Ok(path);
         }
         if self.offline {
@@ -577,6 +703,7 @@ impl<'a> Net<'a> {
                     st.dem_bytes += rep.body.len() as u64;
                     drop(st);
                     write_bytes("dem", &path, &rep.body)?;
+                    self.downloaded(cache, &path);
                     return Ok(path);
                 }
                 Ok(rep) if rep.status == 404 || rep.status == 403 => {

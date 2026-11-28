@@ -320,11 +320,15 @@ impl eframe::App for GorApp {
         let mut actions: Vec<UiAction> = Vec::new();
         let mut pending = Pending::default();
         match self.core.screen {
-            Screen::Start => actions.extend(gor_ui::start_screen(ui, &self.core.exercises)),
+            Screen::Start => {
+                actions.extend(gor_ui::start_screen(ui, &self.core.exercises));
+                self.core.pump_area(&ctx); // a field still being converted finishes in the background
+            }
             Screen::Atlas => {
                 if let Some(atlas) = &mut self.core.atlas {
                     actions.extend(gor_ui::atlas_screen(ui, &atlas.pack, &mut atlas.state));
                 }
+                self.core.pump_area(&ctx);
             }
             Screen::Exercise => {
                 pending = exercise_ui(&mut self.core, ui);

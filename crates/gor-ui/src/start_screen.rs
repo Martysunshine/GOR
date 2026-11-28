@@ -38,7 +38,7 @@ pub const PRODUCT_TITLE: &str = "GOR - Game of Robots - Bullet Proof";
 /// One sentence of what the product is.
 pub const PRODUCT_SENTENCE: &str = "A sandbox for planning robot inspection runs on civilian infrastructure and reading the indicative results of a deterministic simulation.";
 /// Text of the atlas button.
-pub const OPEN_ATLAS_LABEL: &str = "Open the regional atlas";
+pub const OPEN_ATLAS_LABEL: &str = "Open Ukraine map";
 /// Shown instead of the list when the host found no exercise at all.
 pub const NO_EXERCISES: &str = "No exercises are installed.";
 /// Width of the content column, points.
@@ -64,6 +64,35 @@ pub struct ExerciseListEntry {
     /// The first characters of the pack's content hash.
     pub content_hash_short: String,
     pub status: ExerciseStatus,
+    /// The pack lives in the user's `<profile>/areas` folder (a converted field), not in the installed assets.
+    pub user_field: bool,
+}
+
+/// Heading of the group of fictional exercises.
+pub const GROUP_FICTIONAL: &str = "Fictional exercise";
+/// Heading of the group of bundled real-terrain samples.
+pub const GROUP_SAMPLES: &str = "Sample real areas (bundled)";
+/// Heading of the group of converted fields.
+pub const GROUP_FIELDS: &str = "Your fields";
+/// Text of the primary button.
+pub const OPEN_MAP_LABEL: &str = "Open Ukraine map";
+
+/// Which group an entry is listed under: 0 fictional, 1 bundled sample, 2 your fields.
+pub fn group_of(e: &ExerciseListEntry) -> u8 {
+    if e.user_field {
+        2
+    } else if e.kind == ExerciseKind::RealTerrain {
+        1
+    } else {
+        0
+    }
+}
+
+/// The entries of group `g` in display order: Kharkiv packs first, then by id.
+pub fn group_entries(exercises: &[ExerciseListEntry], g: u8) -> Vec<&ExerciseListEntry> {
+    let mut v: Vec<&ExerciseListEntry> = exercises.iter().filter(|e| group_of(e) == g).collect();
+    v.sort_by_key(|e| (!e.id.as_str().starts_with("ukraine-kharkiv"), e.id.to_string()));
+    v
 }
 
 /// Text of the open button of an exercise.
@@ -106,7 +135,7 @@ fn content(ui: &mut Ui, exercises: &[ExerciseListEntry]) -> Vec<UiAction> {
     if ui.add(Button::new(RichText::new(OPEN_ATLAS_LABEL).size(16.0)).min_size(egui::vec2(240.0, 34.0))).clicked() {
         actions.push(UiAction::OpenAtlas);
     }
-    ui.label(RichText::new("A bird's-eye map of Ukraine and its neighbours: boundaries, relief and places.").small().color(theme::TEXT_WEAK));
+    ui.label(RichText::new("A zoomable map of Ukraine: zoom to any street, drag a rectangle and convert it into a working exercise field.").small().color(theme::TEXT_WEAK));
 
     ui.add_space(24.0);
     ui.heading("Exercises");
@@ -114,9 +143,21 @@ fn content(ui: &mut Ui, exercises: &[ExerciseListEntry]) -> Vec<UiAction> {
     if exercises.is_empty() {
         ui.label(RichText::new(NO_EXERCISES).color(theme::TEXT_WEAK));
     }
-    for entry in exercises {
-        actions.extend(exercise_row(ui, entry));
-        ui.add_space(6.0);
+    for (g, title) in [(0u8, GROUP_FICTIONAL), (1, GROUP_SAMPLES), (2, GROUP_FIELDS)] {
+        let list = group_entries(exercises, g);
+        if list.is_empty() {
+            if g == 2 {
+                ui.label(RichText::new(GROUP_FIELDS).strong());
+                ui.label(RichText::new("None yet. Open the Ukraine map, drag a rectangle and press Convert to field.").small().color(theme::TEXT_WEAK));
+            }
+            continue;
+        }
+        ui.label(RichText::new(title).strong());
+        ui.add_space(2.0);
+        for entry in list {
+            actions.extend(exercise_row(ui, entry));
+            ui.add_space(6.0);
+        }
     }
 
     ui.add_space(24.0);
@@ -145,7 +186,12 @@ fn exercise_row(ui: &mut Ui, entry: &ExerciseListEntry) -> Vec<UiAction> {
                         ui.label(RichText::new(FICTIONAL_LOCATION_LABEL).small().color(theme::BANNER_TEXT));
                     }
                     ExerciseKind::RealTerrain => {
-                        ui.label(RichText::new("Real Copernicus terrain with real OpenStreetMap power towers and buildings").small().color(theme::TEXT_WEAK));
+                        let text = if entry.user_field {
+                            "Your field: real Copernicus terrain and OpenStreetMap data of the area you chose; works offline"
+                        } else {
+                            "Sample area: real Copernicus terrain and OpenStreetMap data of one place (not the whole map)"
+                        };
+                        ui.label(RichText::new(text).small().color(theme::TEXT_WEAK));
                     }
                 }
                 if !entry.description.trim().is_empty() {
@@ -185,6 +231,7 @@ mod tests {
             description: "An 80 km ridge road with one stop, one closed segment and two vehicles.".into(),
             content_hash_short: "ab12cd34".into(),
             status: ExerciseStatus::Ok,
+            user_field: false,
         }
     }
 
@@ -195,6 +242,7 @@ mod tests {
             kind: ExerciseKind::Authored,
             description: "Never shown.".into(),
             content_hash_short: "00000000".into(),
+            user_field: false,
             status: ExerciseStatus::Broken {
                 reason: "terrain.bin: SHA-256 does not match the manifest".into(),
                 remedy: "Reinstall the exercise from assets/exercises/old-bridge.".into(),
@@ -288,5 +336,71 @@ mod tests {
         let mut h = harness(vec![ridge_road(), broken()], egui::vec2(640.0, 420.0));
         h.run_steps(3);
         assert!(h.state().actions.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    fn entry(id: &str, kind: ExerciseKind, user_field: bool) -> ExerciseListEntry {
+        ExerciseListEntry {
+            id: ExerciseId::new(id).unwrap(),
+            title: format!("Title {id}"),
+            kind,
+            description: String::new(),
+            content_hash_short: "ab12cd34".into(),
+            status: ExerciseStatus::Ok,
+            user_field,
+        }
+    }
+
+    fn all() -> Vec<ExerciseListEntry> {
+        vec![
+            entry("ukraine-fastiv-power", ExerciseKind::RealTerrain, false),
+            entry("ukraine-kharkiv-power", ExerciseKind::RealTerrain, false),
+            entry("ridge-road", ExerciseKind::Authored, false),
+            entry("ukraine-mine-5000n-3000e", ExerciseKind::RealTerrain, true),
+        ]
+    }
+
+    #[test]
+    fn entries_are_grouped_and_kharkiv_samples_come_first() {
+        let v = all();
+        let ids = |g| group_entries(&v, g).iter().map(|e| e.id.to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(0), ["ridge-road"]);
+        assert_eq!(ids(1), ["ukraine-kharkiv-power", "ukraine-fastiv-power"]);
+        assert_eq!(ids(2), ["ukraine-mine-5000n-3000e"]);
+    }
+
+    #[test]
+    fn the_screen_shows_the_group_headings_and_the_map_button() {
+        let v = all();
+        let h = Harness::builder()
+            .with_size(egui::vec2(1400.0, 1200.0))
+            .with_context_setup(crate::theme::apply)
+            .build_ui(move |ui| {
+                start_screen(ui, &v);
+            });
+        h.get_by_label(GROUP_FICTIONAL);
+        h.get_by_label(GROUP_SAMPLES);
+        h.get_by_label(GROUP_FIELDS);
+        h.get_by_label(OPEN_MAP_LABEL);
+        assert!(h.query_by_label("Open the regional atlas").is_none());
+    }
+
+    #[test]
+    fn without_fields_the_screen_says_how_to_make_one() {
+        let v = vec![entry("ridge-road", ExerciseKind::Authored, false)];
+        let h = Harness::builder()
+            .with_size(egui::vec2(1400.0, 900.0))
+            .with_context_setup(crate::theme::apply)
+            .build_ui(move |ui| {
+                start_screen(ui, &v);
+            });
+        h.get_by_label(GROUP_FIELDS);
+        assert!(h.query_by_label_contains("Convert to field").is_some());
     }
 }

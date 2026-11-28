@@ -76,6 +76,7 @@ pub mod editor;
 pub mod exercise_screen;
 pub mod format;
 pub mod inspector;
+pub mod map_ui;
 pub mod objects;
 pub mod pick;
 pub mod playback;

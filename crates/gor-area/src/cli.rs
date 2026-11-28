@@ -2,6 +2,8 @@
 
 use crate::area::{self, DEFAULT_SIZE_KM};
 use crate::build::{self, BuildOptions};
+use crate::cache::{CacheManager, DEFAULT_CACHE_MAX_MB, Kind as CacheKind};
+use crate::extract::{self, SourceChoice};
 use crate::error::{AreaError, Cancel, Clock, HumanReporter, JsonReporter, Reporter, SystemClock};
 use crate::net::{Cache, Fetcher, Net, NetConfig, UreqFetcher};
 use crate::pack;
@@ -34,6 +36,116 @@ pub enum Command {
     Hillshade(HillshadeArgs),
     /// Verify a generated pack with the exercise loader (hashes, seams, world references).
     Verify(VerifyArgs),
+    /// Optional offline OSM source: download a Geofabrik extract, index it, show what is indexed.
+    #[command(subcommand)]
+    Extract(ExtractCmd),
+    /// The size-capped cache: what it holds and how to empty it.
+    #[command(subcommand)]
+    Cache(CacheCmd),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ExtractCmd {
+    /// Download (resumable, MD5-checked) or register (--file) a Geofabrik .osm.pbf. Asks for --yes after showing the size.
+    Download(ExtractDownloadArgs),
+    /// Index a PBF into <cache-dir>/extract/ (streaming; bounded memory).
+    Index(ExtractIndexArgs),
+    /// Show the manifest of an index.
+    Info(ExtractInfoArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CacheCmd {
+    /// Size, tile counts and oldest/newest use per kind (dem, osm, viewport, extract).
+    Status(CacheStatusArgs),
+    /// Delete cache files, optionally one kind and/or only those unused for N days.
+    Clear(CacheClearArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ExtractDownloadArgs {
+    /// Folder for the PBF (default ./gor-area-cache/extract-src). Keep it outside the repository.
+    #[arg(long, value_name = "DIR")]
+    pub dest: Option<PathBuf>,
+    /// Full URL of a .osm.pbf (default: the Geofabrik file of --region).
+    #[arg(long, value_name = "URL")]
+    pub url: Option<String>,
+    /// Geofabrik region path, e.g. europe/ukraine (the default; Geofabrik has no smaller extract inside Ukraine).
+    #[arg(long, value_name = "PATH", default_value = "europe/ukraine")]
+    pub region: String,
+    /// Register an already downloaded PBF instead of downloading (no network).
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
+    /// Confirm the download after seeing its size (without it the size is shown and nothing is downloaded).
+    #[arg(long)]
+    pub yes: bool,
+    #[arg(long, value_enum)]
+    pub progress: Option<ProgressMode>,
+    #[arg(long)]
+    pub watch_stdin: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ExtractIndexArgs {
+    #[arg(long, value_name = "FILE")]
+    pub pbf: PathBuf,
+    /// The index goes to <cache-dir>/extract/.
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: PathBuf,
+    /// Needed node ids held in memory before spilling to disk (8 bytes each).
+    #[arg(long, value_name = "N", default_value_t = 16_000_000)]
+    pub spill_nodes: usize,
+    #[arg(long, value_enum)]
+    pub progress: Option<ProgressMode>,
+    #[arg(long)]
+    pub watch_stdin: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ExtractInfoArgs {
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: PathBuf,
+}
+
+#[derive(Args, Debug)]
+pub struct CacheStatusArgs {
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: PathBuf,
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_MAX_MB)]
+    pub cache_max_mb: u64,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CacheClearArgs {
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: PathBuf,
+    /// dem, osm, viewport or extract (default: all).
+    #[arg(long, value_name = "KIND")]
+    pub kind: Option<String>,
+    #[arg(long, value_name = "N")]
+    pub older_than_days: Option<u64>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SourceArg {
+    /// Live Overpass first; a registered extract that covers the area answers only if Overpass fails.
+    Auto,
+    /// Only the registered extract index (no Overpass request).
+    Extract,
+    /// Only Overpass.
+    Overpass,
+}
+
+impl SourceArg {
+    fn choice(self) -> SourceChoice {
+        match self {
+            SourceArg::Auto => SourceChoice::Auto,
+            SourceArg::Extract => SourceChoice::Extract,
+            SourceArg::Overpass => SourceChoice::Overpass,
+        }
+    }
 }
 
 #[derive(Args, Debug, Clone)]
@@ -100,6 +212,15 @@ pub struct BuildArgs {
     /// Retrieval date YYYY-MM-DD baked into the manifest (default: the date stored in the cache).
     #[arg(long, value_name = "DATE")]
     pub retrieved: Option<String>,
+    /// OSM source: auto (live Overpass, extract as fallback), extract, overpass.
+    #[arg(long, value_enum, default_value = "auto")]
+    pub source: SourceArg,
+    /// The --cache-dir given to `extract index` (default: env GOR_EXTRACT_DIR, else --cache-dir).
+    #[arg(long, value_name = "DIR")]
+    pub extract_dir: Option<PathBuf>,
+    /// Cache size cap in MiB; least recently used tiles are deleted first (0 = unlimited).
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_MAX_MB)]
+    pub cache_max_mb: u64,
 }
 
 #[derive(Args, Debug)]
@@ -142,6 +263,15 @@ pub struct ViewportArgs {
     pub mirror: Vec<String>,
     #[arg(long)]
     pub watch_stdin: bool,
+    /// OSM source: auto (live Overpass, extract as fallback), extract, overpass.
+    #[arg(long, value_enum, default_value = "auto")]
+    pub source: SourceArg,
+    /// The --cache-dir given to `extract index` (default: env GOR_EXTRACT_DIR, else --cache-dir).
+    #[arg(long, value_name = "DIR")]
+    pub extract_dir: Option<PathBuf>,
+    /// Cache size cap in MiB; least recently used tiles are deleted first (0 = unlimited).
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_MAX_MB)]
+    pub cache_max_mb: u64,
 }
 
 #[derive(Args, Debug)]
@@ -163,6 +293,9 @@ pub struct HillshadeArgs {
     pub max_wall_minutes: u64,
     #[arg(long)]
     pub watch_stdin: bool,
+    /// Cache size cap in MiB (0 = unlimited).
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_MAX_MB)]
+    pub cache_max_mb: u64,
 }
 
 #[derive(Args, Debug)]
@@ -245,6 +378,8 @@ pub fn run(args: Vec<String>, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
         Command::Viewport(a) => run_viewport(a, fetcher, clock),
         Command::Hillshade(a) => run_hillshade(a, fetcher, clock),
         Command::Verify(a) => run_verify(a),
+        Command::Extract(c) => run_extract(c),
+        Command::Cache(c) => run_cache(c),
     }
 }
 
@@ -326,11 +461,23 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         });
     }
-    let mut cfg = NetConfig { max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60), ..NetConfig::default() };
+    let mut cfg = NetConfig {
+        max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60),
+        cache_max_mb: a.cache_max_mb,
+        ..NetConfig::default()
+    };
     if !a.mirror.is_empty() {
         cfg.mirrors = a.mirror.clone();
     }
-    let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
+    let extract_root = extract_root(a.extract_dir.as_ref(), &cache_dir);
+    let (ex, mode) = match extract::select(a.source.choice(), &extract_root, rep.as_ref()) {
+        Ok(v) => v,
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            return e.exit_code();
+        }
+    };
+    let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline).with_extract(ex.as_ref(), mode);
     let opts = BuildOptions {
         id: a.id.clone(),
         title: a.title.clone(),
@@ -366,6 +513,9 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
                     "content_hash": o.content_hash, "has_route": o.has_route, "has_air_path": o.has_air_path,
                     "downloaded_bytes": o.stats.bytes_down, "requests": o.stats.requests, "retries": o.stats.retries,
                     "mirrors": o.stats.mirror_by_class,
+                    "cache_hits": o.stats.cache_hits, "cache_downloads": o.stats.cache_downloads,
+                    "cache_evicted_files": o.stats.cache_evicted_files, "cache_evicted_bytes": o.stats.cache_evicted_bytes,
+                    "osm_source": o.summary["osm_source"],
                 }),
                 &human,
             );
@@ -404,21 +554,29 @@ fn run_viewport(a: ViewportArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i3
         if a.watch_stdin {
             watch_stdin(&cancel);
         }
-        let mut cfg = NetConfig { max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60), ..NetConfig::default() };
+        let mut cfg = NetConfig {
+            max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60),
+            cache_max_mb: a.cache_max_mb,
+            ..NetConfig::default()
+        };
         if !a.mirror.is_empty() {
             cfg.mirrors = a.mirror.clone();
         }
-        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
+        let (ex, mode) = extract::select(a.source.choice(), &extract_root(a.extract_dir.as_ref(), &cache_dir), rep.as_ref())?;
+        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline).with_extract(ex.as_ref(), mode);
         let req = crate::viewport::ViewportRequest { bbox, zoom_km: a.zoom_km, max_buildings: a.max_buildings };
         let v = crate::viewport::viewport_data(&net, &cache, &req)?;
+        let st = net.stats();
+        let cache_info = json!({"hits": st.cache_hits, "downloads": st.cache_downloads, "extract_tiles": st.extract_served,
+                                "evicted_files": st.cache_evicted_files, "evicted_bytes": st.cache_evicted_bytes});
         let mut text = serde_json::to_string(&v).expect("a Value serialises");
         text.push('\n');
         match &a.out {
             Some(p) => {
                 crate::net::write_bytes("viewport", p, text.as_bytes())?;
-                rep.finish(&json!({"step": "done", "detail": p.display().to_string(), "done": 1, "total": 1, "out": p.display().to_string(), "counts": v["counts"]}), &format!("done: {}", p.display()));
+                rep.finish(&json!({"step": "done", "detail": p.display().to_string(), "done": 1, "total": 1, "out": p.display().to_string(), "counts": v["counts"], "cache": cache_info, "source": v["source"]}), &format!("done: {} (tiles: {} cached, {} downloaded)", p.display(), st.cache_hits, st.cache_downloads));
             }
-            None if json_mode => rep.finish(&json!({"step": "done", "detail": "viewport", "done": 1, "total": 1, "result": v}), "done"),
+            None if json_mode => rep.finish(&json!({"step": "done", "detail": "viewport", "done": 1, "total": 1, "result": v, "cache": cache_info}), "done"),
             None => print!("{text}"),
         }
         Ok(())
@@ -442,10 +600,11 @@ fn run_hillshade(a: HillshadeArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> 
         if a.watch_stdin {
             watch_stdin(&cancel);
         }
-        let cfg = NetConfig { max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60), ..NetConfig::default() };
+        let cfg = NetConfig { max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60), cache_max_mb: a.cache_max_mb, ..NetConfig::default() };
         let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
         let (png, (w, h)) = crate::viewport::hillshade_png(&net, &cache, bbox, a.size_px)?;
         crate::net::write_bytes("hillshade", &a.out, &png)?;
+        net.finish_cache(&cache);
         let e7s = [bbox.0, bbox.1, bbox.2, bbox.3].map(|v| (v * 1e7).round() as i64);
         rep.finish(
             &json!({"step": "done", "detail": a.out.display().to_string(), "done": 1, "total": 1, "out": a.out.display().to_string(),
@@ -456,6 +615,150 @@ fn run_hillshade(a: HillshadeArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> 
     };
     match go() {
         Ok(()) => 0,
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            e.exit_code()
+        }
+    }
+}
+
+fn extract_root(explicit: Option<&PathBuf>, cache_dir: &std::path::Path) -> PathBuf {
+    explicit.cloned().or_else(|| std::env::var_os("GOR_EXTRACT_DIR").map(PathBuf::from)).unwrap_or_else(|| cache_dir.to_path_buf())
+}
+
+fn run_cache(c: CacheCmd) -> i32 {
+    let go = || -> Result<(), AreaError> {
+        match c {
+            CacheCmd::Status(a) => {
+                let st = CacheManager::new(&a.cache_dir, a.cache_max_mb).status();
+                if a.json {
+                    println!("{}", serde_json::to_string_pretty(&st).expect("json"));
+                } else {
+                    println!("cache {} (cap {} MiB, {:.1} MiB evictable)", a.cache_dir.display(), a.cache_max_mb, st["evictable_bytes"].as_f64().unwrap_or(0.0) / 1_048_576.0);
+                    for k in CacheKind::ALL {
+                        let v = &st["kinds"][k.name()];
+                        println!(
+                            "  {:<9} {:>7} file(s) {:>10.2} MiB  oldest use {}  newest use {}",
+                            k.name(),
+                            v["files"],
+                            v["bytes"].as_f64().unwrap_or(0.0) / 1_048_576.0,
+                            v["oldest_use"].as_str().unwrap_or("-"),
+                            v["newest_use"].as_str().unwrap_or("-")
+                        );
+                    }
+                }
+            }
+            CacheCmd::Clear(a) => {
+                let kind = match &a.kind {
+                    None => None,
+                    Some(k) => Some(CacheKind::parse(k).ok_or_else(|| AreaError::usage(format!("unknown cache kind '{k}'"), "use dem, osm, viewport or extract"))?),
+                };
+                let ev = CacheManager::new(&a.cache_dir, 0).clear(kind, a.older_than_days)?;
+                println!("deleted {} file(s), {:.2} MiB", ev.files, ev.bytes as f64 / 1_048_576.0);
+            }
+        }
+        Ok(())
+    };
+    match go() {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e}");
+            e.exit_code()
+        }
+    }
+}
+
+fn run_extract(c: ExtractCmd) -> i32 {
+    match c {
+        ExtractCmd::Info(a) => match extract::ExtractIndex::open(&a.cache_dir) {
+            Ok(ix) => {
+                let m = &ix.manifest;
+                println!(
+                    "{}\n  source {} ({} bytes, md5 {})\n  OSM data as of {}\n  {} tile(s), {} tile file(s)\n  coverage (1e-7 deg W,S,E,N): {:?}\n  stats {}",
+                    ix.dir().display(), m.source_file, m.source_bytes, m.source_md5, m.osm_timestamp, m.tiles, m.tile_files, m.coverage_e7, m.stats
+                );
+                0
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                e.exit_code()
+            }
+        },
+        ExtractCmd::Index(a) => run_extract_index(a),
+        ExtractCmd::Download(a) => run_extract_download(a),
+    }
+}
+
+fn run_extract_index(a: ExtractIndexArgs) -> i32 {
+    let rep = reporter_for(a.progress);
+    let cancel = Cancel::new(Some(a.cache_dir.join("cancel")));
+    if a.watch_stdin {
+        watch_stdin(&cancel);
+    }
+    let mut opts = extract::index::IndexOptions::new(&a.pbf, &a.cache_dir);
+    opts.spill_nodes = a.spill_nodes;
+    match extract::index::build_index(&opts, &cancel, rep.as_ref()) {
+        Ok(r) => {
+            let human = format!(
+                "indexed {} in {:.0} s: {} tile(s), {} file(s), {:.1} MB index (OSM data as of {})",
+                a.pbf.display(),
+                r.seconds,
+                r.tiles,
+                r.tile_files,
+                r.index_bytes as f64 / 1e6,
+                r.osm_timestamp
+            );
+            rep.finish(
+                &json!({"step": "done", "detail": r.index_dir.display().to_string(), "done": 1, "total": 1,
+                        "index_dir": r.index_dir.display().to_string(), "osm_timestamp": r.osm_timestamp,
+                        "tiles": r.tiles, "tile_files": r.tile_files, "index_bytes": r.index_bytes, "seconds": r.seconds,
+                        "nodes_scanned": r.nodes_scanned, "needed_nodes": r.needed_nodes, "ways_kept": r.ways_kept,
+                        "relations_kept": r.relations_kept, "spill_runs": r.spill_runs, "pbf_md5": r.pbf_md5}),
+                &human,
+            );
+            0
+        }
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            e.exit_code()
+        }
+    }
+}
+
+fn run_extract_download(a: ExtractDownloadArgs) -> i32 {
+    use crate::extract::download as dl;
+    let rep = reporter_for(a.progress);
+    let dest = a.dest.clone().unwrap_or_else(|| PathBuf::from("gor-area-cache").join("extract-src"));
+    let cancel = Cancel::new(Some(dest.join("cancel")));
+    if a.watch_stdin {
+        watch_stdin(&cancel);
+    }
+    let result = match &a.file {
+        Some(f) => dl::register(f, &dest, rep.as_ref()),
+        None => {
+            let url = a.url.clone().unwrap_or_else(|| format!("https://download.geofabrik.de/{}-latest.osm.pbf", a.region.trim_matches('/')));
+            let mut o = dl::DownloadOptions::new(url, &dest);
+            o.confirmed = a.yes;
+            dl::download(&o, &dl::UreqDownloader::new(), &dl::system_free_bytes, &SystemClock::new(), &cancel, rep.as_ref())
+        }
+    };
+    match result {
+        Ok(r) => {
+            let human = format!(
+                "ready: {} ({:.0} MB, md5 {}, OSM data as of {}); downloaded {:.1} MB this run",
+                r.pbf.display(),
+                r.bytes as f64 / 1e6,
+                r.md5,
+                r.osm_timestamp,
+                r.downloaded as f64 / 1e6
+            );
+            rep.finish(
+                &json!({"step": "done", "detail": r.pbf.display().to_string(), "done": 1, "total": 1, "pbf": r.pbf.display().to_string(),
+                        "bytes": r.bytes, "md5": r.md5, "osm_timestamp": r.osm_timestamp, "downloaded_bytes": r.downloaded, "resumed_from": r.resumed_from}),
+                &human,
+            );
+            0
+        }
         Err(e) => {
             report_error(rep.as_ref(), &e);
             e.exit_code()

@@ -164,6 +164,7 @@ pub fn atlas_screen(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> V
         });
     });
     CentralPanel::no_frame().show(ui, |ui| actions.extend(map(ui, atlas, state)));
+    actions.extend(crate::map_ui::panel::convert_window(ui.ctx(), &mut state.map));
     if !actions.is_empty() {
         // The host observes the actions after this frame was drawn; make sure
         // the result shows without waiting for the next input event.
@@ -192,6 +193,18 @@ fn top_bar(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiActi
             .clicked();
         if clicked {
             state.fit_ukraine(viewport);
+        }
+        if ui.button("Kharkiv").on_hover_text("Kharkiv and its surroundings (about 40 km wide); selects a 6 km square at the city centre.").clicked() {
+            let c = LonLat::new(36.2304, 49.9935);
+            state.camera.km_per_pt = 0.05;
+            state.centre_on(viewport, c, Some(0.05));
+            state.zoom_to(viewport, 0.05);
+            state.map.select_default_at(c.lat, c.lon);
+        }
+        for (name, kmpp, tip) in [("Oblast", 0.3, "About 200 km across."), ("District", 0.05, "About 40 km across."), ("Street", 0.01, "About 8 km across: roads, buildings and power lines load.")] {
+            if ui.button(name).on_hover_text(tip).clicked() {
+                state.zoom_to(viewport, kmpp);
+            }
         }
         if ui.button("Region").on_hover_text("Show the whole atlas region, with the neighbouring countries.").clicked() {
             state.fit_region(viewport);
@@ -360,6 +373,11 @@ fn ordered_variants(atlas: &AtlasPack) -> Vec<(String, String)> {
 
 fn right_panel(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> {
     let mut actions = Vec::new();
+    crate::map_ui::panel::field_panel(ui, &mut state.map);
+    ui.separator();
+    crate::map_ui::panel::cache_panel(ui, &mut state.map);
+    crate::map_ui::panel::help_panel(ui, &mut state.map);
+    ui.separator();
     ui.heading("Details");
     details(ui, atlas, state, &mut actions);
     ui.separator();
@@ -586,7 +604,8 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     }
 
     // --- input: camera changes are view state only ---
-    if response.dragged() {
+    let tool_used = crate::map_ui::select::handle_input(ui, &response, rect, state);
+    if response.dragged() && !tool_used {
         state.pan(rect, response.drag_delta());
     }
     if response.hovered() {
@@ -599,7 +618,9 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
             ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
         }
     }
-    if response.double_clicked() {
+    if tool_used {
+        // The select tool handled the pointer.
+    } else if response.double_clicked() {
         if let Some(p) = response.interact_pointer_pos() {
             let at = state.screen_to_lonlat(rect, p);
             state.centre_on(rect, at, None);
@@ -616,10 +637,26 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     state.hover = response.hover_pos().map(|hp| hover_at(atlas, state, rect, hp));
     state.hover_oblast = state.hover.as_ref().and_then(|h| oblast_name_at(atlas, state, h.at));
 
+    let vis = visible_of(state, rect);
+    let now = ui.input(|i| i.time);
+    if let Some(wait) = state.map.update_view(now, &vis) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.05)));
+    }
+    state.map.nearest_place = state.map.field.and_then(|f| {
+        let (lat, lon) = f.centre();
+        atlas.nearest_place(LonLat::new(lon, lat), 60.0).map(|p| p.name.clone())
+    });
+    let street = state.map.vector_visible(&vis);
+    if street {
+        ensure_hillshade_texture(ui.ctx(), &mut state.map);
+    }
     // --- drawing ---
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS_BG);
     let d = Draw { painter: &painter, cam: state.camera, rect, proj: *state.projection() };
+    if street {
+        draw_street(&d, state);
+    } else {
     draw_background(&d, atlas, state);
     if state.layers.countries {
         draw_country_fills(&d, atlas, state);
@@ -651,10 +688,15 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
     if state.layers.places {
         draw_places(&d, atlas, state);
     }
+    }
     draw_goto_marker(&d, state);
     draw_scale_bar(&d, state);
     draw_north_arrow(&d);
-    draw_legend_note(&d, atlas, state);
+    if !state.map.vector_wanted(&vis) {
+        draw_legend_note(&d, atlas, state);
+    }
+    crate::map_ui::select::draw_field(&painter, state, rect);
+    crate::map_ui::panel::status_strip(ui.ctx(), rect, &mut state.map, &vis);
     if state.hover.is_some() {
         let lines: Vec<(String, Color32)> = readout_lines(atlas, state)
             .into_iter()
@@ -664,6 +706,37 @@ fn map(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<UiAction> 
         d.boxed(rect.right_bottom() + vec2(-14.0, -14.0), Align2::RIGHT_BOTTOM, &lines, 12.0);
     }
     actions
+}
+
+/// The visible box and its size in km.
+fn visible_of(state: &AtlasState, rect: Rect) -> crate::map_ui::Visible {
+    let sw = state.screen_to_lonlat(rect, rect.left_bottom());
+    let ne = state.screen_to_lonlat(rect, rect.right_top());
+    crate::map_ui::Visible {
+        bbox: (sw.lon, sw.lat, ne.lon, ne.lat),
+        width_km: f64::from(rect.width()) * state.camera.km_per_pt,
+        height_km: f64::from(rect.height()) * state.camera.km_per_pt,
+    }
+}
+
+/// Upload the shaded-relief picture of the street map once.
+fn ensure_hillshade_texture(ctx: &egui::Context, map: &mut crate::map_ui::MapState) {
+    if let Some(h) = &mut map.hillshade
+        && h.texture.is_none()
+        && let Some(img) = h.image.take()
+    {
+        h.texture = Some(ctx.load_texture("gor.map.hillshade", img, egui::TextureOptions::LINEAR));
+    }
+}
+
+/// The street-level vector map in place of the overview layers.
+fn draw_street(d: &Draw<'_>, state: &AtlasState) {
+    use crate::map_ui::draw::{VectorLayers, Xf, draw_attribution, draw_vector_map};
+    let Some(data) = state.map.data.as_deref() else { return };
+    let xf = Xf { proj: d.proj, cam: d.cam, rect: d.rect };
+    let hillshade = state.map.hillshade.as_ref().and_then(|h| h.texture.as_ref().map(|t| (t, h.bbox)));
+    let _ = draw_vector_map(d.painter, &xf, &VectorLayers { data, hillshade });
+    draw_attribution(d.painter, d.rect, &data.osm_timestamp);
 }
 
 /// What is under the cursor at `pos`.

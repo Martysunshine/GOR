@@ -155,6 +155,8 @@ pub struct AppConfig {
     pub no_3d: bool,
     /// Stop saves on purpose (tests; `None` reads `GOR_FAULT` like every other front end).
     pub faults: Option<FaultInjector>,
+    /// `--area-tool <file>`: the `gor-area` program (default: found like the 3D worker).
+    pub area_tool: Option<PathBuf>,
 }
 
 /// The default per-user data folder (`GOR_HOME`, else `%APPDATA%\gor`, ...): the same rule as
@@ -383,12 +385,25 @@ pub struct AppCore {
     pub perf: PerfRecorder,
     /// `Exit` was requested (the window should close).
     pub exit_requested: bool,
+    /// The `gor-area` client state (see `area_mode`).
+    pub area: crate::area_mode::AreaMode,
 }
 
 /// Build the start-screen list: every listed pack is also verified, so a damaged pack is shown
 /// as broken (with the asset and the remedy) before anyone tries to open it.
 pub fn exercise_entries(assets: &AssetRoot) -> Vec<ExerciseListEntry> {
-    list_exercises(&assets.exercises_dir())
+    entries_of(&assets.exercises_dir(), false)
+}
+
+/// The bundled exercises followed by the user's converted fields in `areas_dir` (`<profile>/areas`).
+pub fn exercise_entries_with_fields(assets: &AssetRoot, areas_dir: &Path) -> Vec<ExerciseListEntry> {
+    let mut v = exercise_entries(assets);
+    v.extend(entries_of(areas_dir, true));
+    v
+}
+
+fn entries_of(dir: &Path, user_field: bool) -> Vec<ExerciseListEntry> {
+    list_exercises(dir)
         .into_iter()
         .map(|listing| match listing {
             Ok(l) => {
@@ -401,11 +416,12 @@ pub fn exercise_entries(assets: &AssetRoot) -> Vec<ExerciseListEntry> {
                         description: pack.manifest().description.clone(),
                         content_hash_short: gor_ui::format::short_hash(&l.content_hash).to_owned(),
                         status: ExerciseStatus::Ok,
+                        user_field,
                     },
-                    Err(e) => broken_entry(Some((l.exercise_id, l.title, l.kind)), &e),
+                    Err(e) => broken_entry(Some((l.exercise_id, l.title, l.kind)), &e, user_field),
                 }
             }
-            Err(e) => broken_entry(None, &e),
+            Err(e) => broken_entry(None, &e, user_field),
         })
         .collect()
 }
@@ -424,7 +440,7 @@ fn pack_id_of(e: &PackError) -> &str {
     }
 }
 
-fn broken_entry(known: Option<(ExerciseId, String, gor_core::world::ExerciseKind)>, e: &PackError) -> ExerciseListEntry {
+fn broken_entry(known: Option<(ExerciseId, String, gor_core::world::ExerciseKind)>, e: &PackError, user_field: bool) -> ExerciseListEntry {
     let panel = ErrorPanel::from_pack_error("this exercise", e);
     let (id, title, kind) = known.unwrap_or_else(|| {
         let id = ExerciseId::new(pack_id_of(e)).unwrap_or_else(|_| ExerciseId::new("unreadable-pack").expect("valid id"));
@@ -441,6 +457,7 @@ fn broken_entry(known: Option<(ExerciseId, String, gor_core::world::ExerciseKind
         description: String::new(),
         content_hash_short: String::new(),
         status: ExerciseStatus::Broken { reason, remedy: panel.remedy },
+        user_field,
     }
 }
 
@@ -463,7 +480,16 @@ impl AppCore {
     /// never called) with `--no-3d`.
     pub fn new(config: AppConfig, factory: ClientFactory) -> Self {
         let assets = AssetRoot::discover(config.assets.as_deref()).map_err(|e| e.to_string());
-        let exercises = assets.as_ref().map(exercise_entries).unwrap_or_default();
+        let assets = match gor_cli::home::resolve(config.profile_dir.as_deref()) {
+            Ok(home) => assets.map(|a| a.with_fields_dir(home.join("areas"))),
+            Err(_) => assets,
+        };
+        let areas = gor_cli::home::resolve(config.profile_dir.as_deref()).ok().map(|d| d.join("areas"));
+        let exercises = assets.as_ref().map(|a| match &areas {
+            Some(dir) => exercise_entries_with_fields(a, dir),
+            None => exercise_entries(a),
+        });
+        let exercises = exercises.unwrap_or_default();
         let store = open_store(&config);
         let mut core = Self {
             three_d: ThreeD::new((!config.no_3d).then_some(factory)),
@@ -477,6 +503,7 @@ impl AppCore {
             session: None,
             perf: PerfRecorder::default(),
             exit_requested: false,
+            area: crate::area_mode::AreaMode::new(),
         };
         if let Err(message) = &assets {
             core.fail(ErrorPanel::other(
@@ -582,8 +609,12 @@ impl AppCore {
     /// Open an exercise: verify and load its world, build the preview run (paused at tick 0), the
     /// editor on a clean draft of the baseline, and a fresh view with nothing selected.
     pub fn open_exercise(&mut self, id: &ExerciseId) {
+        let areas = self.profile_dir().join("areas");
         let dir = match &self.assets {
-            Ok(a) => a.exercise_dir(id.as_str()),
+            Ok(a) => {
+                let bundled = a.exercise_dir(id.as_str());
+                if bundled.is_dir() || !areas.join(id.as_str()).is_dir() { bundled } else { areas.join(id.as_str()) }
+            }
             Err(_) => return self.fail(ErrorPanel::other("The exercise cannot be opened", "the bundled assets were not found", "Pass --assets <dir>.")),
         };
         let what = format!("the exercise {id}");

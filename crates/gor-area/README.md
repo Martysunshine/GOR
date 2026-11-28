@@ -3,7 +3,7 @@
 Builds a normal `real_terrain` exercise pack for any area of Ukraine: Copernicus DEM GLO-30 terrain and
 OpenStreetMap power towers, poles, lines, substations, buildings and roads, 1:1 from the data. A separate
 executable: the desktop app spawns `gor-area` and reads its progress lines. `gor-app`, `gor-cli` and `gor-ui`
-must not depend on this crate (it is the only crate with network code: `ureq` + rustls, `tiff`).
+must not depend on this crate (it is the only crate with network code: `ureq` + rustls, `tiff`; `flate2` reads the optional PBF extract).
 
 Civilian infrastructure inspection only. Anything tagged `military=*`, `landuse=military`,
 `building=bunker|military|barracks`, plus a 150 m buffer, is excluded (counts and OSM ids are in the summary).
@@ -63,6 +63,75 @@ line whose message is `cancelled`; the cache is kept for the next run.
   `osm/parts/`; a region the server keeps timing out on is split in quarters (twice). Total network wall time is
   limited (default 15 min) with a clear final error. User agent `gor-area/<version>`, nothing personal.
 * `--offline` uses only the cache and fails naming the missing tile or class.
+
+## OSM sources: live Overpass (default) and an optional offline extract
+
+`--source auto|overpass|extract` on `build` and `viewport` (default `auto`).
+
+| | live Overpass | offline extract (optional) |
+|---|---|---|
+| data | live, tiny per-tile requests, cached | a day-old Geofabrik snapshot, indexed once |
+| disk | nothing up front, then the capped cache (below) | the national file is ~0.9 GB (Ukraine: Geofabrik has no smaller extract inside the country), index ~0.3-0.5 GB, temporary work space during indexing ~3x the file |
+| network | needs a working Overpass mirror | none after the one-time download |
+| when | always the first choice | when Overpass is unusable (the 502/504 days) or the machine must work offline |
+
+* `auto` = live Overpass first (mirrors, back-off, 3 km tiles); **only if Overpass fails** and a registered extract
+  index **covers the whole area** (PBF header box, else the extent of the indexed tiles) the extract answers, with a
+  note on stderr. After one Overpass failure the rest of the run does not wait for Overpass again. Without an index
+  `auto` is exactly the old behaviour.
+* `extract` = never ask Overpass (an error if there is no usable index); `overpass` = never use the extract.
+* The extract is looked up in `--extract-dir DIR` (the `--cache-dir` given to `extract index`), else env
+  `GOR_EXTRACT_DIR`, else the run's `--cache-dir`. The app should pass an **absolute** `--extract-dir`.
+* Same structure from either source: the index stores the elements the Overpass classes select (towers, poles, lines,
+  substations, buildings incl. multipolygons, roads, places, military, water) and serves them in the Overpass JSON
+  shape, so the military exclusion, the building cap/ordering and the viewport JSON are the same code. The viewport
+  JSON gains `source` (`kind`: overpass|extract|mixed, and for the extract its timestamp and the Geofabrik
+  attribution); `osm_timestamp` is the extract's replication timestamp. A pack built from the extract has
+  `osm_source: "extract"` in its summary and `Extract: Geofabrik GmbH, <date>` in `ATTRIBUTION.md` and the manifest.
+* Not from the extract: DEM tiles (still the Copernicus bucket), and tags outside the whitelist (no operator, no
+  addresses).
+
+```
+gor-area extract download [--dest DIR] [--region europe/ukraine | --url URL] [--yes] [--progress json]
+gor-area extract download --file PATH [--dest DIR]        # register a PBF you already have; no network
+gor-area extract index --pbf FILE --cache-dir DIR [--progress json]
+gor-area extract info --cache-dir DIR
+```
+
+`download` first shows the size (HEAD) and **does nothing without `--yes`** (exit 2, message with the MB). It then
+fetches the published `.md5`, refuses if there is none, checks free space (>= 3x the file on the destination drive),
+downloads in 64 MiB `Range` requests appended to `<name>.part` (an interrupted run, or a later run, continues where
+the file ends; a different server version restarts), verifies size and MD5 (a mismatch deletes the partial file),
+renames atomically and records `extract-source.json` (size, md5, "OSM data as of" from the header's
+`osmosis_replication_timestamp`). Progress: `{"step":"extract-download","detail":..,"done":bytes,"total":bytes}`.
+User agent `gor-area/<version>`. Keep the file outside the repository.
+
+`index` makes four streaming passes (backwards through relations and ways, forwards through nodes with a merge
+against the sorted needed node ids, way resolution against an on-disk node store, then per-tile sort), RAM bounded by
+`--spill-nodes` (8 bytes per id, default 16 M = 128 MB) plus a 64 MB node block cache. Output
+`<cache-dir>/extract/tiles/<ix>/<iy><b|r|o>.gax` (0.05 degree tiles: buildings, roads, other; zlib) and
+`manifest.json` last (a half-written index is never used); same input gives byte-identical output.
+
+## Cache (dem, osm, viewport, extract)
+
+* Cap `--cache-max-mb` (default 2048, 0 = unlimited) over the evictable kinds `dem/*.tif`, `osm/**.json`,
+  `viewport/t<ix>_<iy>.json`. Every use refreshes a file's modification time; at the end of a build, viewport or
+  hillshade run the **least recently used tiles** are deleted until the total fits. Never evicted: tiles this run
+  used (a build's own DEM tiles and OSM classes), anything used in the last 10 minutes (another process's open build),
+  and the extract (counted, never evicted automatically).
+* `gor-area cache status --cache-dir DIR [--json]`: files/tiles, bytes, oldest and newest use per kind.
+  `gor-area cache clear --cache-dir DIR [--kind dem|osm|viewport|extract] [--older-than-days N]`.
+* Progress and results report hits vs downloads: viewport events say `tile 604_1004 (cache|downloaded|extract)`, the
+  closing line has `cache: {hits, downloads, extract_tiles, evicted_files, evicted_bytes}`; the build's closing
+  line has `cache_hits`, `cache_downloads`, `cache_evicted_*` and `osm_source`.
+
+Disk use (live source). A typical 5 km field (the Fastiv pack's cache): one GLO-30 DEM tile 29 MB (1 to 4 tiles per area,
+so 29 to 116 MB) + OSM classes 2.2 MB = about 31 MB, up to about 120 MB; a pack itself is a few MB. Browsing: a viewport
+tile (0.05 degree, about 5.5 x 3.6 km) caches roughly 1 to 2 MB of JSON in the countryside and several MB in a large
+town, so 50 viewports that touch about 50 distinct tiles take about 50 to 100 MB (a few hundred MB in cities), plus
+the DEM tiles of any hillshade; the 2048 MB default cap holds all of that and evicts the least recently used tiles
+beyond it. (The viewport figures are estimates from the Fastiv OSM cache: Overpass could not be reached when this was
+written.)
 
 ## Data handling
 

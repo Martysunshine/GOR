@@ -248,7 +248,7 @@ pub fn today_iso() -> String {
     civil_from_days((secs / 86_400) as i64)
 }
 
-fn civil_from_days(z: i64) -> String {
+pub(crate) fn civil_from_days(z: i64) -> String {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

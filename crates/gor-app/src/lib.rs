@@ -16,6 +16,8 @@
 //! * [`gui`], [`launch`] - the egui shell and the entry point.
 
 pub mod app_core;
+pub mod area_client;
+pub mod area_mode;
 pub mod cli;
 pub mod compare_mode;
 pub mod dump;

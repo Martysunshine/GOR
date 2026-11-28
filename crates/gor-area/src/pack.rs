@@ -33,6 +33,8 @@ pub struct PackParams<'a> {
     pub title: &'a str,
     pub retrieved: &'a str,
     pub osm_base: &'a str,
+    /// Set when the OSM data came from a Geofabrik extract: `Extract: Geofabrik GmbH, <date>`.
+    pub extract_note: Option<&'a str>,
     pub tiles: &'a [TileInfo],
     pub frame: &'a Frame,
     /// Covered box, 1e-7 degree: west, south, east, north.
@@ -113,7 +115,10 @@ pub fn assemble(p: &PackParams) -> Assembled {
                 p.retrieved, p.osm_base
             ),
             "retrieved": p.retrieved,
-            "attribution": format!("{DEM_CREDIT}.\n{DEM_NOTICE}.\n{OSM_CREDIT}"),
+            "attribution": match p.extract_note {
+                Some(n) => format!("{DEM_CREDIT}.\n{DEM_NOTICE}.\n{OSM_CREDIT}. {n}"),
+                None => format!("{DEM_CREDIT}.\n{DEM_NOTICE}.\n{OSM_CREDIT}"),
+            },
         },
         "assets": assets.iter().map(|a| json!({"path": a.path, "bytes": a.bytes, "sha256": a.sha256})).collect::<Vec<_>>(),
         "content_hash": hash,
@@ -131,6 +136,10 @@ fn attribution(p: &PackParams) -> String {
         .collect();
     let tile_lines = tile_lines.join("\n");
     let (id, retrieved, osm_base) = (p.id, p.retrieved, p.osm_base);
+    let osm_how = match p.extract_note {
+        Some(n) => format!("from a Geofabrik regional extract of OpenStreetMap ({n}; OSM data as of {osm_base})"),
+        None => format!("through the Overpass API (OSM data as of {osm_base})"),
+    };
     let proj = p.frame.proj_string();
     let (olon, olat) = (p.frame.lon0(), p.frame.lat0());
     format!(
@@ -177,8 +186,8 @@ was converted to longitude/latitude and the DEM was sampled bilinearly, then rou
 
 ## 2. Infrastructure: OpenStreetMap
 
-{OSM_CREDIT}. Data from <https://www.openstreetmap.org/copyright>, extracted on {retrieved} through
-the Overpass API (OSM data as of {osm_base}), licensed under the Open Database Licence (ODbL) 1.0,
+{OSM_CREDIT}. Data from <https://www.openstreetmap.org/copyright>, extracted on {retrieved}
+{osm_how}, licensed under the Open Database Licence (ODbL) 1.0,
 <https://opendatacommons.org/licenses/odbl/1-0/>.
 
 Used: `power=tower`, `power=pole`, `power=line`, `power=substation`, `building=*` footprints (ways and

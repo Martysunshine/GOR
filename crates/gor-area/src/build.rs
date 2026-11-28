@@ -48,7 +48,7 @@ fn ev(net: &Net, step: &'static str, detail: impl Into<String>, done: u64, total
 
 /// The tile size to split a class into, or `None` for a single request.
 pub fn tile_rule(class: &ClassDef, bbox: &osm::BBox) -> Option<f64> {
-    let (limit_km2, tile_m) = if class.heavy { (40.0, 3000.0) } else { (150.0, 6000.0) };
+    let (limit_km2, tile_m) = if class.heavy { (12.0, 2000.0) } else { (150.0, 6000.0) };
     (bbox.area_km2() > limit_km2).then_some(tile_m)
 }
 
@@ -147,6 +147,8 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
         military: docs.remove("military").unwrap_or_default(),
     };
     let osm_base = osm_set.base_timestamp();
+    let from_extract = net.stats().extract_served > 0;
+    let extract_note = net.extract.filter(|_| from_extract).map(|x| x.source_note());
 
     // ---- terrain ---------------------------------------------------------------------------------
     let n_i = (area.nx * CELLS_PER_SIDE + 1) as usize;
@@ -223,6 +225,7 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
         title: &opts.title,
         retrieved: &retrieved,
         osm_base: &osm_base,
+        extract_note: extract_note.as_deref(),
         tiles: &tile_info,
         frame: &area.frame,
         cov_e7: area.cov_e7,
@@ -255,12 +258,17 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
         "dem_height_range_m": [qmin as f64 / 10.0, qmax as f64 / 10.0],
         "osm_retrieved": retrieved,
         "osm_data_timestamp": osm_base,
+        "osm_source": if from_extract { "extract" } else { "overpass" },
     });
+    if let (Some(note), Some(o)) = (&extract_note, summary.as_object_mut()) {
+        o.insert("osm_extract".into(), json!({"attribution": note, "timestamp": osm_base}));
+    }
     if let (Some(dst), Some(src)) = (summary.as_object_mut(), wr.summary.as_object()) {
         for (k, v) in src {
             dst.insert(k.clone(), v.clone());
         }
     }
+    net.finish_cache(&cache);
     let summary_path = pack::write_summary(&opts.out, &opts.id, &summary)?;
     Ok(BuildOutcome {
         pack_dir: opts.out.clone(),
