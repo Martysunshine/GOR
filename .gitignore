@@ -1,0 +1,24 @@
+# Build output
+/target/
+/target-*/
+**/target/
+
+# Native MuJoCo library fetched by scripts/setup.ps1 (sha256-pinned), never committed
+/third_party/
+
+# Dataset preprocessing: raw downloads and Python environments stay local
+/tools/**/.venv/
+/tools/**/cache/
+/tools/**/__pycache__/
+
+# Local run output, captures, packages
+/out/
+/dist/
+/captures/
+
+# Editor / agent worktrees
+/.claude/
+/.vscode/
+*.swp
+Thumbs.db
+.DS_Store

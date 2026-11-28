@@ -1,0 +1,5 @@
+[toolchain]
+# mujoco-rs 7.1.0 requires Rust >= 1.95. Pinned so every host builds the same.
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

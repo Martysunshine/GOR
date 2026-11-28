@@ -1,0 +1,7 @@
+# MuJoCo 3.17.0 is fetched once by scripts/setup.ps1 (or scripts/setup.sh) into
+# third_party/. `relative = true` resolves against the directory that holds
+# this .cargo folder, which gives mujoco-rs the absolute path it requires.
+# An already-set environment variable wins, so a git worktree can point at the
+# main checkout's copy instead of downloading its own.
+[env]
+MUJOCO_DYNAMIC_LINK_DIR = { value = "third_party/mujoco-3.17.0/lib", relative = true }
