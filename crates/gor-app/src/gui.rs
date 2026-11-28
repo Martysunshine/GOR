@@ -597,9 +597,10 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0))),
             ..Default::default()
         };
-        let output = ctx.run_ui(input, |ui| {
+        let mut output = ctx.run_ui(input, |ui| {
             error_screen(ui, &panel);
         });
+        output.textures_delta.clear();
         let texts: Vec<String> = output
             .shapes
             .iter()
@@ -610,6 +611,55 @@ mod tests {
             .collect();
         assert!(texts.iter().any(|t| t == gor_core::INDICATIVE_LABEL), "{texts:?}");
         assert!(texts.iter().any(|t| t.contains("This exercise cannot be opened")));
+    }
+
+    /// Performance note for the 2D level of detail: one frame of the real Fastiv pack (2,154
+    /// buildings, 203 supports) at whole-pack zoom and at street zoom, layout plus tessellation.
+    #[test]
+    fn fastiv_2d_frames_are_cheap_at_every_zoom() {
+        use gor_ui::canvas2d::canvas_2d;
+        use gor_ui::{Camera2d, ReliefCache, ViewState};
+        let assets = gor_cli::AssetRoot::discover(None).expect("repository assets");
+        let world = gor_cli::worlds::load_baseline(&assets, "ukraine-fastiv-power").expect("the Fastiv pack");
+        let engine = gor_cli::demo::stage1_engine(world.clone()).expect("preview engine");
+        let snapshot = engine.snapshot().clone();
+        let ctx = Context::default();
+        gor_ui::theme::apply(&ctx);
+        let mut view = ViewState::default();
+        let mut relief = ReliefCache::default();
+        let frame_ms = |view: &mut ViewState, relief: &mut ReliefCache| {
+            let run = |view: &mut ViewState, relief: &mut ReliefCache| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 800.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    CentralPanel::no_frame().show(ui, |ui| {
+                        canvas_2d(ui, &world, &snapshot, view, relief);
+                    });
+                });
+                out.textures_delta.clear();
+                let _ = ctx.tessellate(out.shapes, 1.0);
+            };
+            for _ in 0..3 {
+                run(view, relief); // fit settles, relief textures build
+            }
+            let t = Instant::now();
+            for _ in 0..10 {
+                run(view, relief);
+            }
+            t.elapsed().as_secs_f64() * 100.0
+        };
+        let whole = frame_ms(&mut view, &mut relief);
+        let stats_whole = view.entity_stats;
+        eprintln!("[perf] whole-pack camera: {:?}", view.camera);
+        view.camera = Camera2d::new([4_000.0, 1_700.0], 0.4);
+        let street = frame_ms(&mut view, &mut relief);
+        let stats_street = view.entity_stats;
+        eprintln!("[perf] Fastiv 2D frame (debug build): whole pack {whole:.1} ms {stats_whole:?}; street zoom {street:.1} ms {stats_street:?}");
+        assert!(stats_whole.cells > 0 && stats_whole.clustered > 100, "dense small houses are folded into cells: {stats_whole:?}");
+        assert!(stats_street.footprints > 0 || stats_street.supports > 0, "{stats_street:?}");
+        assert!(whole < 150.0 && street < 150.0, "whole {whole:.1} ms, street {street:.1} ms");
     }
 
     /// Drawing every screen of every mode, many times, asks for nothing and moves no time.

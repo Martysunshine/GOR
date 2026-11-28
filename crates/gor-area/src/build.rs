@@ -57,11 +57,10 @@ pub fn retrieved_date(cache: &Cache, explicit: Option<&str>) -> String {
     if let Some(d) = explicit {
         return d.to_string();
     }
-    if let Ok(b) = std::fs::read(cache.retrieved_path()) {
-        if let Some(d) = serde_json::from_slice::<Value>(&b).ok().and_then(|v| v["retrieved"].as_str().map(str::to_string)) {
+    if let Ok(b) = std::fs::read(cache.retrieved_path())
+        && let Some(d) = serde_json::from_slice::<Value>(&b).ok().and_then(|v| v["retrieved"].as_str().map(str::to_string)) {
             return d;
         }
-    }
     let today = crate::error::today_iso();
     let _ = crate::net::write_bytes("plan", &cache.retrieved_path(), format!("{{\"retrieved\": \"{today}\"}}\n").as_bytes());
     today

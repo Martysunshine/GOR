@@ -70,6 +70,9 @@ impl UreqFetcher {
             .http_status_as_error(false)
             .user_agent(user_agent())
             .timeout_connect(Some(Duration::from_secs(20)))
+            // Trust the operating system's certificate store (Windows: schannel roots), so a machine behind a
+            // TLS-inspecting proxy or antivirus that the user already trusts works.
+            .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
             .build();
         UreqFetcher { agent: ureq::Agent::new_with_config(cfg) }
     }
@@ -210,6 +213,10 @@ impl Cache {
     pub fn part_path(&self, class: &str, key: &str) -> PathBuf {
         self.dir.join("osm").join("parts").join(class).join(format!("{key}.json"))
     }
+    /// One map-viewport tile: `viewport/t<ix>_<iy>.json`.
+    pub fn viewport_path(&self, ix: i64, iy: i64) -> PathBuf {
+        self.dir.join("viewport").join(format!("t{ix}_{iy}.json"))
+    }
     pub fn cancel_path(&self) -> PathBuf {
         self.dir.join("cancel")
     }
@@ -342,7 +349,7 @@ impl<'a> Net<'a> {
                     wait: Some(rep.retry_after.unwrap_or(Duration::from_secs(10))),
                     runtime: false,
                 },
-                504 => Outcome::Retry { why: format!("{mirror}: 504 gateway timeout"), wait: rep.retry_after, runtime: true },
+                504 => Outcome::Retry { why: format!("{mirror}: 504 gateway timeout"), wait: rep.retry_after, runtime: false },
                 400 => Outcome::Fatal(format!(
                     "{mirror}: 400 bad request: {}",
                     String::from_utf8_lossy(&rep.body[..rep.body.len().min(200)]).replace('\n', " ")
@@ -436,13 +443,11 @@ impl<'a> Net<'a> {
     ) -> Result<serde_json::Value, AreaError> {
         let step = osm::step_of(class.name);
         let final_path = cache.osm_path(class.name);
-        if let Ok(bytes) = std::fs::read(&final_path) {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                if v.get("elements").is_some() {
+        if let Ok(bytes) = std::fs::read(&final_path)
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                && v.get("elements").is_some() {
                     return Ok(v);
                 }
-            }
-        }
         if self.offline {
             return Err(AreaError::new(
                 step,
@@ -471,6 +476,34 @@ impl<'a> Net<'a> {
         Ok(merged)
     }
 
+    /// Fetch (or read from `path`) one Overpass answer for `bbox`; returns the document and whether it was cached.
+    pub fn osm_single(
+        &self,
+        cache: &Cache,
+        path: &Path,
+        class: &ClassDef,
+        bbox: osm::BBox,
+        counter: &mut dyn FnMut(&str),
+    ) -> Result<(serde_json::Value, bool), AreaError> {
+        let step = osm::step_of(class.name);
+        if let Ok(bytes) = std::fs::read(path)
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && v.get("elements").is_some()
+        {
+            return Ok((v, true));
+        }
+        if self.offline {
+            return Err(AreaError::new(
+                step,
+                format!("--offline: map tile {} is not in the cache ({})", bbox.key(), path.display()),
+                "pan online once to cache this tile, or point --cache-dir at a cache that has it",
+            ));
+        }
+        let doc = self.region(cache, class, bbox, 0, false, counter)?;
+        write_bytes(step, path, &doc.raw)?;
+        Ok((doc.value, false))
+    }
+
     fn region(
         &self,
         cache: &Cache,
@@ -484,13 +517,11 @@ impl<'a> Net<'a> {
         // A single un-tiled region is cached as the class file itself by the caller; parts are cached here.
         let key = bbox.key();
         let part = cache.part_path(class.name, &key);
-        if cache_part {
-            if let Ok(bytes) = std::fs::read(&part) {
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        if cache_part
+            && let Ok(bytes) = std::fs::read(&part)
+                && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                     return Ok(RawDoc { raw: bytes, value });
                 }
-            }
-        }
         let query = format!("[out:json][timeout:90][bbox:{}];{}", bbox.overpass(), class.body);
         match self.overpass_request(class.name, &query, depth < 2)? {
             Reply::Body(raw) => {

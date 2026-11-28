@@ -212,7 +212,7 @@ pub fn showcase_neighbourhood(revision: u64) -> SceneNeighbourhood {
                 2 => 15_000,
                 _ => 6_000,
             };
-            let kind = if (h >> 13) % 14 == 0 {
+            let kind = if (h >> 13).is_multiple_of(14) {
                 EntityKind::Depot
             } else {
                 EntityKind::Building
@@ -224,7 +224,7 @@ pub fn showcase_neighbourhood(revision: u64) -> SceneNeighbourhood {
                 bx(l, w, if kind == EntityKind::Depot { 3_000 } else { height }),
                 EntityStatus::Intact,
             );
-            e.yaw_mdeg = if (h >> 17) % 3 == 0 { 0 } else { 18_000 + ((h >> 11) % 9) as i32 * 1_000 };
+            e.yaw_mdeg = if (h >> 17).is_multiple_of(3) { 0 } else { 18_000 + ((h >> 11) % 9) as i32 * 1_000 };
             entities.push(e);
         }
     }

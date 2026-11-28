@@ -106,6 +106,8 @@ pub enum Command {
     Expect3d(Expect3d),
     DumpState(String),
     JumpKm(String),
+    /// Set the 2D zoom in metres per point (the camera centre and the follow toggle are kept).
+    Zoom(f64),
     /// Click the first widget whose name or text contains the text (a list entry whose label is
     /// long, such as a saved run).
     ClickLabelContains(String),
@@ -289,6 +291,10 @@ fn parse_line(words: &[String]) -> Result<Command, String> {
         "dump-state" => {
             argc(1)?;
             Command::DumpState(file_name(&args[0], ".json")?)
+        }
+        "zoom" => {
+            argc(1)?;
+            Command::Zoom(metres(&args[0]).map(|v| v.clamp(0.005, 1_000.0))?)
         }
         "jump-km" => {
             argc(1)?;
@@ -549,6 +555,17 @@ impl ScriptRunner {
                 } else {
                     eprintln!("[script] wrote {}", path.display());
                 }
+                None
+            }
+            Command::Zoom(m_per_pt) => {
+                let core = host.core();
+                let Some(s) = &mut core.session else {
+                    self.fail(line, "zoom needs an open exercise");
+                    return None;
+                };
+                s.view.camera.m_per_pt = m_per_pt;
+                s.view.fit_pending = false;
+                s.view.fit_settle_frames = 0;
                 None
             }
             Command::JumpKm(km) => {

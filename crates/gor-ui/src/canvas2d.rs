@@ -783,7 +783,7 @@ fn draw_stops(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool
         if matches!(sel, Some(Selection::Stop(id)) if *id == s.id) {
             selection_ring(d, c);
         }
-        if labels && d.cam.m_per_pt < 12.0 {
+        if labels && d.cam.m_per_pt < 3.0 {
             d.label(1, c + vec2(9.0, 7.0), Align2::LEFT_TOP, &s.name, 12.0, theme::STOP);
         }
     }
@@ -1200,7 +1200,7 @@ mod tests {
     #[test]
     fn a_tower_pole_is_a_thin_mast() {
         let w = built_up_world(1);
-        assert!(w.entities.values().any(|e| is_pole(e)));
+        assert!(w.entities.values().any(is_pole));
         assert!(w.entities.values().filter(|e| e.kind == EntityKind::UtilityTower).any(|e| !is_pole(e)));
     }
 

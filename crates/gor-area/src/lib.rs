@@ -21,4 +21,5 @@ pub mod net;
 pub mod osm;
 pub mod pack;
 pub mod proj;
+pub mod viewport;
 pub mod world;

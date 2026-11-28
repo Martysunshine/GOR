@@ -188,15 +188,18 @@ pub fn substring(line: &[Pt], from: f64, to: f64) -> Vec<Pt> {
     out
 }
 
-/// Douglas–Peucker simplification keeping the end points (no topology preservation).
-pub fn simplify(line: &[Pt], tol: f64) -> Vec<Pt> {
+/// Douglas–Peucker: which vertices to keep (end points always).
+pub fn simplify_keep(line: &[Pt], tol: f64) -> Vec<bool> {
     let n = line.len();
-    if n < 3 {
-        return line.to_vec();
+    let mut keep = vec![n < 3; n];
+    if n == 0 {
+        return keep;
     }
-    let mut keep = vec![false; n];
     keep[0] = true;
     keep[n - 1] = true;
+    if n < 3 {
+        return keep;
+    }
     let mut stack = vec![(0usize, n - 1)];
     while let Some((a, b)) = stack.pop() {
         let mut worst = (0.0, a);
@@ -212,6 +215,12 @@ pub fn simplify(line: &[Pt], tol: f64) -> Vec<Pt> {
             stack.push((worst.1, b));
         }
     }
+    keep
+}
+
+/// Douglas–Peucker simplification keeping the end points (no topology preservation).
+pub fn simplify(line: &[Pt], tol: f64) -> Vec<Pt> {
+    let keep = simplify_keep(line, tol);
     line.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| *p).collect()
 }
 

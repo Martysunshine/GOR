@@ -111,6 +111,12 @@ fn author_creates_a_pausing_drone_places_waypoints_schedules_an_outage_runs_and_
         let pos = setup::screen_of(&h, x, y);
         setup::click_at(&mut h, pos);
     }
+    // The clicks defaulted to ground + 60 m; this story flies level at 100 m, so set that by hand.
+    let defaults: Vec<String> = h.state().state.vehicles[0].aerial.waypoints.iter().map(|w| w.z_m.clone()).collect();
+    assert_eq!(defaults, ["61", "64", "64"]);
+    for j in 1..=3 {
+        setup::set_text(&mut h, &format!("Vehicle 1 waypoint {j} height (m, absolute)"), "100");
+    }
     h.get_by_label("Schedule telemetry outage").click();
     h.run();
     setup::set_text(&mut h, "Outage 1 start tick", "10");

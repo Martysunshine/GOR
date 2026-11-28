@@ -1,0 +1,41 @@
+# 2D level of detail on the real Fastiv pack, Run-mode follow, Split layout.
+wait 0.5
+click-label-contains "Open Fastiv power line"
+wait-text "Tick 0 /" 60
+set-view 2d
+wait 1
+capture 05-whole-pack.png
+jump-km 3
+zoom 1.2
+wait 1
+capture 05-zoom-1m2.png
+jump-km 3.2
+zoom 0.35
+wait 1
+capture 05-street.png
+set-view split
+wait-3d 90
+capture 05-split-edit.png
+set-view 2d
+click-label "Mode: Run setup"
+type-label "Run ID" fastiv-run
+type-label "Title" "Fastiv inspection"
+type-label "New vehicle ID" drone-1
+type-label "New vehicle name" "Line inspector"
+click-label "Add vehicle"
+click-label "(assign a profile version)"
+click-label-contains "ridge-camera-v1 v1"
+click-label "Vehicle 1: authored air path"
+click-label "(choose an air path)"
+click-label-contains "power-line-flight"
+type-label "Duration (ticks)" 600
+click-label "Run"
+wait-text "Tick 0 / 600" 30
+click-label "10 ticks per frame"
+click-label "Resume"
+wait-tick 250 120
+capture 05-run-follow-2d.png
+set-view split
+wait-3d 90
+capture 05-run-follow-split.png
+exit

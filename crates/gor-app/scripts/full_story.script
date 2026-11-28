@@ -24,13 +24,15 @@ expect-json selection entity:vy-vacant-house
 click-label "Remove"
 expect-json edit.has_vy_vacant_house false
 click-label "Add object"
-click-map-entity vy-tower 8 6
+type-label "Object height (m)" 1.5
+click-map-entity vy-tower 4 3
 expect-json edit.debris_count 1
 click-label "Close segment"
 click-map-km 41.5
 expect-json-has edit.closed_segments seg-041
 click-label "Raise terrain"
 type-label "Brush radius (m)" 96
+type-label "Brush strength (m)" 1.5
 click-map-landmark yard-gate
 expect-json edit.terrain_changed true
 expect-json edit.dirty true

@@ -71,6 +71,7 @@ impl Osm {
             .collect();
         json!({"type": "way", "id": id, "nodes": nodes, "geometry": pts.iter().map(|(x, y)| self.ll(*x, *y)).collect::<Vec<_>>(), "tags": tags})
     }
+    #[allow(clippy::too_many_arguments)]
     fn rect(&mut self, id: i64, cx: f64, cy: f64, l: f64, w: f64, yaw_deg: f64, tags: Value) -> Value {
         let a = yaw_deg.to_radians();
         let (u, v) = ((a.cos(), a.sin()), (-a.sin(), a.cos()));
@@ -272,7 +273,7 @@ fn a_synthetic_area_builds_verifies_loads_and_rebuilds_identically_offline() {
     }
     let by4 = world.entities.get(&"bldg-6002".parse().unwrap()).unwrap();
     assert!(matches!(by4.shape, gor_core::entity::Shape::Box { height_mm: 12_000, .. }), "4 levels = 12 m");
-    assert_eq!(by4.yaw_mdeg, 90_000 % 180_000 % 360_000 % 180_000 + 0 * 0, "a 12 x 10 box turned 90 degrees");
+    assert_eq!(by4.yaw_mdeg, 90_000, "a 12 x 10 box turned 90 degrees");
     assert_eq!(world.entities.get(&"bldg-6003".parse().unwrap()).unwrap().kind, gor_core::entity::EntityKind::Depot);
     // No operator name was copied anywhere.
     let text = std::fs::read_to_string(run.out.join("world.json")).unwrap();
@@ -448,4 +449,23 @@ fn offline_with_an_empty_cache_names_the_first_missing_tile() {
     let err = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).unwrap_err();
     assert!(err.message.contains("--offline") && err.message.contains("N50_00_E030"), "{err}");
     assert!(!run.out.exists());
+}
+
+/// Network test, run by hand: `cargo test -p gor-area --test pipeline -- --ignored`.
+#[test]
+#[ignore = "uses the network"]
+fn live_services_answer_for_a_small_area() {
+    use gor_area::error::SystemClock;
+    use gor_area::net::UreqFetcher;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut opts, run) = options(dir.path(), "live-small", false, false);
+    opts.bbox = (28.4600, 49.2300, 28.4900, 49.2480);
+    let clock = SystemClock::new();
+    let cancel = Cancel::default();
+    let rep = VecReporter::default();
+    let fetcher = UreqFetcher::new();
+    let net = Net::new(&fetcher, &clock, &cancel, &rep, NetConfig::default(), false);
+    let out = build(&opts, &net).expect("live build");
+    ExercisePack::open(&run.out).unwrap().verify().unwrap();
+    eprintln!("{:?}", out.stats);
 }

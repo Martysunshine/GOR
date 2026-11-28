@@ -176,7 +176,7 @@ struct Building {
     h_m: f64,
 }
 
-fn is_military_tags(tags: &BTreeMap<String, String>) -> bool {
+pub(crate) fn is_military_tags(tags: &BTreeMap<String, String>) -> bool {
     tags.contains_key("military")
         || tags.get("landuse").is_some_and(|v| v == "military")
         || tags.get("building").is_some_and(|v| EXCLUDED_BUILDINGS.contains(&v.as_str()))
@@ -203,7 +203,7 @@ fn building_height_m(tags: &BTreeMap<String, String>) -> f64 {
 }
 
 /// Join the outer member ways of a multipolygon into closed rings.
-fn assemble_rings(mut parts: Vec<Vec<Pt>>) -> (Vec<Vec<Pt>>, usize) {
+pub(crate) fn assemble_rings(mut parts: Vec<Vec<Pt>>) -> (Vec<Vec<Pt>>, usize) {
     let mut rings = Vec::new();
     let mut open = 0;
     while !parts.is_empty() {
@@ -1136,5 +1136,84 @@ pub fn element_way(id: i64, nodes: &[i64], geom: &[(f64, f64)], tags: &[(&str, &
         tags: tags.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(),
         center: None,
         members: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn graph(edges: &[(i64, i64, f64)]) -> BTreeMap<i64, BTreeMap<i64, f64>> {
+        let mut g: BTreeMap<i64, BTreeMap<i64, f64>> = BTreeMap::new();
+        for (a, b, d) in edges {
+            g.entry(*a).or_default().insert(*b, *d);
+            g.entry(*b).or_default().insert(*a, *d);
+        }
+        g
+    }
+
+    #[test]
+    fn longest_chain_drops_spurs_and_picks_the_longest_component() {
+        // A 3 km path 1-2-3-4 with a 100 m spur 2-9, and a separate 500 m road.
+        let g = graph(&[(1, 2, 1000.0), (2, 3, 1000.0), (3, 4, 1000.0), (2, 9, 100.0), (20, 21, 500.0)]);
+        let (path, len) = longest_chain(&g).unwrap();
+        assert!(path == vec![1, 2, 3, 4] || path == vec![4, 3, 2, 1], "{path:?}");
+        assert!((len - 3000.0).abs() < 1e-9);
+        assert!(longest_chain(&BTreeMap::new()).is_none(), "no road, no chain");
+    }
+
+    #[test]
+    fn route_window_prefers_flight_towers_then_buildings_and_respects_segment_limits() {
+        // A straight 12 km road along x; towers near x = 9..11 km, so the window must start late.
+        let chain: Vec<Pt> = (0..=120).map(|k| (f64::from(k) * 100.0, 0.0)).collect();
+        let towers: Vec<Pt> = (0..6).map(|k| (9000.0 + 300.0 * f64::from(k), 200.0)).collect();
+        let mut notes = Vec::new();
+        let r = make_route(&chain, &towers, &[], &mut notes).unwrap();
+        let len = geo::polyline_length(&r.line_m);
+        assert!((len - 8000.0).abs() < 1.0, "{len}");
+        assert!((2100.0..=2300.0).contains(&r.line_m[0].0), "the earliest window that passes all 6 towers: {:?}", r.line_m[0]);
+        for (a, b) in &r.segments {
+            let l: f64 = (*a..*b).map(|i| geo::dist(r.line_m[i], r.line_m[i + 1])).sum();
+            assert!(l <= 990.0 + 1e-6, "segment {l}");
+        }
+        assert_eq!(r.segments.len(), 9, "8 km in segments of at most 990 m");
+        // A short chain is used whole; a chain under the minimum is the caller's business.
+        let short: Vec<Pt> = vec![(0.0, 0.0), (1500.0, 0.0)];
+        assert_eq!(make_route(&short, &[], &[], &mut notes).unwrap().segments.len(), 2);
+    }
+
+    #[test]
+    fn building_heights_follow_the_tag_rules() {
+        let t = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect::<BTreeMap<_, _>>();
+        assert_eq!(building_height_m(&t(&[("height", "12,5 m")])), 12.5);
+        assert_eq!(building_height_m(&t(&[("building:levels", "4")])), 12.0);
+        assert_eq!(building_height_m(&t(&[("building:levels", "2"), ("roof:height", "3")])), 9.0);
+        assert_eq!(building_height_m(&t(&[("building:levels", "2"), ("roof:levels", "2")])), 9.0);
+        assert_eq!(building_height_m(&t(&[("height", "10"), ("roof:height", "3")])), 10.0, "height already includes the roof");
+        assert_eq!(building_height_m(&t(&[("building:levels", "x")])), 6.0);
+        assert_eq!(building_height_m(&t(&[])), 6.0);
+        assert_eq!(quantise_mm(1.0, 2.5, 80.0), 2500);
+        assert_eq!(quantise_mm(200.0, 2.5, 80.0), 80_000);
+    }
+
+    #[test]
+    fn multipolygon_rings_are_joined_from_split_outer_ways() {
+        let a = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)];
+        let b = vec![(0.0, 0.0), (0.0, 5.0), (10.0, 5.0)]; // reversed direction
+        let (rings, open) = assemble_rings(vec![a, b]);
+        assert_eq!((rings.len(), open), (1, 0));
+        assert_eq!(rings[0].first(), rings[0].last());
+        assert!((geo::ring_area(&rings[0][..rings[0].len() - 1]) - 50.0).abs() < 1e-9);
+        let (rings, open) = assemble_rings(vec![vec![(0.0, 0.0), (1.0, 1.0)]]);
+        assert_eq!((rings.len(), open), (0, 1));
+    }
+
+    #[test]
+    fn terrain_grid_matches_the_exact_integer_bilinear() {
+        let g = TerrainGrid { q: vec![0, 10, 20, 30], n_i: 2, n_j: 2, i0: 0, j0: 0 };
+        assert_eq!(g.height_mm_at(0, 0), 0);
+        assert_eq!(g.height_mm_at(30_000, 0), 1000);
+        assert_eq!(g.height_mm_at(15_000, 0), 500);
+        assert_eq!(g.height_mm_at(15_000, 15_000), 1500);
     }
 }

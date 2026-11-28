@@ -130,11 +130,10 @@ pub fn merge_docs(docs: Vec<serde_json::Value>) -> serde_json::Value {
     let mut by_key: BTreeMap<(u8, i64), serde_json::Value> = BTreeMap::new();
     let mut stamp = String::new();
     for mut doc in docs {
-        if let Some(s) = doc.pointer("/osm3s/timestamp_osm_base").and_then(|s| s.as_str()) {
-            if s > stamp.as_str() {
+        if let Some(s) = doc.pointer("/osm3s/timestamp_osm_base").and_then(|s| s.as_str())
+            && s > stamp.as_str() {
                 stamp = s.to_string();
             }
-        }
         let Some(els) = doc.get_mut("elements").and_then(|e| e.as_array_mut()) else { continue };
         for el in els.drain(..) {
             let key = (
@@ -157,22 +156,20 @@ pub fn merge_docs(docs: Vec<serde_json::Value>) -> serde_json::Value {
 }
 
 fn fill_geometry(old: &mut serde_json::Value, new: &serde_json::Value) {
-    if let (Some(a), Some(b)) = (old.get_mut("geometry").and_then(|g| g.as_array_mut()), new.get("geometry").and_then(|g| g.as_array())) {
-        if a.len() == b.len() {
+    if let (Some(a), Some(b)) = (old.get_mut("geometry").and_then(|g| g.as_array_mut()), new.get("geometry").and_then(|g| g.as_array()))
+        && a.len() == b.len() {
             for (x, y) in a.iter_mut().zip(b) {
                 if x.is_null() && !y.is_null() {
                     *x = y.clone();
                 }
             }
         }
-    }
-    if let (Some(a), Some(b)) = (old.get_mut("members").and_then(|g| g.as_array_mut()), new.get("members").and_then(|g| g.as_array())) {
-        if a.len() == b.len() {
+    if let (Some(a), Some(b)) = (old.get_mut("members").and_then(|g| g.as_array_mut()), new.get("members").and_then(|g| g.as_array()))
+        && a.len() == b.len() {
             for (x, y) in a.iter_mut().zip(b) {
                 fill_geometry(x, y);
             }
         }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -272,25 +269,23 @@ pub fn parse_metres(value: Option<&str>) -> Option<f64> {
     if int.is_empty() || !int.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    if let Some(f) = frac {
-        if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+    if let Some(f) = frac
+        && (f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
             return None;
         }
-    }
     s.replace(',', ".").parse().ok()
 }
 
 /// Display name: `name:en`, `name`, `ref` (in that order, from `keys`); never an operator.
 pub fn name_of(tags: &BTreeMap<String, String>, keys: &[&str]) -> String {
     for k in ["name:en", "name", "ref"] {
-        if keys.contains(&k) {
-            if let Some(v) = tags.get(k) {
+        if keys.contains(&k)
+            && let Some(v) = tags.get(k) {
                 let v = v.trim();
                 if !v.is_empty() {
                     return v.chars().take(120).collect();
                 }
             }
-        }
     }
     String::new()
 }

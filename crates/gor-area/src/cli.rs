@@ -28,6 +28,10 @@ pub enum Command {
     Build(BuildArgs),
     /// Print what a build would fetch (DEM tiles, estimated bytes, Overpass classes). No network.
     Plan(PlanArgs),
+    /// Real OSM vector data (roads, buildings, power, water, places) for a map viewport, as JSON. Tiles are cached.
+    Viewport(ViewportArgs),
+    /// DEM hillshade of a box as a grayscale PNG (GLO-30 tiles cached).
+    Hillshade(HillshadeArgs),
     /// Verify a generated pack with the exercise loader (hashes, seams, world references).
     Verify(VerifyArgs),
 }
@@ -111,6 +115,57 @@ pub struct PlanArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ViewportArgs {
+    /// West,South,East,North in degrees (inside Ukraine, 0.2 to 16 km a side).
+    #[arg(long, value_name = "W,S,E,N")]
+    pub bbox: String,
+    /// Width of the map view in km: sets simplification and when buildings become density cells (> 8 km).
+    #[arg(long, value_name = "KM")]
+    pub zoom_km: f64,
+    /// Cache folder (default ./gor-area-cache/map); tiles are viewport/t<ix>_<iy>.json (0.05 degree).
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
+    /// Use only cached tiles.
+    #[arg(long)]
+    pub offline: bool,
+    /// Write the JSON here instead of stdout.
+    #[arg(long, value_name = "FILE")]
+    pub out: Option<PathBuf>,
+    /// Keep at most this many building polygons (the nearest the view centre).
+    #[arg(long, value_name = "N", default_value_t = crate::viewport::DEFAULT_MAX_BUILDINGS)]
+    pub max_buildings: usize,
+    #[arg(long, value_enum)]
+    pub progress: Option<ProgressMode>,
+    #[arg(long, value_name = "MIN", default_value_t = 15)]
+    pub max_wall_minutes: u64,
+    #[arg(long, value_name = "URL")]
+    pub mirror: Vec<String>,
+    #[arg(long)]
+    pub watch_stdin: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct HillshadeArgs {
+    #[arg(long, value_name = "W,S,E,N")]
+    pub bbox: String,
+    /// Pixels of the longer side (64 to 4096).
+    #[arg(long, value_name = "N", default_value_t = 1024)]
+    pub size_px: u32,
+    #[arg(long, value_name = "FILE")]
+    pub out: PathBuf,
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
+    #[arg(long)]
+    pub offline: bool,
+    #[arg(long, value_enum)]
+    pub progress: Option<ProgressMode>,
+    #[arg(long, value_name = "MIN", default_value_t = 15)]
+    pub max_wall_minutes: u64,
+    #[arg(long)]
+    pub watch_stdin: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct VerifyArgs {
     /// The pack folder.
     pub pack_dir: PathBuf,
@@ -128,7 +183,10 @@ fn parse_floats(s: &str, n: usize, what: &str, shape: &str) -> Result<Vec<f64>, 
 }
 
 /// Resolve the area arguments to `(west, south, east, north)`.
-pub fn resolve_area(a: &AreaArgs) -> Result<((f64, f64, f64, f64), Option<(f64, f64)>), AreaError> {
+/// West, south, east, north, and the optional local origin.
+pub type ResolvedArea = ((f64, f64, f64, f64), Option<(f64, f64)>);
+
+pub fn resolve_area(a: &AreaArgs) -> Result<ResolvedArea, AreaError> {
     let bbox = match (&a.bbox, &a.centre) {
         (Some(b), _) => {
             let v = parse_floats(b, 4, "--bbox", "W,S,E,N")?;
@@ -184,6 +242,8 @@ pub fn run(args: Vec<String>, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
     match cli.command {
         Command::Build(a) => run_build(a, fetcher, clock),
         Command::Plan(a) => run_plan(a),
+        Command::Viewport(a) => run_viewport(a, fetcher, clock),
+        Command::Hillshade(a) => run_hillshade(a, fetcher, clock),
         Command::Verify(a) => run_verify(a),
     }
 }
@@ -311,6 +371,91 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
             );
             0
         }
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            e.exit_code()
+        }
+    }
+}
+
+fn watch_stdin(cancel: &Cancel) {
+    let flag = cancel.flag();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        let mut stdin = std::io::stdin().lock();
+        while matches!(std::io::Read::read(&mut stdin, &mut buf), Ok(n) if n > 0) {}
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+fn parse_bbox(s: &str) -> Result<(f64, f64, f64, f64), AreaError> {
+    let v = parse_floats(s, 4, "--bbox", "W,S,E,N")?;
+    Ok((v[0], v[1], v[2], v[3]))
+}
+
+fn run_viewport(a: ViewportArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
+    let rep = reporter_for(a.progress);
+    let json_mode = a.progress == Some(ProgressMode::Json);
+    let go = || -> Result<(), AreaError> {
+        let bbox = parse_bbox(&a.bbox)?;
+        let cache_dir = a.cache_dir.clone().unwrap_or_else(|| PathBuf::from("gor-area-cache").join("map"));
+        let cache = Cache::new(&cache_dir);
+        let cancel = Cancel::new(Some(cache.cancel_path()));
+        if a.watch_stdin {
+            watch_stdin(&cancel);
+        }
+        let mut cfg = NetConfig { max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60), ..NetConfig::default() };
+        if !a.mirror.is_empty() {
+            cfg.mirrors = a.mirror.clone();
+        }
+        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
+        let req = crate::viewport::ViewportRequest { bbox, zoom_km: a.zoom_km, max_buildings: a.max_buildings };
+        let v = crate::viewport::viewport_data(&net, &cache, &req)?;
+        let mut text = serde_json::to_string(&v).expect("a Value serialises");
+        text.push('\n');
+        match &a.out {
+            Some(p) => {
+                crate::net::write_bytes("viewport", p, text.as_bytes())?;
+                rep.finish(&json!({"step": "done", "detail": p.display().to_string(), "done": 1, "total": 1, "out": p.display().to_string(), "counts": v["counts"]}), &format!("done: {}", p.display()));
+            }
+            None if json_mode => rep.finish(&json!({"step": "done", "detail": "viewport", "done": 1, "total": 1, "result": v}), "done"),
+            None => print!("{text}"),
+        }
+        Ok(())
+    };
+    match go() {
+        Ok(()) => 0,
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            e.exit_code()
+        }
+    }
+}
+
+fn run_hillshade(a: HillshadeArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
+    let rep = reporter_for(a.progress);
+    let go = || -> Result<(), AreaError> {
+        let bbox = parse_bbox(&a.bbox)?;
+        let cache_dir = a.cache_dir.clone().unwrap_or_else(|| PathBuf::from("gor-area-cache").join("map"));
+        let cache = Cache::new(&cache_dir);
+        let cancel = Cancel::new(Some(cache.cancel_path()));
+        if a.watch_stdin {
+            watch_stdin(&cancel);
+        }
+        let cfg = NetConfig { max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60), ..NetConfig::default() };
+        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
+        let (png, (w, h)) = crate::viewport::hillshade_png(&net, &cache, bbox, a.size_px)?;
+        crate::net::write_bytes("hillshade", &a.out, &png)?;
+        let e7s = [bbox.0, bbox.1, bbox.2, bbox.3].map(|v| (v * 1e7).round() as i64);
+        rep.finish(
+            &json!({"step": "done", "detail": a.out.display().to_string(), "done": 1, "total": 1, "out": a.out.display().to_string(),
+                    "width_px": w, "height_px": h, "bbox_e7": e7s}),
+            &format!("done: {} ({w} x {h} px)", a.out.display()),
+        );
+        Ok(())
+    };
+    match go() {
+        Ok(()) => 0,
         Err(e) => {
             report_error(rep.as_ref(), &e);
             e.exit_code()

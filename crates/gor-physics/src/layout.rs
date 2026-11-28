@@ -659,8 +659,14 @@ impl Layout {
         let wires = crate::lines::power_lines(&mut entities);
 
         let routes = route_pieces(spec)?;
+        // Beyond the detail radius the road is just its thin line: a geom budget.
+        let near = |r: &&RoutePiece| {
+            let (x, y) = (i128::from(r.from[0]), i128::from(r.from[1]));
+            x * x + y * y <= i128::from(crate::models::DETAIL_RADIUS_UM).pow(2)
+        };
         let ribbons = routes
             .iter()
+            .filter(near)
             .map(|r| {
                 // The piece's nodes are ROUTE_LIFT_MM above the ground.
                 let sink = um(RIBBON_RADIUS_MM + ROUTE_LIFT_MM - RIBBON_TOP_MM);

@@ -16,7 +16,7 @@ const DECOR: &str = "contype=\"0\" conaffinity=\"0\" group=\"1\"";
 
 /// Beyond this horizontal distance from the scene origin (the middle of the neighbourhood) the
 /// small details (chimneys, skirts, extra insulators) are left out: a budget for the geom count.
-pub(crate) const DETAIL_RADIUS_UM: i64 = 800_000_000;
+pub(crate) const DETAIL_RADIUS_UM: i64 = 500_000_000;
 
 /// Pylons are at least this tall; shorter masts are wooden distribution poles.
 pub(crate) const PYLON_MIN_UM: i64 = 15_000_000;
