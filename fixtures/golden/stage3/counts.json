@@ -1,0 +1,127 @@
+{
+  "fixture": "stage3",
+  "model_version": "gor-model-1",
+  "tick_ms": 1000,
+  "duration_ticks": 2400,
+  "seed": 1,
+  "outage": {
+    "start_tick": 200,
+    "end_tick": 420
+  },
+  "runs": {
+    "after-storm": {
+      "revision": "after-storm",
+      "world_hash": "965e1109e2867b51e05dccbb446ab36c6161ee15f3ed1e309db052d9f50182b7",
+      "event_digest": "5db58705b58fa7ec74aeb82ddc92b43a148d5a735025321fee7c2fed924d2493",
+      "events_total": 1503,
+      "events_by_kind": {
+        "inspection.completed": 3,
+        "inspection.started": 3,
+        "observation.captured": 722,
+        "observation.delivered": 698,
+        "observation.overflow": 24,
+        "observation.queued": 42,
+        "run.finished": 1,
+        "run.started": 1,
+        "service.restored": 1,
+        "service.unavailable": 1,
+        "vehicle.arrived": 3,
+        "vehicle.blocked": 1,
+        "vehicle.departed": 2,
+        "vehicle.finished": 1
+      },
+      "outage_ticks": 220,
+      "vehicles": {
+        "drone-1": {
+          "captured": 481,
+          "delivered": 457,
+          "delayed": 20,
+          "overflow": 24,
+          "undelivered": 0,
+          "assigned_stops": [
+            "valley-yard"
+          ],
+          "completed_stops": [
+            "valley-yard"
+          ],
+          "first_blocked": null
+        },
+        "rover-1": {
+          "captured": 241,
+          "delivered": 241,
+          "delayed": 22,
+          "overflow": 0,
+          "undelivered": 0,
+          "assigned_stops": [
+            "mast-hill",
+            "ridge-pumping",
+            "valley-yard"
+          ],
+          "completed_stops": [
+            "mast-hill"
+          ],
+          "first_blocked": {
+            "tick": 838,
+            "segment_id": "seg-041"
+          }
+        }
+      }
+    },
+    "baseline": {
+      "revision": null,
+      "world_hash": "a4bf6fe1a4d334ada79f77bc84a06775e0eb0846965f538f3ac1a29fbd2cfeaf",
+      "event_digest": "782865aef04b2cdf395b7b5e0a83cb48ee351e8af9f0085bd2ce903e4f0b3334",
+      "events_total": 1509,
+      "events_by_kind": {
+        "inspection.completed": 5,
+        "inspection.started": 5,
+        "observation.captured": 722,
+        "observation.delivered": 698,
+        "observation.overflow": 24,
+        "observation.queued": 42,
+        "run.finished": 1,
+        "run.started": 1,
+        "service.restored": 1,
+        "service.unavailable": 1,
+        "vehicle.arrived": 5,
+        "vehicle.departed": 2,
+        "vehicle.finished": 2
+      },
+      "outage_ticks": 220,
+      "vehicles": {
+        "drone-1": {
+          "captured": 481,
+          "delivered": 457,
+          "delayed": 20,
+          "overflow": 24,
+          "undelivered": 0,
+          "assigned_stops": [
+            "valley-yard"
+          ],
+          "completed_stops": [
+            "valley-yard"
+          ],
+          "first_blocked": null
+        },
+        "rover-1": {
+          "captured": 241,
+          "delivered": 241,
+          "delayed": 22,
+          "overflow": 0,
+          "undelivered": 0,
+          "assigned_stops": [
+            "mast-hill",
+            "ridge-pumping",
+            "valley-yard"
+          ],
+          "completed_stops": [
+            "mast-hill",
+            "ridge-pumping",
+            "valley-yard"
+          ],
+          "first_blocked": null
+        }
+      }
+    }
+  }
+}

@@ -31,8 +31,13 @@ pub fn start_worker(fault: FaultInjection) -> Result<Worker, InitError> {
         Ok(Ok(renderer)) => Ok(Worker::new(renderer)),
         Ok(Err(e)) => Err(e),
         Err(p) => {
-            let text = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()));
-            Err(InitError::Panicked(text.unwrap_or_else(|| "unknown panic".into())))
+            let text = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()));
+            Err(InitError::Panicked(
+                text.unwrap_or_else(|| "unknown panic".into()),
+            ))
         }
     }
 }
@@ -54,7 +59,9 @@ fn spawn_reader(mut stdin: File) -> mpsc::Receiver<Request> {
                         }
                         Err(e) => {
                             eprintln!("worker: undecodable request: {e}");
-                            io::send_fatal(&request::protocol(&format!("the worker could not decode a request: {e}")));
+                            io::send_fatal(&request::protocol(&format!(
+                                "the worker could not decode a request: {e}"
+                            )));
                             std::process::exit(EXIT_PROTOCOL);
                         }
                     },
@@ -64,7 +71,9 @@ fn spawn_reader(mut stdin: File) -> mpsc::Receiver<Request> {
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                         eprintln!("worker: bad input ({e}), exiting");
-                        io::send_fatal(&request::protocol(&format!("the worker received bad data: {e}")));
+                        io::send_fatal(&request::protocol(&format!(
+                            "the worker received bad data: {e}"
+                        )));
                         std::process::exit(EXIT_PROTOCOL);
                     }
                     Err(e) => {
@@ -121,7 +130,9 @@ pub fn serve(fault: FaultInjection) -> ExitCode {
         if matches!(request, Request::Render { .. }) {
             renders += 1;
             if fault == FaultInjection::AbortLate && renders > LATE_AFTER_RENDERS {
-                eprintln!("worker: GOR_3D_FAULT=abort-late, calling std::process::abort() mid-session");
+                eprintln!(
+                    "worker: GOR_3D_FAULT=abort-late, calling std::process::abort() mid-session"
+                );
                 let _ = std::io::stderr().flush();
                 std::process::abort();
             }

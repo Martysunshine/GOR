@@ -39,7 +39,9 @@ pub fn gl_string(name: u32) -> String {
             return String::new();
         }
         // SAFETY: see above: a non-null, NUL-terminated static string.
-        unsafe { CStr::from_ptr(p.cast()) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(p.cast()) }
+            .to_string_lossy()
+            .into_owned()
     }
     #[cfg(not(windows))]
     {
@@ -119,18 +121,35 @@ mod win {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn EnumWindows(callback: unsafe extern "system" fn(Hwnd, isize) -> i32, lparam: isize) -> i32;
+        fn EnumWindows(
+            callback: unsafe extern "system" fn(Hwnd, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
         fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: Hwnd) -> i32;
         fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
         fn GetForegroundWindow() -> Hwnd;
         fn GetClassNameW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
+        fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
     }
 
     struct Found {
         pid: u32,
         lines: Vec<String>,
         visible: usize,
+        /// Visible, with an area and not a tool window: something a user could see. winit keeps a
+        /// small fully transparent tool window ("Winit Thread Event Target") for its message loop;
+        /// it is flagged visible but has no taskbar button and draws nothing.
+        shown: usize,
     }
 
     unsafe extern "system" fn each(hwnd: Hwnd, lparam: isize) -> i32 {
@@ -144,10 +163,16 @@ mod win {
             let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
             let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
             let mut class = [0u16; 128];
-            let n = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) }.max(0) as usize;
+            let n = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) }.max(0)
+                as usize;
+            let mut rect = Rect::default();
+            // SAFETY: `rect` is a valid out-pointer for a RECT.
+            unsafe { GetWindowRect(hwnd, &mut rect) };
+            let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
             found.visible += visible as usize;
+            found.shown += (visible && w > 0 && h > 0 && ex & WS_EX_TOOLWINDOW == 0) as usize;
             found.lines.push(format!(
-                "class={:?} visible={} ws_visible={} toolwindow={} appwindow={}",
+                "class={:?} size={w}x{h} visible={} ws_visible={} toolwindow={} appwindow={}",
                 String::from_utf16_lossy(&class[..n]),
                 visible,
                 style & WS_VISIBLE != 0,
@@ -159,16 +184,22 @@ mod win {
     }
 
     pub fn describe_own_windows() -> String {
-        let mut found = Found { pid: std::process::id(), lines: Vec::new(), visible: 0 };
+        let mut found = Found {
+            pid: std::process::id(),
+            lines: Vec::new(),
+            visible: 0,
+            shown: 0,
+        };
         // SAFETY: the callback only runs during this call and `found` outlives it.
         unsafe { EnumWindows(each, &mut found as *mut Found as isize) };
         let mut fg_pid = 0u32;
         // SAFETY: plain queries; a null foreground window leaves fg_pid at 0.
         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut fg_pid) };
         format!(
-            "top_level_windows={} visible={} foreground_window_is_worker={} [{}]",
+            "top_level_windows={} visible={} shown={} foreground_window_is_worker={} [{}]",
             found.lines.len(),
             found.visible,
+            found.shown,
             fg_pid == found.pid,
             found.lines.join("; ")
         )

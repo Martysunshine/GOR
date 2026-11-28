@@ -41,11 +41,37 @@ impl PackSource for DirSource {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("unsafe path '{path}'")));
         }
         let full = path.split('/').fold(self.root.clone(), |p, part| p.join(part));
-        match std::fs::read(full) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+        let bytes = match std::fs::read(&full) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        // The platform found *a* file. Make sure it is the one named: on a
+        // case-insensitive or alias-happy file system `WORLD.JSON` or
+        // `WORLD~1.JSO` opens `world.json`, which would let a manifest verify
+        // on Windows and fail on Linux.
+        if self.has_exact_name(&full, path)? { Ok(Some(bytes)) } else { Ok(None) }
+    }
+}
+
+impl DirSource {
+    /// Whether the canonical (real, on-disk) path of `full` is the pack root
+    /// followed by exactly the components of `path`.
+    fn has_exact_name(&self, full: &std::path::Path, path: &str) -> std::io::Result<bool> {
+        let missing = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { Ok(false) } else { Err(e) };
+        let (root, real) = match (std::fs::canonicalize(&self.root), std::fs::canonicalize(full)) {
+            (Ok(root), Ok(real)) => (root, real),
+            (Err(e), _) | (_, Err(e)) => return missing(e),
+        };
+        let Ok(relative) = real.strip_prefix(&root) else { return Ok(false) };
+        let mut on_disk = relative.components();
+        for part in path.split('/') {
+            match on_disk.next() {
+                Some(std::path::Component::Normal(name)) if name.to_str() == Some(part) => {}
+                _ => return Ok(false),
+            }
         }
+        Ok(on_disk.next().is_none())
     }
 }
 
@@ -672,5 +698,26 @@ mod tests {
         assert_eq!((ok.exercise_id.as_str(), ok.title.as_str(), ok.kind), ("tiny", "Tiny", ExerciseKind::Authored));
         assert_eq!(ok.root, root.path().join("tiny"));
         assert!(list_exercises(&root.path().join("nope")).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod dir_source_tests {
+    use super::*;
+
+    /// `DirSource` must never let the platform alias one name to another file:
+    /// `WORLD.JSON` opens `world.json` on Windows, which would let a manifest
+    /// verify there and fail on Linux.
+    #[test]
+    fn a_name_that_differs_only_by_case_is_not_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("world.json"), b"{}").unwrap();
+        let src = DirSource { root: dir.path().to_path_buf() };
+        assert_eq!(src.read("world.json").unwrap(), Some(b"{}".to_vec()));
+        assert_eq!(src.read("WORLD.JSON").unwrap(), None);
+        assert_eq!(src.read("World.Json").unwrap(), None);
+        assert_eq!(src.read("missing.json").unwrap(), None);
+        assert!(src.read("../x").is_err());
+        assert!(src.read("nul").is_err());
     }
 }

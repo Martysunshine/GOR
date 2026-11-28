@@ -12,7 +12,11 @@ publish.workspace = true
 # gor-exercise are added at integration.
 [dependencies]
 gor-core.workspace = true
+gor-scenario.workspace = true
 gor-atlas.workspace = true
+gor-profiles.workspace = true
+gor-sim.workspace = true
+gor-analysis.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

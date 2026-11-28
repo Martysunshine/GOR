@@ -19,8 +19,8 @@ use gor_wire::limits::{MAX_FRAME_PIXELS, MAX_FRAME_SIDE, validate_frame_size};
 use gor_wire::shm::Shm;
 use gor_wire::wire::{RENDER_FLAG_ALLOW_BOTTOM_UP, RENDER_FLAG_SHM};
 use gor_wire::{
-    Camera, FaultReport, FrameHead, FrameTransport, HelloOk, PickKind, PickReply, Request, Response, SceneLoaded,
-    VehicleReadback, WIRE_VERSION,
+    Camera, FaultReport, FrameHead, FrameTransport, HelloOk, PickKind, PickReply, Request,
+    Response, SceneLoaded, VehicleReadback, WIRE_VERSION,
 };
 use mujoco_rs::prelude::*;
 
@@ -71,9 +71,20 @@ impl Worker {
             gl_max_renderbuffer: info.max_renderbuffer,
             max_side: MAX_FRAME_SIDE,
             max_pixels: MAX_FRAME_PIXELS,
-            notes: format!("GL_MAX_SAMPLES={}; windows: {}", info.max_samples, crate::sys::describe_own_windows()),
+            notes: format!(
+                "GL_MAX_SAMPLES={}; windows: {}",
+                info.max_samples,
+                crate::sys::describe_own_windows()
+            ),
         };
-        Self { renderer, scene: None, posed: HashMap::new(), shm: None, hello, uploaded_terrain: 0 }
+        Self {
+            renderer,
+            scene: None,
+            posed: HashMap::new(),
+            shm: None,
+            hello,
+            uploaded_terrain: 0,
+        }
     }
 
     pub fn renderer_mut(&mut self) -> &mut Renderer {
@@ -107,17 +118,40 @@ impl Worker {
                 }
                 Ok(Handled::Reply(Response::HelloOk(self.hello.clone())))
             }
-            Request::LoadScene { scene_json } => self.load_scene(&scene_json).map(|s| Handled::Reply(Response::SceneLoaded(s))),
-            Request::Render { width, height, flags, camera, snapshot_json, selection } => {
-                self.render(t0, (width, height), flags, camera, &snapshot_json, selection.as_deref()).map(Handled::Frame)
+            Request::LoadScene { scene_json } => self
+                .load_scene(&scene_json)
+                .map(|s| Handled::Reply(Response::SceneLoaded(s))),
+            Request::Render {
+                width,
+                height,
+                flags,
+                camera,
+                snapshot_json,
+                selection,
+            } => self
+                .render(
+                    t0,
+                    (width, height),
+                    flags,
+                    camera,
+                    &snapshot_json,
+                    selection.as_deref(),
+                )
+                .map(Handled::Frame),
+            Request::Pick { norm_x, norm_y } => self
+                .pick(norm_x, norm_y)
+                .map(|p| Handled::Reply(Response::Pick(p))),
+            Request::UpdateTerrain { patch_json } => {
+                self.update_terrain(&patch_json).map(|changed| {
+                    Handled::Reply(Response::TerrainUpdated {
+                        changed,
+                        ms: ms(t0),
+                    })
+                })
             }
-            Request::Pick { norm_x, norm_y } => self.pick(norm_x, norm_y).map(|p| Handled::Reply(Response::Pick(p))),
-            Request::UpdateTerrain { patch_json } => self
-                .update_terrain(&patch_json)
-                .map(|changed| Handled::Reply(Response::TerrainUpdated { changed, ms: ms(t0) })),
-            Request::AttachShm { size, name } => {
-                self.attach_shm(size, &name).map(|()| Handled::Reply(Response::ShmAttached))
-            }
+            Request::AttachShm { size, name } => self
+                .attach_shm(size, &name)
+                .map(|()| Handled::Reply(Response::ShmAttached)),
             Request::Shutdown => Ok(Handled::Bye),
         };
         result.unwrap_or_else(|report| Handled::Reply(Response::error(report, false)))
@@ -137,7 +171,9 @@ impl Worker {
         let scene = PhysicsScene::build(&n).map_err(|e| request::scene_build(&e))?;
         let build_ms = ms(t);
         let t = Instant::now();
-        self.renderer.load_model(scene.model()).map_err(|e| request::render(&e))?;
+        self.renderer
+            .load_model(scene.model())
+            .map_err(|e| request::render(&e))?;
         let upload_ms = ms(t);
         let loaded = Self::loaded(&scene, true, build_ms, upload_ms);
         self.uploaded_terrain = scene.terrain_generation();
@@ -166,11 +202,16 @@ impl Worker {
     }
 
     fn update_terrain(&mut self, json: &str) -> Result<u32, FaultReport> {
-        let patch: HeightPatch = serde_json::from_str(json).map_err(|e| request::unreadable("terrain patch", &e))?;
+        let patch: HeightPatch =
+            serde_json::from_str(json).map_err(|e| request::unreadable("terrain patch", &e))?;
         let scene = self.scene.as_mut().ok_or_else(request::no_scene)?;
-        let changed = scene.update_terrain(&patch).map_err(|e| request::terrain_update(&e))?;
+        let changed = scene
+            .update_terrain(&patch)
+            .map_err(|e| request::terrain_update(&e))?;
         if scene.terrain_generation() != self.uploaded_terrain {
-            self.renderer.upload_hfield(scene.model()).map_err(|e| request::terrain_update(&e))?;
+            self.renderer
+                .upload_hfield(scene.model())
+                .map_err(|e| request::terrain_update(&e))?;
             self.uploaded_terrain = scene.terrain_generation();
         }
         Ok(u32::try_from(changed).unwrap_or(u32::MAX))
@@ -186,8 +227,12 @@ impl Worker {
         selection: Option<&str>,
     ) -> Result<FrameHead, FaultReport> {
         // Everything that can be refused is refused before MuJoCo is touched.
-        validate_frame_size(size.0, size.1, Some(self.renderer.gl_info().max_renderbuffer))
-            .map_err(|e| request::frame_size(&e))?;
+        validate_frame_size(
+            size.0,
+            size.1,
+            Some(self.renderer.gl_info().max_renderbuffer),
+        )
+        .map_err(|e| request::frame_size(&e))?;
         if !(camera.lookat.iter().all(|c| c.is_finite())
             && camera.distance.is_finite()
             && camera.distance > 0.0
@@ -200,12 +245,14 @@ impl Worker {
         let bytes = size.0 as usize * size.1 as usize * 3;
         match (use_shm, self.shm.as_ref()) {
             (true, None) => return Err(request::shared_memory_missing()),
-            (true, Some(shm)) if shm.len() < bytes => return Err(request::shared_memory_small(bytes, shm.len())),
+            (true, Some(shm)) if shm.len() < bytes => {
+                return Err(request::shared_memory_small(bytes, shm.len()));
+            }
             _ => {}
         }
         let scene = self.scene.as_mut().ok_or_else(request::no_scene)?;
-        let snapshot: WorldSnapshot =
-            serde_json::from_str(snapshot_json).map_err(|e| request::unreadable("world snapshot", &e))?;
+        let snapshot: WorldSnapshot = serde_json::from_str(snapshot_json)
+            .map_err(|e| request::unreadable("world snapshot", &e))?;
         // The digest of the parsed snapshot, not of the host's bytes: it is what the host's own
         // `WorldSnapshot::digest()` gives, however the JSON was spelled.
         let snapshot_digest = snapshot.digest();
@@ -219,7 +266,12 @@ impl Worker {
                 self.posed.insert(id.to_owned(), v.pos);
             }
             if let Some(p) = scene.vehicle_pos(id) {
-                vehicles.push(VehicleReadback { id: id.to_owned(), x_mm: p.x_mm, y_mm: p.y_mm, z_mm: p.z_mm });
+                vehicles.push(VehicleReadback {
+                    id: id.to_owned(),
+                    x_mm: p.x_mm,
+                    y_mm: p.y_mm,
+                    z_mm: p.z_mm,
+                });
             }
         }
         let pose_ms = ms(t);
@@ -237,10 +289,21 @@ impl Worker {
         };
         let highlight = selection.and_then(|key| selected_body(scene.model(), key));
 
-        let target = if use_shm { self.shm.as_mut().map(|s| s.as_mut_slice()) } else { None };
+        let target = if use_shm {
+            self.shm.as_mut().map(|s| s.as_mut_slice())
+        } else {
+            None
+        };
         let out = self
             .renderer
-            .render(scene.data_mut(), view, size, highlight, target, flags & RENDER_FLAG_ALLOW_BOTTOM_UP != 0)
+            .render(
+                scene.data_mut(),
+                view,
+                size,
+                highlight,
+                target,
+                flags & RENDER_FLAG_ALLOW_BOTTOM_UP != 0,
+            )
             .map_err(|e| request::render(&e))?;
 
         Ok(FrameHead {
@@ -253,7 +316,11 @@ impl Worker {
             render_ms: out.render_ms,
             readback_ms: out.readback_ms,
             handle_ms: ms(t0),
-            transport: if out.in_target { FrameTransport::Shm } else { FrameTransport::Inline },
+            transport: if out.in_target {
+                FrameTransport::Shm
+            } else {
+                FrameTransport::Inline
+            },
             bottom_up: out.bottom_up,
         })
     }
@@ -266,18 +333,29 @@ impl Worker {
         if !(0.0..=1.0).contains(&norm_x) || !(0.0..=1.0).contains(&norm_y) {
             return Err(request::bad_pick_coordinates(norm_x, norm_y));
         }
-        let sel = self.renderer.pick(scene.data_mut(), norm_x, norm_y).map_err(|e| request::render(&e))?;
+        let sel = self
+            .renderer
+            .pick(scene.data_mut(), norm_x, norm_y)
+            .map_err(|e| request::render(&e))?;
         let model = scene.model();
         let Some(body) = sel.body_id else {
             return Ok(PickReply::none());
         };
-        let name = |kind, id: Option<usize>| id.and_then(|id| model.id_to_name(kind, id)).unwrap_or("").to_owned();
+        let name = |kind, id: Option<usize>| {
+            id.and_then(|id| model.id_to_name(kind, id))
+                .unwrap_or("")
+                .to_owned()
+        };
         let body_name = name(MjtObjBase::mjOBJ_BODY, Some(body));
         let geom_name = name(MjtObjBase::mjOBJ_GEOM, sel.geom_id);
         let (kind, id) = classify(&body_name, &geom_name);
         let o = scene.origin();
         let to_mm = |m: f64| (m * 1000.0).round() as i64;
-        let point_mm = Some([to_mm(sel.point[0]) + o.x_mm, to_mm(sel.point[1]) + o.y_mm, to_mm(sel.point[2])]);
+        let point_mm = Some([
+            to_mm(sel.point[0]) + o.x_mm,
+            to_mm(sel.point[1]) + o.y_mm,
+            to_mm(sel.point[2]),
+        ]);
         Ok(PickReply { kind, id, point_mm })
     }
 }
@@ -303,7 +381,10 @@ pub fn classify(body_name: &str, geom_name: &str) -> (PickKind, String) {
         return (PickKind::Entity, id.to_owned());
     }
     if let Some(rest) = geom_name.strip_prefix("route:") {
-        return (PickKind::Other, rest.rsplit_once(':').map_or(rest, |(id, _)| id).to_owned());
+        return (
+            PickKind::Other,
+            rest.rsplit_once(':').map_or(rest, |(id, _)| id).to_owned(),
+        );
     }
     if geom_name == "terrain" {
         return (PickKind::Terrain, String::new());
@@ -317,12 +398,30 @@ mod tests {
 
     #[test]
     fn hits_are_named_from_body_and_geom_names() {
-        assert_eq!(classify("vehicle:drone-1", "vehicle:drone-1:hub"), (PickKind::Vehicle, "drone-1".into()));
-        assert_eq!(classify("entity:tower-1", "x"), (PickKind::Entity, "tower-1".into()));
-        assert_eq!(classify("world", "route:ridge-road:12"), (PickKind::Other, "ridge-road".into()));
-        assert_eq!(classify("world", "route:solo"), (PickKind::Other, "solo".into()));
-        assert_eq!(classify("world", "terrain"), (PickKind::Terrain, String::new()));
-        assert_eq!(classify("world", "mystery"), (PickKind::Other, "mystery".into()));
+        assert_eq!(
+            classify("vehicle:drone-1", "vehicle:drone-1:hub"),
+            (PickKind::Vehicle, "drone-1".into())
+        );
+        assert_eq!(
+            classify("entity:tower-1", "x"),
+            (PickKind::Entity, "tower-1".into())
+        );
+        assert_eq!(
+            classify("world", "route:ridge-road:12"),
+            (PickKind::Other, "ridge-road".into())
+        );
+        assert_eq!(
+            classify("world", "route:solo"),
+            (PickKind::Other, "solo".into())
+        );
+        assert_eq!(
+            classify("world", "terrain"),
+            (PickKind::Terrain, String::new())
+        );
+        assert_eq!(
+            classify("world", "mystery"),
+            (PickKind::Other, "mystery".into())
+        );
         assert_eq!(classify("", ""), (PickKind::Other, String::new()));
     }
 }

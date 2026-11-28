@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "revision_id": "after-storm",
+  "parent": null,
+  "base_hash": "c505f75c61aeb5480073136ccfbff06890a28586c9acb87bade93cf3d97a26e4",
+  "label": "After storm",
+  "commands": [
+    {
+      "type": "set_entity_status",
+      "command_id": "c-001",
+      "entity_id": "tower-valley-yard",
+      "status": "fallen"
+    },
+    {
+      "type": "remove_entity",
+      "command_id": "c-002",
+      "entity_id": "vy-vacant-house"
+    },
+    {
+      "type": "add_entity",
+      "command_id": "c-003",
+      "entity": {
+        "id": "debris-1",
+        "kind": "debris",
+        "name": "Debris pile",
+        "pos": {
+          "x_mm": 110000,
+          "y_mm": 72000
+        },
+        "yaw_mdeg": 0,
+        "shape": {
+          "type": "pile",
+          "radius_mm": 2000,
+          "height_mm": 1500
+        },
+        "status": "present"
+      }
+    },
+    {
+      "type": "close_segment",
+      "command_id": "c-004",
+      "segment_id": "seg-041"
+    },
+    {
+      "type": "terrain_patch",
+      "command_id": "c-005",
+      "footprint": {
+        "center": {
+          "x_mm": 128000,
+          "y_mm": 64000
+        },
+        "radius_mm": 32000,
+        "delta_mm": 1500,
+        "falloff": "smooth"
+      },
+      "changes": [
+        {
+          "ix": {
+            "i": 7,
+            "j": 3
+          },
+          "old_q": 212,
+          "new_q": 215
+        },
+        {
+          "ix": {
+            "i": 7,
+            "j": 4
+          },
+          "old_q": 219,
+          "new_q": 227
+        },
+        {
+          "ix": {
+            "i": 7,
+            "j": 5
+          },
+          "old_q": 201,
+          "new_q": 204
+        },
+        {
+          "ix": {
+            "i": 8,
+            "j": 3
+          },
+          "old_q": 200,
+          "new_q": 208
+        },
+        {
+          "ix": {
+            "i": 8,
+            "j": 4
+          },
+          "old_q": 207,
+          "new_q": 222
+        },
+        {
+          "ix": {
+            "i": 8,
+            "j": 5
+          },
+          "old_q": 214,
+          "new_q": 222
+        },
+        {
+          "ix": {
+            "i": 9,
+            "j": 3
+          },
+          "old_q": 213,
+          "new_q": 216
+        },
+        {
+          "ix": {
+            "i": 9,
+            "j": 4
+          },
+          "old_q": 220,
+          "new_q": 228
+        },
+        {
+          "ix": {
+            "i": 9,
+            "j": 5
+          },
+          "old_q": 202,
+          "new_q": 205
+        }
+      ]
+    }
+  ]
+}

@@ -30,7 +30,12 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Self { lookat: [0.0; 3], distance: 400.0, azimuth: 90.0, elevation: -35.0 }
+        Self {
+            lookat: [0.0; 3],
+            distance: 400.0,
+            azimuth: 90.0,
+            elevation: -35.0,
+        }
     }
 }
 
@@ -58,7 +63,12 @@ impl Camera {
             self.lookat[1] - self.distance * forward[1],
             self.lookat[2] - self.distance * forward[2],
         ];
-        CameraFrame { eye, forward, up, right }
+        CameraFrame {
+            eye,
+            forward,
+            up,
+            right,
+        }
     }
 
     /// Projects a world point to normalised image coordinates measured from the image's
@@ -66,7 +76,11 @@ impl Camera {
     /// Returns `None` when the point is behind the camera.
     pub fn project(&self, point: [f64; 3], aspect: f64) -> Option<[f64; 2]> {
         let f = self.frame();
-        let rel = [point[0] - f.eye[0], point[1] - f.eye[1], point[2] - f.eye[2]];
+        let rel = [
+            point[0] - f.eye[0],
+            point[1] - f.eye[1],
+            point[2] - f.eye[2],
+        ];
         let depth = dot(rel, f.forward);
         if depth <= 1e-9 {
             return None;
@@ -84,11 +98,20 @@ mod tests {
 
     #[test]
     fn north_up_top_down() {
-        let cam = Camera { lookat: [0.0; 3], distance: 100.0, azimuth: 90.0, elevation: -90.0 };
+        let cam = Camera {
+            lookat: [0.0; 3],
+            distance: 100.0,
+            azimuth: 90.0,
+            elevation: -90.0,
+        };
         let f = cam.frame();
         assert!((f.eye[2] - 100.0).abs() < 1e-9);
         assert!((f.up[1] - 1.0).abs() < 1e-9, "north is up: {:?}", f.up);
-        assert!((f.right[0] - 1.0).abs() < 1e-9, "east is right: {:?}", f.right);
+        assert!(
+            (f.right[0] - 1.0).abs() < 1e-9,
+            "east is right: {:?}",
+            f.right
+        );
         // A point to the north-east lands in the top-right quadrant of the image.
         let p = cam.project([10.0, 10.0, 0.0], 1.0).unwrap();
         assert!(p[0] > 0.5 && p[1] < 0.5, "{p:?}");
@@ -96,7 +119,12 @@ mod tests {
 
     #[test]
     fn lookat_projects_to_centre() {
-        let cam = Camera { lookat: [12.0, -7.0, 33.0], distance: 20.0, azimuth: 37.0, elevation: -25.0 };
+        let cam = Camera {
+            lookat: [12.0, -7.0, 33.0],
+            distance: 20.0,
+            azimuth: 37.0,
+            elevation: -25.0,
+        };
         let p = cam.project(cam.lookat, 1.6).unwrap();
         assert!((p[0] - 0.5).abs() < 1e-12 && (p[1] - 0.5).abs() < 1e-12);
     }

@@ -191,9 +191,56 @@ fn check_mark_glyph(font_size_px: f32) -> egui::RasterizedGlyph {
     }
 }
 
+/// The double prime used for arc-seconds (`60″`), which the atlas pack's relief
+/// label contains and egui 0.37's bundled fonts lack.
+pub const DOUBLE_PRIME: char = '\u{2033}';
+/// The prime used for arc-minutes and feet.
+pub const PRIME: char = '\u{2032}';
+
+/// Distance from `p` to the segment `s`..`e`.
+fn segment_distance(p: egui::Pos2, s: egui::Pos2, e: egui::Pos2) -> f32 {
+    let (se, sp) = (e - s, p - s);
+    let t = (sp.dot(se) / se.length_sq()).clamp(0.0, 1.0);
+    (p - (s + se * t)).length()
+}
+
+/// A drawn prime (`count` = 1) or double prime (`count` = 2): short slanted
+/// strokes at cap height, antialiased over one pixel.
+fn prime_glyph(font_size_px: f32, count: usize) -> egui::RasterizedGlyph {
+    let s = font_size_px;
+    let (pitch, slant, len) = (0.17 * s, 0.07 * s, 0.30 * s);
+    let half = (0.045 * s).max(0.7);
+    let pad = 1.0 + half;
+    let n_w = (slant + pitch * (count - 1) as f32 + 2.0 * pad).ceil().max(3.0) as usize;
+    let n_h = (len + 2.0 * pad).ceil().max(3.0) as usize;
+    let strokes: Vec<(egui::Pos2, egui::Pos2)> = (0..count)
+        .map(|k| {
+            let x = pad + pitch * k as f32;
+            (egui::pos2(x + slant, pad), egui::pos2(x, pad + len))
+        })
+        .collect();
+    let mut pixels = Vec::with_capacity(n_w * n_h);
+    for y in 0..n_h {
+        for x in 0..n_w {
+            let p = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+            let d = strokes.iter().map(|(a, b)| segment_distance(p, *a, *b)).fold(f32::INFINITY, f32::min);
+            pixels.push(Color32::from_white_alpha(((half + 0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8));
+        }
+    }
+    let bearing = (0.04 * s).round();
+    egui::RasterizedGlyph {
+        bitmap: egui::GlyphBitmap {
+            image: egui::ColorImage::new([n_w, n_h], pixels),
+            offset_px: egui::vec2(bearing, -0.78 * s),
+            is_color: false,
+        },
+        advance_px: n_w as f32 + 2.0 * bearing,
+    }
+}
+
 /// Apply the theme to a context. Call once at start-up; it selects dark mode,
-/// sets the palette and spacing and installs the fallback glyph for
-/// [`CHECK_MARK`].
+/// sets the palette and spacing and installs the fallback glyphs for
+/// [`CHECK_MARK`], [`PRIME`] and [`DOUBLE_PRIME`].
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals());
@@ -203,6 +250,15 @@ pub fn apply(ctx: &egui::Context) {
     });
     ctx.add_glyph_rasterizer(egui::GlyphRasterizer::new("gor_ui::check_mark", |req| {
         (req.cluster.chars().eq([CHECK_MARK])).then(|| check_mark_glyph(req.font_size_px))
+    }));
+    ctx.add_glyph_rasterizer(egui::GlyphRasterizer::new("gor_ui::primes", |req| {
+        if req.cluster.chars().eq([DOUBLE_PRIME]) {
+            Some(prime_glyph(req.font_size_px, 2))
+        } else if req.cluster.chars().eq([PRIME]) {
+            Some(prime_glyph(req.font_size_px, 1))
+        } else {
+            None
+        }
     }));
 }
 
@@ -229,9 +285,21 @@ mod tests {
     /// literals, comments excluded), without duplicates.
     fn non_ascii_characters_in_code() -> std::collections::BTreeSet<char> {
         let mut found = std::collections::BTreeSet::new();
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut files = Vec::new();
+        // Module directories (such as `editor/`) are scanned too.
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        for path in files {
+            let text = std::fs::read_to_string(path).unwrap();
             for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
                 found.extend(line.chars().filter(|c| !c.is_ascii()));
                 for part in line.split("\\u{").skip(1) {

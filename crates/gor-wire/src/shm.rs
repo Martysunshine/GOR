@@ -66,7 +66,11 @@ mod imp {
             max_size_low: u32,
             name: *const u16,
         ) -> *mut c_void;
-        fn OpenFileMappingW(desired_access: u32, inherit_handle: i32, name: *const u16) -> *mut c_void;
+        fn OpenFileMappingW(
+            desired_access: u32,
+            inherit_handle: i32,
+            name: *const u16,
+        ) -> *mut c_void;
         fn MapViewOfFile(
             mapping: *mut c_void,
             desired_access: u32,
@@ -94,7 +98,12 @@ mod imp {
             unsafe { CloseHandle(handle) };
             return Err(err);
         }
-        Ok(Shm { handle, ptr: ptr.cast(), len, name: name.to_owned() })
+        Ok(Shm {
+            handle,
+            ptr: ptr.cast(),
+            len,
+            name: name.to_owned(),
+        })
     }
 
     impl Shm {
@@ -139,11 +148,17 @@ mod imp {
 #[cfg(not(windows))]
 impl Shm {
     pub fn create(_name: &str, _len: usize) -> io::Result<Self> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "gor-wire implements shared memory on Windows only"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "gor-wire implements shared memory on Windows only",
+        ))
     }
 
     pub fn open(_name: &str, _len: usize) -> io::Result<Self> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "gor-wire implements shared memory on Windows only"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "gor-wire implements shared memory on Windows only",
+        ))
     }
 }
 

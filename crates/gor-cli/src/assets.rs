@@ -46,33 +46,33 @@ impl AssetRoot {
         let mut searched = Vec::new();
         let mut consider = |dir: PathBuf, how: &'static str| -> Option<AssetRoot> {
             searched.push(format!("{} ({how})", dir.display()));
-            is_asset_root(&dir).then(|| AssetRoot { root: dir, found_by: how })
+            is_asset_root(&dir).then_some(AssetRoot { root: dir, found_by: how })
         };
         if let Some(dir) = explicit {
             // An explicit choice is final: never silently fall back to another tree.
             return consider(dir.to_path_buf(), "--assets").ok_or(AssetRootError { searched });
         }
-        if let Some(dir) = std::env::var_os("GOR_ASSETS") {
-            if let Some(found) = consider(PathBuf::from(dir), "GOR_ASSETS") {
+        if let Some(dir) = std::env::var_os("GOR_ASSETS")
+            && let Some(found) = consider(PathBuf::from(dir), "GOR_ASSETS")
+        {
+            return Ok(found);
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(exe_dir) = exe.parent()
+        {
+            if let Some(found) = consider(exe_dir.join("assets"), "beside the executable") {
                 return Ok(found);
             }
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(exe_dir) = exe.parent() {
-                if let Some(found) = consider(exe_dir.join("assets"), "beside the executable") {
+            for ancestor in exe_dir.ancestors().skip(1).take(4) {
+                if let Some(found) = consider(ancestor.join("assets"), "build tree") {
                     return Ok(found);
                 }
-                for ancestor in exe_dir.ancestors().skip(1).take(4) {
-                    if let Some(found) = consider(ancestor.join("assets"), "build tree") {
-                        return Ok(found);
-                    }
-                }
             }
         }
-        if let Ok(cwd) = std::env::current_dir() {
-            if let Some(found) = consider(cwd.join("assets"), "current directory") {
-                return Ok(found);
-            }
+        if let Ok(cwd) = std::env::current_dir()
+            && let Some(found) = consider(cwd.join("assets"), "current directory")
+        {
+            return Ok(found);
         }
         Err(AssetRootError { searched })
     }

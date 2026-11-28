@@ -42,8 +42,16 @@ pub struct FaultReport {
 }
 
 impl FaultReport {
-    pub fn new(summary: impl Into<String>, detail: impl Into<String>, remedy: impl Into<String>) -> Self {
-        Self { summary: summary.into(), detail: detail.into(), remedy: remedy.into() }
+    pub fn new(
+        summary: impl Into<String>,
+        detail: impl Into<String>,
+        remedy: impl Into<String>,
+    ) -> Self {
+        Self {
+            summary: summary.into(),
+            detail: detail.into(),
+            remedy: remedy.into(),
+        }
     }
 
     /// The one-line text for a status area: `3D unavailable: <summary>`.
@@ -71,7 +79,11 @@ impl FaultReport {
 
     /// The worker could not be started at all (the executable is missing or not runnable).
     pub fn cannot_spawn(detail: impl Into<String>) -> Self {
-        Self::new("The 3D worker could not start", detail, "Reinstall, or keep using the 2D view")
+        Self::new(
+            "The 3D worker could not start",
+            detail,
+            "Reinstall, or keep using the 2D view",
+        )
     }
 
     /// Maps how a worker process ended to a report. `code` is `ExitStatus::code()` (`None` when the
@@ -80,7 +92,13 @@ impl FaultReport {
     /// Windows NTSTATUS codes arrive as negative `i32`; they are compared as `u32`.
     pub fn from_exit(code: Option<i32>, stderr_tail: &str) -> Self {
         let tail = stderr_tail.trim();
-        let with_tail = |head: String| if tail.is_empty() { head } else { format!("{head}\n{tail}") };
+        let with_tail = |head: String| {
+            if tail.is_empty() {
+                head
+            } else {
+                format!("{head}\n{tail}")
+            }
+        };
         let Some(code) = code else {
             return Self::new(
                 "The 3D worker was ended by the system",
@@ -92,17 +110,23 @@ impl FaultReport {
         match status {
             STATUS_DLL_NOT_FOUND => Self::new(
                 "The 3D worker could not start",
-                with_tail(format!("exit code 0x{status:08X}: a required library (mujoco.dll) was not found next to the worker")),
+                with_tail(format!(
+                    "exit code 0x{status:08X}: a required library (mujoco.dll) was not found next to the worker"
+                )),
                 "Reinstall, or keep using the 2D view",
             ),
             STATUS_ENTRYPOINT_NOT_FOUND => Self::new(
                 "The 3D worker could not start",
-                with_tail(format!("exit code 0x{status:08X}: a required library is the wrong version")),
+                with_tail(format!(
+                    "exit code 0x{status:08X}: a required library is the wrong version"
+                )),
                 "Reinstall, or keep using the 2D view",
             ),
             STATUS_FAIL_FAST => Self::new(
                 "The 3D worker stopped unexpectedly",
-                with_tail(format!("exit code 0x{status:08X}: the worker aborted (graphics driver or library fault)")),
+                with_tail(format!(
+                    "exit code 0x{status:08X}: the worker aborted (graphics driver or library fault)"
+                )),
                 "Retry, update the graphics driver, or keep using the 2D view",
             ),
             STATUS_ACCESS_VIOLATION | STATUS_STACK_OVERFLOW => Self::new(
@@ -112,7 +136,9 @@ impl FaultReport {
             ),
             _ if code == EXIT_INIT_FAILED => Self::new(
                 "The 3D view could not start on this computer",
-                with_tail(format!("exit code {code}: initialisation failed (see the worker's last message)")),
+                with_tail(format!(
+                    "exit code {code}: initialisation failed (see the worker's last message)"
+                )),
                 "Update the graphics driver, or keep using the 2D view",
             ),
             _ if code == EXIT_MUJOCO_ERROR => Self::new(
@@ -172,11 +198,31 @@ mod tests {
 
     #[test]
     fn worker_exit_codes_have_their_own_sentences() {
-        assert!(FaultReport::from_exit(Some(EXIT_INIT_FAILED), "").summary.contains("could not start"));
-        assert!(FaultReport::from_exit(Some(EXIT_MUJOCO_ERROR), "").summary.contains("engine"));
-        assert!(FaultReport::from_exit(Some(EXIT_PANIC), "").summary.contains("internal error"));
-        assert!(FaultReport::from_exit(Some(0), "").summary.contains("closed unexpectedly"));
-        assert!(FaultReport::from_exit(None, "").summary.contains("ended by the system"));
+        assert!(
+            FaultReport::from_exit(Some(EXIT_INIT_FAILED), "")
+                .summary
+                .contains("could not start")
+        );
+        assert!(
+            FaultReport::from_exit(Some(EXIT_MUJOCO_ERROR), "")
+                .summary
+                .contains("engine")
+        );
+        assert!(
+            FaultReport::from_exit(Some(EXIT_PANIC), "")
+                .summary
+                .contains("internal error")
+        );
+        assert!(
+            FaultReport::from_exit(Some(0), "")
+                .summary
+                .contains("closed unexpectedly")
+        );
+        assert!(
+            FaultReport::from_exit(None, "")
+                .summary
+                .contains("ended by the system")
+        );
         let other = FaultReport::from_exit(Some(77), "x");
         assert!(other.detail.starts_with("exit code 77") && other.detail.ends_with('x'));
     }
@@ -184,10 +230,21 @@ mod tests {
     #[test]
     fn unavailable_line_uses_the_summary_only() {
         let r = FaultReport::new("The 3D worker could not start", "raw detail", "Reinstall");
-        assert_eq!(r.unavailable_line(), "3D unavailable: The 3D worker could not start");
+        assert_eq!(
+            r.unavailable_line(),
+            "3D unavailable: The 3D worker could not start"
+        );
         assert_eq!(r.to_string(), "The 3D worker could not start (raw detail)");
-        assert!(FaultReport::not_responding("Render", 3.0).detail.contains("Render"));
+        assert!(
+            FaultReport::not_responding("Render", 3.0)
+                .detail
+                .contains("Render")
+        );
         assert!(FaultReport::protocol("desync").remedy.contains("Retry"));
-        assert!(FaultReport::cannot_spawn("not found").summary.contains("could not start"));
+        assert!(
+            FaultReport::cannot_spawn("not found")
+                .summary
+                .contains("could not start")
+        );
     }
 }

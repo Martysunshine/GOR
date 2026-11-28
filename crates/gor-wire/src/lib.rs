@@ -19,8 +19,8 @@ pub use camera::Camera;
 pub use fault::FaultReport;
 pub use limits::{FrameSizeError, MAX_FRAME_PIXELS, MAX_FRAME_SIDE, validate_frame_size};
 pub use wire::{
-    FrameHead, FrameReply, FrameTransport, HelloOk, PickKind, PickReply, Request, Response, SceneLoaded,
-    VehicleReadback, read_message, write_message, write_message_split,
+    FrameHead, FrameReply, FrameTransport, HelloOk, PickKind, PickReply, Request, Response,
+    SceneLoaded, VehicleReadback, read_message, write_message, write_message_split,
 };
 
 /// `"GORW"` as little-endian bytes on the wire. Every message starts with it, so a stray `printf`

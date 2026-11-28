@@ -1,0 +1,88 @@
+{
+  "generated_utc": "2026-11-28T18:56:32Z",
+  "mode": "quick",
+  "failed_suites": 8,
+  "seconds": 2.4,
+  "suites": [
+    {
+      "suite": "cargo test --workspace --lib",
+      "status": "FAIL",
+      "passed": 0,
+      "failed": 0,
+      "detail": "cargo test exited 1 (0 passed, 0 failed)",
+      "seconds": 0.9
+    },
+    {
+      "suite": "cargo clippy -D warnings",
+      "status": "SKIP",
+      "passed": null,
+      "failed": null,
+      "detail": "-Quick",
+      "seconds": 0
+    },
+    {
+      "suite": "build gor-headless",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "'cargo build -p gor-cli' failed with exit code 1",
+      "seconds": 0.0
+    },
+    {
+      "suite": "gor-headless pack verify",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "gor-headless was not built",
+      "seconds": 0.0
+    },
+    {
+      "suite": "gor-headless smoke",
+      "status": "SKIP",
+      "passed": null,
+      "failed": null,
+      "detail": "-Quick",
+      "seconds": 0
+    },
+    {
+      "suite": "gor-headless golden check",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "gor-headless was not built",
+      "seconds": 0.0
+    },
+    {
+      "suite": "audit: no network crates (D-20, X-16)",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "'cargo tree -p gor-app -e normal,build --target all --prefix none --offline' failed with exit code 1",
+      "seconds": 0.2
+    },
+    {
+      "suite": "audit: headless has no window/MuJoCo (X-15)",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "'cargo tree -p gor-cli -e normal,build --target all --prefix none --offline' failed with exit code 1",
+      "seconds": 0.2
+    },
+    {
+      "suite": "audit: gor.exe does not link MuJoCo (X-17)",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "'cargo tree -p gor-app -e normal,build --target all --prefix none --offline' failed with exit code 1",
+      "seconds": 0.1
+    },
+    {
+      "suite": "audit: only gor-app uses gor-ui (X-18)",
+      "status": "FAIL",
+      "passed": null,
+      "failed": null,
+      "detail": "'cargo tree -i gor-ui -e normal,build --prefix none --offline' failed with exit code 1",
+      "seconds": 0.2
+    }
+  ]
+}

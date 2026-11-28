@@ -31,19 +31,34 @@ fn main() {
             .or_else(|| env::var_os("MUJOCO_DYNAMIC_LINK_DIR"))
             .expect("neither DEP_MUJOCO_LIB_DIR nor MUJOCO_DYNAMIC_LINK_DIR is set"),
     );
-    let dll = lib_dir.parent().expect("lib dir has a parent").join("bin").join("mujoco.dll");
+    let dll = lib_dir
+        .parent()
+        .expect("lib dir has a parent")
+        .join("bin")
+        .join("mujoco.dll");
     assert!(dll.is_file(), "mujoco.dll not found at {}", dll.display());
     println!("cargo::rerun-if-changed={}", dll.display());
 
     // OUT_DIR = <target>/<profile>/build/<pkg>-<hash>/out for every profile and --target triple.
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let profile_dir = out_dir.ancestors().nth(3).expect("OUT_DIR has the usual depth").to_path_buf();
+    let profile_dir = out_dir
+        .ancestors()
+        .nth(3)
+        .expect("OUT_DIR has the usual depth")
+        .to_path_buf();
 
-    for dir in [profile_dir.clone(), profile_dir.join("deps"), profile_dir.join("examples")] {
+    for dir in [
+        profile_dir.clone(),
+        profile_dir.join("deps"),
+        profile_dir.join("examples"),
+    ] {
         copy_if_different(&dll, &dir);
     }
     // Lets the crate print where the DLL came from (useful in error messages).
-    println!("cargo::rustc-env=GOR_VIEW3D_MUJOCO_DLL_SOURCE={}", dll.display());
+    println!(
+        "cargo::rustc-env=GOR_VIEW3D_MUJOCO_DLL_SOURCE={}",
+        dll.display()
+    );
 }
 
 fn copy_if_different(src: &Path, dst_dir: &Path) {
@@ -61,6 +76,9 @@ fn copy_if_different(src: &Path, dst_dir: &Path) {
         if !dst.is_file() {
             panic!("copy {} -> {}: {e}", src.display(), dst.display());
         }
-        println!("cargo::warning=could not refresh {} ({e}); keeping the existing copy", dst.display());
+        println!(
+            "cargo::warning=could not refresh {} ({e}); keeping the existing copy",
+            dst.display()
+        );
     }
 }

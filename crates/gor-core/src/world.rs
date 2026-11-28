@@ -754,8 +754,7 @@ mod tests {
             })
             .collect();
         let err = AirPath::new(AirPathData { id: AirPathId::new("long").unwrap(), name: String::new(), waypoints, closed: false })
-            .err()
-            .expect("too long");
+            .expect_err("too long");
         assert!(matches!(&err, WorldError::AirPathTooLong { path, leg_end } if path == "long" && *leg_end > 300_000), "{err:?}");
         // Distances never panic.
         assert_eq!(checked_distance3_um(o, PosMm::new(i64::MAX, i64::MAX, i64::MAX)), None);

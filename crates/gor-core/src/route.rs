@@ -429,8 +429,7 @@ mod tests {
             vertices,
             segments: vec![seg("s", 0, n as u32)],
         })
-        .err()
-        .expect("a route longer than i64 micrometres is rejected");
+        .expect_err("a route longer than i64 micrometres is rejected");
         assert!(matches!(&err, RouteError::TooLong { route, index } if route == "long" && *index > 300_000), "{err:?}");
     }
 

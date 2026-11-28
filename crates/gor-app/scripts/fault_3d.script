@@ -1,0 +1,26 @@
+# With a 3D fault injected (GOR_3D_FAULT=abort|timeout|bad-gl, or a missing worker program):
+# the app stays up, says "3D unavailable", and the 2D side keeps working.
+
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+select vehicle:drone-1
+
+# The default Split view shows the 3D panel: the worker starts and fails.
+wait-3d 40
+expect-3d unavailable
+expect-text "3D view unavailable"
+expect-text "The 2D view and the headless runner keep working."
+
+# 2D still works: the run starts paused; step, and the position is shown.
+click-label "Step +1 tick"
+expect-tick 1
+expect-text "x 29647.192 m"
+
+# Retry starts the worker again (it fails again with the same injected fault).
+click-label "Retry"
+wait-3d 40
+expect-3d unavailable
+dump-state state.json
+capture exercise.png
+exit

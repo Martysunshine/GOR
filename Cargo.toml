@@ -51,7 +51,9 @@ glutin-winit = "=0.5.0"
 
 # --- UI (only gor-ui, gor-app) ---
 egui         = "0.37"
-eframe       = "0.37"
+# wgpu (DirectX 12 on Windows) and no OpenGL backend: the app never needs a GL context,
+# which is what makes the 2D UI independent of the 3D worker's OpenGL (G0 spike).
+eframe       = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "accesskit"] }
 egui_kittest = "0.37"
 
 [workspace.lints.rust]

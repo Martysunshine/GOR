@@ -42,7 +42,9 @@ pub fn take_stdio() -> File {
 
 /// Runs `f` with exclusive access to the protocol output.
 pub fn with_stdout<T>(f: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
-    let out = OUT.get().ok_or_else(|| io::Error::other("stdout is not initialised"))?;
+    let out = OUT
+        .get()
+        .ok_or_else(|| io::Error::other("stdout is not initialised"))?;
     let mut guard = out.lock().unwrap_or_else(|p| p.into_inner());
     f(&mut guard)
 }
@@ -56,7 +58,10 @@ pub fn send(response: &Response) -> io::Result<()> {
 /// thread, which may run while the main thread holds the writer (then nothing is written).
 /// Always mirrors to stderr, so a log has it even when the host cannot be told.
 pub fn send_fatal(report: &FaultReport) {
-    eprintln!("worker: fatal: {} | {} | {}", report.summary, report.detail, report.remedy);
+    eprintln!(
+        "worker: fatal: {} | {} | {}",
+        report.summary, report.detail, report.remedy
+    );
     if let Some(out) = OUT.get()
         && let Ok(mut out) = out.try_lock()
     {

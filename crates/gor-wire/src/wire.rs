@@ -210,7 +210,11 @@ pub struct PickReply {
 
 impl PickReply {
     pub fn none() -> Self {
-        Self { kind: PickKind::None, id: String::new(), point_mm: None }
+        Self {
+            kind: PickKind::None,
+            id: String::new(),
+            point_mm: None,
+        }
     }
 }
 
@@ -222,26 +226,46 @@ pub enum Response {
     Frame(FrameReply),
     Pick(PickReply),
     /// `changed` samples changed; the whole request took `ms` (edit + height-field upload).
-    TerrainUpdated { changed: u32, ms: f32 },
+    TerrainUpdated {
+        changed: u32,
+        ms: f32,
+    },
     ShmAttached,
     Bye,
     /// The request failed (`fatal = false`, the worker is fine) or the worker is about to exit
     /// (`fatal = true`; sent best-effort, the host must also cope with the pipe just closing).
-    Error { summary: String, detail: String, remedy: String, fatal: bool },
+    Error {
+        summary: String,
+        detail: String,
+        remedy: String,
+        fatal: bool,
+    },
 }
 
 impl Response {
     /// An `Error` reply from a report.
     pub fn error(report: FaultReport, fatal: bool) -> Self {
-        Response::Error { summary: report.summary, detail: report.detail, remedy: report.remedy, fatal }
+        Response::Error {
+            summary: report.summary,
+            detail: report.detail,
+            remedy: report.remedy,
+            fatal,
+        }
     }
 
     /// The report inside an `Error` reply.
     pub fn fault_report(&self) -> Option<FaultReport> {
         match self {
-            Response::Error { summary, detail, remedy, .. } => {
-                Some(FaultReport { summary: summary.clone(), detail: detail.clone(), remedy: remedy.clone() })
-            }
+            Response::Error {
+                summary,
+                detail,
+                remedy,
+                ..
+            } => Some(FaultReport {
+                summary: summary.clone(),
+                detail: detail.clone(),
+                remedy: remedy.clone(),
+            }),
             _ => None,
         }
     }
@@ -256,9 +280,15 @@ fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 fn header(kind: u16, len: usize) -> io::Result<[u8; HEADER_LEN]> {
-    let len = u32::try_from(len).ok().filter(|&l| l <= MAX_PAYLOAD).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("payload of {len} bytes exceeds the protocol limit"))
-    })?;
+    let len = u32::try_from(len)
+        .ok()
+        .filter(|&l| l <= MAX_PAYLOAD)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("payload of {len} bytes exceeds the protocol limit"),
+            )
+        })?;
     let mut h = [0u8; HEADER_LEN];
     h[0..4].copy_from_slice(&MAGIC.to_le_bytes());
     h[4..6].copy_from_slice(&kind.to_le_bytes());
@@ -273,7 +303,12 @@ pub fn write_message(w: &mut impl Write, kind: u16, payload: &[u8]) -> io::Resul
 
 /// Writes one message whose payload is `head` followed by `tail`, without concatenating them
 /// (the tail is the pixel buffer).
-pub fn write_message_split(w: &mut impl Write, kind: u16, head: &[u8], tail: &[u8]) -> io::Result<()> {
+pub fn write_message_split(
+    w: &mut impl Write,
+    kind: u16,
+    head: &[u8],
+    tail: &[u8],
+) -> io::Result<()> {
     // Header and head go out in one write so that a small message is a single syscall.
     let mut first = Vec::with_capacity(HEADER_LEN + head.len());
     first.extend_from_slice(&header(kind, head.len() + tail.len())?);
@@ -292,7 +327,12 @@ pub fn read_message(r: &mut impl Read) -> io::Result<Option<(u16, Vec<u8>)>> {
     while filled < HEADER_LEN {
         match r.read(&mut h[filled..]) {
             Ok(0) if filled == 0 => return Ok(None),
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "stream ended inside a header")),
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "stream ended inside a header",
+                ));
+            }
             Ok(n) => filled += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
@@ -309,7 +349,9 @@ pub fn read_message(r: &mut impl Read) -> io::Result<Option<(u16, Vec<u8>)>> {
     let kind = u16::from_le_bytes(h[4..6].try_into().expect("2 bytes"));
     let len = u32::from_le_bytes(h[8..12].try_into().expect("4 bytes"));
     if len > MAX_PAYLOAD {
-        return Err(invalid(format!("payload length {len} exceeds the limit of {MAX_PAYLOAD}")));
+        return Err(invalid(format!(
+            "payload length {len} exceeds the limit of {MAX_PAYLOAD}"
+        )));
     }
     let mut payload = vec![0u8; len as usize];
     r.read_exact(&mut payload)?;
@@ -375,7 +417,11 @@ impl<'a> R<'a> {
         Self { buf, pos: 0 }
     }
     fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).filter(|&e| e <= self.buf.len()).ok_or_else(truncated)?;
+        let end = self
+            .pos
+            .checked_add(n)
+            .filter(|&e| e <= self.buf.len())
+            .ok_or_else(truncated)?;
         let s = &self.buf[self.pos..end];
         self.pos = end;
         Ok(s)
@@ -384,19 +430,29 @@ impl<'a> R<'a> {
         Ok(self.take(1)?[0])
     }
     fn u32(&mut self) -> io::Result<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("4 bytes")))
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().expect("4 bytes"),
+        ))
     }
     fn i64(&mut self) -> io::Result<i64> {
-        Ok(i64::from_le_bytes(self.take(8)?.try_into().expect("8 bytes")))
+        Ok(i64::from_le_bytes(
+            self.take(8)?.try_into().expect("8 bytes"),
+        ))
     }
     fn u64(&mut self) -> io::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("8 bytes")))
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().expect("8 bytes"),
+        ))
     }
     fn f32(&mut self) -> io::Result<f32> {
-        Ok(f32::from_le_bytes(self.take(4)?.try_into().expect("4 bytes")))
+        Ok(f32::from_le_bytes(
+            self.take(4)?.try_into().expect("4 bytes"),
+        ))
     }
     fn f64(&mut self) -> io::Result<f64> {
-        Ok(f64::from_le_bytes(self.take(8)?.try_into().expect("8 bytes")))
+        Ok(f64::from_le_bytes(
+            self.take(8)?.try_into().expect("8 bytes"),
+        ))
     }
     fn v3(&mut self) -> io::Result<[f64; 3]> {
         Ok([self.f64()?, self.f64()?, self.f64()?])
@@ -414,11 +470,19 @@ impl<'a> R<'a> {
         String::from_utf8(bytes.to_vec()).map_err(|_| invalid("string field is not valid UTF-8"))
     }
     fn opt_str(&mut self) -> io::Result<Option<String>> {
-        if self.bool()? { Ok(Some(self.str()?)) } else { Ok(None) }
+        if self.bool()? {
+            Ok(Some(self.str()?))
+        } else {
+            Ok(None)
+        }
     }
     /// Fails when bytes are left over: a longer payload than the message defines is a bug.
     fn finish(&self) -> io::Result<()> {
-        if self.pos == self.buf.len() { Ok(()) } else { Err(invalid("message payload is longer than its fields")) }
+        if self.pos == self.buf.len() {
+            Ok(())
+        } else {
+            Err(invalid("message payload is longer than its fields"))
+        }
     }
 }
 
@@ -438,7 +502,14 @@ impl Request {
                 w.str(scene_json);
                 K_LOAD_SCENE
             }
-            Request::Render { width, height, flags, camera, snapshot_json, selection } => {
+            Request::Render {
+                width,
+                height,
+                flags,
+                camera,
+                snapshot_json,
+                selection,
+            } => {
                 w.u32(*width);
                 w.u32(*height);
                 w.u32(*flags);
@@ -472,18 +543,42 @@ impl Request {
     pub fn decode(kind: u16, payload: &[u8]) -> io::Result<Self> {
         let mut r = R::new(payload);
         let request = match kind {
-            K_HELLO => Request::Hello { wire_version: r.u32()? },
-            K_LOAD_SCENE => Request::LoadScene { scene_json: r.str()? },
+            K_HELLO => Request::Hello {
+                wire_version: r.u32()?,
+            },
+            K_LOAD_SCENE => Request::LoadScene {
+                scene_json: r.str()?,
+            },
             K_RENDER => {
                 let (width, height, flags) = (r.u32()?, r.u32()?, r.u32()?);
-                let camera = Camera { lookat: r.v3()?, distance: r.f64()?, azimuth: r.f64()?, elevation: r.f64()? };
+                let camera = Camera {
+                    lookat: r.v3()?,
+                    distance: r.f64()?,
+                    azimuth: r.f64()?,
+                    elevation: r.f64()?,
+                };
                 let selection = r.opt_str()?;
                 let snapshot_json = r.str()?;
-                Request::Render { width, height, flags, camera, snapshot_json, selection }
+                Request::Render {
+                    width,
+                    height,
+                    flags,
+                    camera,
+                    snapshot_json,
+                    selection,
+                }
             }
-            K_PICK => Request::Pick { norm_x: r.f64()?, norm_y: r.f64()? },
-            K_UPDATE_TERRAIN => Request::UpdateTerrain { patch_json: r.str()? },
-            K_ATTACH_SHM => Request::AttachShm { size: r.u64()?, name: r.str()? },
+            K_PICK => Request::Pick {
+                norm_x: r.f64()?,
+                norm_y: r.f64()?,
+            },
+            K_UPDATE_TERRAIN => Request::UpdateTerrain {
+                patch_json: r.str()?,
+            },
+            K_ATTACH_SHM => Request::AttachShm {
+                size: r.u64()?,
+                name: r.str()?,
+            },
             K_SHUTDOWN => Request::Shutdown,
             other => return Err(bad_kind(other)),
         };
@@ -500,7 +595,9 @@ impl Request {
 
 impl FrameHead {
     pub fn encode(&self) -> Vec<u8> {
-        let mut w = W(Vec::with_capacity(96 + self.snapshot_digest.len() + 40 * self.vehicles.len()));
+        let mut w = W(Vec::with_capacity(
+            96 + self.snapshot_digest.len() + 40 * self.vehicles.len(),
+        ));
         w.u64(self.tick);
         w.str(&self.snapshot_digest);
         w.u32(u32::try_from(self.vehicles.len()).unwrap_or(u32::MAX));
@@ -527,7 +624,12 @@ impl FrameHead {
         let n = r.u32()? as usize;
         let mut vehicles = Vec::with_capacity(n.min(4096));
         for _ in 0..n {
-            vehicles.push(VehicleReadback { id: r.str()?, x_mm: r.i64()?, y_mm: r.i64()?, z_mm: r.i64()? });
+            vehicles.push(VehicleReadback {
+                id: r.str()?,
+                x_mm: r.i64()?,
+                y_mm: r.i64()?,
+                z_mm: r.i64()?,
+            });
         }
         Ok(FrameHead {
             tick,
@@ -606,7 +708,12 @@ impl Response {
             }
             Response::ShmAttached => K_SHM_ATTACHED,
             Response::Bye => K_BYE,
-            Response::Error { summary, detail, remedy, fatal } => {
+            Response::Error {
+                summary,
+                detail,
+                remedy,
+                fatal,
+            } => {
                 w.u8(*fatal as u8);
                 w.str(summary);
                 w.str(detail);
@@ -625,7 +732,9 @@ impl Response {
             let pixel_bytes = payload.len() - pixel_offset;
             match head.transport {
                 FrameTransport::Inline => {
-                    let want = (head.width as usize).checked_mul(head.height as usize).and_then(|p| p.checked_mul(3));
+                    let want = (head.width as usize)
+                        .checked_mul(head.height as usize)
+                        .and_then(|p| p.checked_mul(3));
                     if want != Some(pixel_bytes) {
                         return Err(invalid(format!(
                             "frame carries {pixel_bytes} pixel bytes, expected {:?} for {} x {}",
@@ -638,7 +747,11 @@ impl Response {
                 }
                 FrameTransport::Shm => {}
             }
-            return Ok(Response::Frame(FrameReply { head, payload, pixel_offset }));
+            return Ok(Response::Frame(FrameReply {
+                head,
+                payload,
+                pixel_offset,
+            }));
         }
         let mut r = R::new(&payload);
         let response = match kind {
@@ -669,15 +782,27 @@ impl Response {
             K_PICK_REPLY => {
                 let kind = PickKind::from_u8(r.u8()?)?;
                 let id = r.str()?;
-                let point_mm = if r.bool()? { Some([r.i64()?, r.i64()?, r.i64()?]) } else { None };
+                let point_mm = if r.bool()? {
+                    Some([r.i64()?, r.i64()?, r.i64()?])
+                } else {
+                    None
+                };
                 Response::Pick(PickReply { kind, id, point_mm })
             }
-            K_TERRAIN_UPDATED => Response::TerrainUpdated { changed: r.u32()?, ms: r.f32()? },
+            K_TERRAIN_UPDATED => Response::TerrainUpdated {
+                changed: r.u32()?,
+                ms: r.f32()?,
+            },
             K_SHM_ATTACHED => Response::ShmAttached,
             K_BYE => Response::Bye,
             K_ERROR => {
                 let fatal = r.bool()?;
-                Response::Error { fatal, summary: r.str()?, detail: r.str()?, remedy: r.str()? }
+                Response::Error {
+                    fatal,
+                    summary: r.str()?,
+                    detail: r.str()?,
+                    remedy: r.str()?,
+                }
             }
             other => return Err(bad_kind(other)),
         };
@@ -716,7 +841,11 @@ impl FrameReply {
         let mut payload = head.encode();
         let pixel_offset = payload.len();
         payload.extend_from_slice(pixels);
-        Self { head, payload, pixel_offset }
+        Self {
+            head,
+            payload,
+            pixel_offset,
+        }
     }
 }
 
@@ -746,8 +875,18 @@ mod tests {
             tick: 7,
             snapshot_digest: "ab".repeat(32),
             vehicles: vec![
-                VehicleReadback { id: "drone-1".into(), x_mm: 41_500_000, y_mm: -300, z_mm: 120_000 },
-                VehicleReadback { id: "truck-2".into(), x_mm: i64::MIN + 1, y_mm: i64::MAX, z_mm: 0 },
+                VehicleReadback {
+                    id: "drone-1".into(),
+                    x_mm: 41_500_000,
+                    y_mm: -300,
+                    z_mm: 120_000,
+                },
+                VehicleReadback {
+                    id: "truck-2".into(),
+                    x_mm: i64::MIN + 1,
+                    y_mm: i64::MAX,
+                    z_mm: 0,
+                },
             ],
             width: w,
             height: h,
@@ -762,10 +901,21 @@ mod tests {
 
     #[test]
     fn requests_roundtrip() {
-        let camera = Camera { lookat: [1.5, -2.25, 3.0], distance: 20.0, azimuth: 123.456, elevation: -30.0 };
-        roundtrip_request(Request::Hello { wire_version: crate::WIRE_VERSION });
-        roundtrip_request(Request::LoadScene { scene_json: "{\"revision\":3}".into() });
-        roundtrip_request(Request::LoadScene { scene_json: String::new() });
+        let camera = Camera {
+            lookat: [1.5, -2.25, 3.0],
+            distance: 20.0,
+            azimuth: 123.456,
+            elevation: -30.0,
+        };
+        roundtrip_request(Request::Hello {
+            wire_version: crate::WIRE_VERSION,
+        });
+        roundtrip_request(Request::LoadScene {
+            scene_json: "{\"revision\":3}".into(),
+        });
+        roundtrip_request(Request::LoadScene {
+            scene_json: String::new(),
+        });
         roundtrip_request(Request::Render {
             width: 1280,
             height: 800,
@@ -782,9 +932,17 @@ mod tests {
             snapshot_json: "\u{e9}\u{4e16}".into(),
             selection: None,
         });
-        roundtrip_request(Request::Pick { norm_x: 0.5, norm_y: 0.25 });
-        roundtrip_request(Request::UpdateTerrain { patch_json: "{}".into() });
-        roundtrip_request(Request::AttachShm { size: 1 << 24, name: "Local\\gor-view3d-1-1".into() });
+        roundtrip_request(Request::Pick {
+            norm_x: 0.5,
+            norm_y: 0.25,
+        });
+        roundtrip_request(Request::UpdateTerrain {
+            patch_json: "{}".into(),
+        });
+        roundtrip_request(Request::AttachShm {
+            size: 1 << 24,
+            name: "Local\\gor-view3d-1-1".into(),
+        });
         roundtrip_request(Request::Shutdown);
     }
 
@@ -812,10 +970,22 @@ mod tests {
             id: "drone-1".into(),
             point_mm: Some([1, -2, 3]),
         }));
-        for kind in [PickKind::Entity, PickKind::Landmark, PickKind::Terrain, PickKind::Other] {
-            roundtrip_response(Response::Pick(PickReply { kind, id: String::new(), point_mm: None }));
+        for kind in [
+            PickKind::Entity,
+            PickKind::Landmark,
+            PickKind::Terrain,
+            PickKind::Other,
+        ] {
+            roundtrip_response(Response::Pick(PickReply {
+                kind,
+                id: String::new(),
+                point_mm: None,
+            }));
         }
-        roundtrip_response(Response::TerrainUpdated { changed: 1600, ms: 8.5 });
+        roundtrip_response(Response::TerrainUpdated {
+            changed: 1600,
+            ms: 8.5,
+        });
         roundtrip_response(Response::ShmAttached);
         roundtrip_response(Response::Bye);
         roundtrip_response(Response::Error {
@@ -836,7 +1006,9 @@ mod tests {
         write_message_split(&mut buf, K_FRAME, &h.encode(), &pixels).unwrap();
         let (kind, payload) = read_message(&mut buf.as_slice()).unwrap().unwrap();
         let resp = Response::decode(kind, payload).unwrap();
-        let Response::Frame(frame) = &resp else { panic!("{resp:?}") };
+        let Response::Frame(frame) = &resp else {
+            panic!("{resp:?}")
+        };
         assert_eq!(frame.pixels(), &pixels);
         assert_eq!(frame.head, h);
         assert_eq!(frame.head.vehicles[1].y_mm, i64::MAX);
@@ -845,7 +1017,9 @@ mod tests {
         let mut again = Vec::new();
         resp.write(&mut again).unwrap();
         assert_eq!(again, buf);
-        let Response::Frame(frame) = resp else { unreachable!() };
+        let Response::Frame(frame) = resp else {
+            unreachable!()
+        };
         assert_eq!(frame.into_pixels(), pixels);
     }
 
@@ -918,7 +1092,6 @@ mod tests {
         assert!(err.to_string().contains("exceeds the limit"), "{err}");
 
         // u32::MAX as well.
-        let mut msg = msg;
         msg[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(read_message(&mut msg.as_slice()).is_err());
     }
@@ -956,7 +1129,9 @@ mod tests {
     fn truncated_payloads_are_errors_for_every_message() {
         let requests = [
             Request::Hello { wire_version: 1 },
-            Request::LoadScene { scene_json: "{\"a\":1}".into() },
+            Request::LoadScene {
+                scene_json: "{\"a\":1}".into(),
+            },
             Request::Render {
                 width: 4,
                 height: 4,
@@ -965,37 +1140,70 @@ mod tests {
                 snapshot_json: "{}".into(),
                 selection: Some("vehicle:a".into()),
             },
-            Request::Pick { norm_x: 0.1, norm_y: 0.2 },
-            Request::UpdateTerrain { patch_json: "{}".into() },
-            Request::AttachShm { size: 5, name: "n".into() },
+            Request::Pick {
+                norm_x: 0.1,
+                norm_y: 0.2,
+            },
+            Request::UpdateTerrain {
+                patch_json: "{}".into(),
+            },
+            Request::AttachShm {
+                size: 5,
+                name: "n".into(),
+            },
         ];
         for req in requests {
             let (kind, payload) = req.encode();
             for cut in 0..payload.len() {
-                assert!(Request::decode(kind, &payload[..cut]).is_err(), "{req:?} cut at {cut}");
+                assert!(
+                    Request::decode(kind, &payload[..cut]).is_err(),
+                    "{req:?} cut at {cut}"
+                );
             }
             // Trailing garbage is an error too.
             let mut longer = payload.clone();
             longer.push(0);
-            assert!(Request::decode(kind, &longer).is_err(), "{req:?} with a trailing byte");
+            assert!(
+                Request::decode(kind, &longer).is_err(),
+                "{req:?} with a trailing byte"
+            );
         }
         let responses = [
             Response::HelloOk(HelloOk::default()),
             Response::SceneLoaded(SceneLoaded::default()),
-            Response::Pick(PickReply { kind: PickKind::Vehicle, id: "v".into(), point_mm: Some([1, 2, 3]) }),
-            Response::TerrainUpdated { changed: 1, ms: 1.0 },
-            Response::Error { summary: "s".into(), detail: "d".into(), remedy: "r".into(), fatal: false },
+            Response::Pick(PickReply {
+                kind: PickKind::Vehicle,
+                id: "v".into(),
+                point_mm: Some([1, 2, 3]),
+            }),
+            Response::TerrainUpdated {
+                changed: 1,
+                ms: 1.0,
+            },
+            Response::Error {
+                summary: "s".into(),
+                detail: "d".into(),
+                remedy: "r".into(),
+                fatal: false,
+            },
         ];
         for resp in responses {
             let (kind, payload) = resp.encode();
             for cut in 0..payload.len() {
-                assert!(Response::decode(kind, payload[..cut].to_vec()).is_err(), "{resp:?} cut at {cut}");
+                assert!(
+                    Response::decode(kind, payload[..cut].to_vec()).is_err(),
+                    "{resp:?} cut at {cut}"
+                );
             }
         }
         // A frame head cut anywhere is an error as well.
-        let (kind, payload) = Response::Frame(FrameReply::new(head(FrameTransport::Shm, 2, 2), &[])).encode();
+        let (kind, payload) =
+            Response::Frame(FrameReply::new(head(FrameTransport::Shm, 2, 2), &[])).encode();
         for cut in 0..payload.len() {
-            assert!(Response::decode(kind, payload[..cut].to_vec()).is_err(), "frame head cut at {cut}");
+            assert!(
+                Response::decode(kind, payload[..cut].to_vec()).is_err(),
+                "frame head cut at {cut}"
+            );
         }
     }
 
@@ -1021,9 +1229,14 @@ mod tests {
         let payload = [9u8, 0, 0, 0, 0, 0, 0];
         assert!(Response::decode(K_PICK_REPLY, payload.to_vec()).is_err());
         // Booleans are 0 or 1.
-        let mut e = Response::Error { summary: String::new(), detail: String::new(), remedy: String::new(), fatal: true }
-            .encode()
-            .1;
+        let mut e = Response::Error {
+            summary: String::new(),
+            detail: String::new(),
+            remedy: String::new(),
+            fatal: true,
+        }
+        .encode()
+        .1;
         e[0] = 2;
         assert!(Response::decode(K_ERROR, e).is_err());
     }
@@ -1041,11 +1254,22 @@ mod tests {
     fn several_messages_in_one_stream_are_read_in_order() {
         let mut buf = Vec::new();
         Request::Hello { wire_version: 1 }.write(&mut buf).unwrap();
-        Request::Pick { norm_x: 0.0, norm_y: 1.0 }.write(&mut buf).unwrap();
+        Request::Pick {
+            norm_x: 0.0,
+            norm_y: 1.0,
+        }
+        .write(&mut buf)
+        .unwrap();
         Request::Shutdown.write(&mut buf).unwrap();
         let mut r = buf.as_slice();
-        assert!(matches!(Request::read(&mut r).unwrap(), Some(Request::Hello { .. })));
-        assert!(matches!(Request::read(&mut r).unwrap(), Some(Request::Pick { .. })));
+        assert!(matches!(
+            Request::read(&mut r).unwrap(),
+            Some(Request::Hello { .. })
+        ));
+        assert!(matches!(
+            Request::read(&mut r).unwrap(),
+            Some(Request::Pick { .. })
+        ));
         assert_eq!(Request::read(&mut r).unwrap(), Some(Request::Shutdown));
         assert_eq!(Request::read(&mut r).unwrap(), None);
     }

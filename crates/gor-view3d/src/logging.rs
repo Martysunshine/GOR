@@ -15,14 +15,23 @@ pub fn message_text(message: &MjLogMessage) -> String {
         "{}{}{}",
         message.func().map(|f| format!("{f}: ")).unwrap_or_default(),
         message.subject(),
-        message.body().map(|b| format!(" | {b}")).unwrap_or_default()
+        message
+            .body()
+            .map(|b| format!(" | {b}"))
+            .unwrap_or_default()
     )
 }
 
 fn handler(message: &MjLogMessage) {
     let level = message.level();
     let text = message_text(message);
-    eprintln!("[mujoco {level:?}] {text}");
+    // Compile timings and the like are noise in the host's "last stderr lines": warnings and
+    // errors only, unless GOR_3D_VERBOSE is set.
+    if matches!(level, MjtLogLevel::mjLOG_WARNING | MjtLogLevel::mjLOG_ERROR)
+        || std::env::var_os("GOR_3D_VERBOSE").is_some()
+    {
+        eprintln!("[mujoco {level:?}] {text}");
+    }
     if level == MjtLogLevel::mjLOG_ERROR {
         // mujoco-rs ends the process with exit code 1 as soon as this handler returns.
         crate::io::send_fatal(&fatal_report(&text));

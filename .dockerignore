@@ -1,0 +1,18 @@
+# Build context for docker/Dockerfile: only sources, assets and fixtures are needed.
+.git
+.claude
+.vscode
+target
+target-*
+**/target
+third_party
+spikes
+tools
+out
+dist
+captures
+release
+docs/background
+docs/briefs
+*.zip
+*.swp

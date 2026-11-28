@@ -39,7 +39,9 @@ fn main() -> ExitCode {
         None => server::serve(fault),
         Some("--self-test") => self_test(fault),
         Some("--help" | "-h") => {
-            println!("gor-view3d: the 3D worker. Run with no arguments to speak gor-wire on stdin/stdout, or --self-test.");
+            println!(
+                "gor-view3d: the 3D worker. Run with no arguments to speak gor-wire on stdin/stdout, or --self-test."
+            );
             ExitCode::SUCCESS
         }
         Some(other) => {

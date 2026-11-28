@@ -262,7 +262,7 @@ fn right_panel(ui: &mut Ui, atlas: &AtlasPack, state: &mut AtlasState) -> Vec<Ui
     ui.heading("Details");
     details(ui, atlas, state, &mut actions);
     ui.separator();
-    ui.heading("Places");
+    ui.heading("Place list");
     actions.extend(place_list(ui, atlas, state));
     actions
 }
@@ -1301,6 +1301,8 @@ mod tests {
             assert_eq!(h.state().atlas.goto_marker, None);
         }
         // Editing the text clears the stale message.
+        h.get_by_label(GOTO_LABEL).click();
+        h.run();
         h.get_by_label(GOTO_LABEL).type_text("1");
         h.run();
         assert_eq!(h.state().atlas.goto_error, None);
@@ -1364,7 +1366,7 @@ mod tests {
             let ReliefReadout::Surface(m) = hover.relief else { panic!("land with a height: {hover:?}") };
             assert!((50..250).contains(&m), "Kyiv's surface height is {m} m");
             let lines = hover.lines(pack.manifest().relief.cell_arcsec);
-            assert!(lines[0].starts_with("lat 50.45") && lines[0].contains("lon 30.5"), "{lines:?}");
+            assert_eq!(lines[0], format!("lat {:.4}, lon {:.4}", hover.at.lat, hover.at.lon));
             assert!(lines[1].contains("60 arc-second overview"), "the readout names the resolution: {lines:?}");
 
             // The Black Sea south of Crimea: no country, no land elevation.
@@ -1464,7 +1466,8 @@ mod tests {
             click_at(&mut h, at);
             assert_eq!(h.state().actions, vec![UiAction::AtlasSelect(Some(AtlasSelection::Place(kyiv.id.clone())))]);
             assert_eq!(h.state().atlas.selection, Some(AtlasSelection::Place(kyiv.id.clone())));
-            h.get_by_label("Kyiv");
+            // The quick button and the details heading.
+            assert_eq!(h.get_all_by_label("Kyiv").count(), 2);
             h.get_by_label("National capital");
             h.get_by_label("Ukraine (ukr boundaries)");
             h.get_by_label("2,709,000");

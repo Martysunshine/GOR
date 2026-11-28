@@ -1,0 +1,53 @@
+# The first runnable milestone, end to end (see SELFTEST.md for the language).
+#
+#   launch offline -> start screen -> regional atlas -> back -> Open Ridge Road
+#   -> select the drone -> Pause -> Step one tick -> the same position in the 2D view,
+#   the 3D view and the headless runner.
+#
+# gor-headless state --tick 1 --format json prints the canonical position that
+# run_first_milestone.ps1 compares with the dump written at the end.
+
+wait 0.5
+expect-text "GOR - Game of Robots - Bullet Proof"
+capture start.png
+
+click-label "Open the regional atlas"
+wait-text "Back" 30
+wait 1.0
+capture atlas.png
+
+click-label "Back"
+wait-text "Open Ridge Road" 10
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+expect-tick 0
+
+# Select the drone (the same action a click on it emits).
+select vehicle:drone-1
+expect-text "Vehicle drone-1"
+
+# A new run starts paused. Let it play a few ticks, Pause it (its tick must stop changing),
+# then Reset to tick 0 so the single step below lands on tick 1.
+click-label "Resume"
+wait-tick 5 20
+click-label "Pause"
+expect-text "Paused"
+wait 0.5
+expect-no-text "Running"
+click-label "Reset"
+expect-tick 0
+expect-text "Tick 0 / 900"
+
+# Step one tick.
+click-label "Step +1 tick"
+expect-tick 1
+expect-text "Tick 1 / 900"
+expect-text "x 29647.192 m"
+expect-text "y 17976.818 m"
+expect-text "z 224.000 m"
+
+# 3D: wait for a picture of tick 1 (or for the honest "3D unavailable" panel).
+wait-3d 60
+dump-state state.json
+capture exercise.png
+exit

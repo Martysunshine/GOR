@@ -24,8 +24,8 @@ pub const MIN_DISTINCT_COLOURS: usize = 16;
 /// Number of distinct colours among a coarse sample of an RGB8 image: a blank frame has 1.
 pub fn distinct_colours(rgb: &[u8]) -> usize {
     let mut seen = HashSet::new();
-    for px in rgb.chunks_exact(3).step_by(37) {
-        seen.insert([px[0], px[1], px[2]]);
+    for px in rgb.as_chunks::<3>().0.iter().step_by(37) {
+        seen.insert(*px);
     }
     seen.len()
 }
@@ -41,7 +41,11 @@ fn failed(what: &str, detail: String) -> FaultReport {
 /// The camera the self-test (and several tests) use: a close-up of the demo drone.
 pub fn drone_closeup() -> Camera {
     Camera {
-        lookat: [DRONE_POS.x_mm as f64 / 1000.0, DRONE_POS.y_mm as f64 / 1000.0, DRONE_POS.z_mm as f64 / 1000.0],
+        lookat: [
+            DRONE_POS.x_mm as f64 / 1000.0,
+            DRONE_POS.y_mm as f64 / 1000.0,
+            DRONE_POS.z_mm as f64 / 1000.0,
+        ],
         distance: 20.0,
         azimuth: 60.0,
         elevation: -20.0,
@@ -55,10 +59,14 @@ pub fn run(fault: FaultInjection) -> Result<Vec<String>, FaultReport> {
     let mut lines = Vec::new();
     {
         let info = worker.renderer().gl_info();
-        lines.push(format!("OpenGL {} on {} ({})", info.version, info.renderer, info.profile));
+        lines.push(format!(
+            "OpenGL {} on {} ({})",
+            info.version, info.renderer, info.profile
+        ));
     }
 
-    let scene_json = serde_json::to_string(&demo_neighbourhood(1)).expect("the demo scene serialises");
+    let scene_json =
+        serde_json::to_string(&demo_neighbourhood(1)).expect("the demo scene serialises");
     match worker.handle(Request::LoadScene { scene_json }) {
         Handled::Reply(Response::SceneLoaded(s)) => {
             lines.push(format!(
@@ -83,41 +91,71 @@ pub fn run(fault: FaultInjection) -> Result<Vec<String>, FaultReport> {
         other => return Err(failed("no frame was drawn", describe(&other))),
     };
     if (head.width, head.height) != (WIDTH, HEIGHT) {
-        return Err(failed("the frame has the wrong size", format!("{} x {}", head.width, head.height)));
+        return Err(failed(
+            "the frame has the wrong size",
+            format!("{} x {}", head.width, head.height),
+        ));
     }
     let pixels = worker.frame_pixels(&head);
     if pixels.len() != (WIDTH * HEIGHT * 3) as usize {
-        return Err(failed("the frame has the wrong length", format!("{} bytes", pixels.len())));
+        return Err(failed(
+            "the frame has the wrong length",
+            format!("{} bytes", pixels.len()),
+        ));
     }
     let colours = distinct_colours(pixels);
     if colours < MIN_DISTINCT_COLOURS {
         return Err(failed(
             "the frame is blank",
-            format!("only {colours} distinct colours among the sampled pixels (need {MIN_DISTINCT_COLOURS})"),
+            format!(
+                "only {colours} distinct colours among the sampled pixels (need {MIN_DISTINCT_COLOURS})"
+            ),
         ));
     }
     if head.snapshot_digest != snapshot.digest() {
-        return Err(failed("the snapshot digest does not match", head.snapshot_digest.clone()));
+        return Err(failed(
+            "the snapshot digest does not match",
+            head.snapshot_digest.clone(),
+        ));
     }
     let read = head.vehicles.iter().find(|v| v.id == DRONE_ID);
     match read {
         Some(v) if [v.x_mm, v.y_mm, v.z_mm] == [DRONE_POS.x_mm, DRONE_POS.y_mm, DRONE_POS.z_mm] => {
-            lines.push(format!("drone read back from MuJoCo at ({}, {}, {}) mm, delta 0 mm", v.x_mm, v.y_mm, v.z_mm));
+            lines.push(format!(
+                "drone read back from MuJoCo at ({}, {}, {}) mm, delta 0 mm",
+                v.x_mm, v.y_mm, v.z_mm
+            ));
         }
-        other => return Err(failed("the posed drone was not read back where it was put", format!("{other:?}"))),
+        other => {
+            return Err(failed(
+                "the posed drone was not read back where it was put",
+                format!("{other:?}"),
+            ));
+        }
     }
     lines.push(format!(
         "frame {WIDTH}x{HEIGHT}: {colours} distinct sampled colours, render {:.1} ms, read-back {:.1} ms",
         head.render_ms, head.readback_ms
     ));
 
-    match worker.handle(Request::Pick { norm_x: 0.5, norm_y: 0.5 }) {
+    match worker.handle(Request::Pick {
+        norm_x: 0.5,
+        norm_y: 0.5,
+    }) {
         Handled::Reply(Response::Pick(p)) if p.kind == PickKind::Vehicle && p.id == DRONE_ID => {
             lines.push("pick at the middle of the frame found the drone".to_owned());
         }
-        other => return Err(failed("picking the middle of the frame did not find the drone", describe(&other))),
+        other => {
+            return Err(failed(
+                "picking the middle of the frame did not find the drone",
+                describe(&other),
+            ));
+        }
     }
-    lines.push(format!("total {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0));
+    lines.push(format!(
+        "total {:.0} ms",
+        t0.elapsed().as_secs_f64() * 1000.0
+    ));
     // `worker` is dropped here, with the GL context still current, as in the pipe loop.
     Ok(lines)
 }
@@ -140,7 +178,9 @@ mod tests {
     fn blank_and_busy_images_are_told_apart() {
         let blank = vec![40u8; (WIDTH * HEIGHT * 3) as usize];
         assert_eq!(distinct_colours(&blank), 1);
-        let busy: Vec<u8> = (0..(WIDTH * HEIGHT * 3) as usize).map(|i| (i % 251) as u8).collect();
+        let busy: Vec<u8> = (0..(WIDTH * HEIGHT * 3) as usize)
+            .map(|i| (i % 251) as u8)
+            .collect();
         assert!(distinct_colours(&busy) >= MIN_DISTINCT_COLOURS);
     }
 }

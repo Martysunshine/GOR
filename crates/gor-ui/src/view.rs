@@ -312,7 +312,8 @@ impl Default for ViewState {
 const FALLBACK_VIEWPORT: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 800.0, y: 600.0 } };
 
 impl ViewState {
-    /// Apply the view-only part of an action (selection, view mode).
+    /// Apply the view-only part of an action (selection, view mode). Atlas selection
+    /// ([`UiAction::AtlasSelect`]) belongs to [`crate::AtlasState::apply`], not to this state.
     /// Returns `true` if the action changed view state. The host calls this for
     /// every returned action and handles the engine-facing ones itself.
     pub fn apply(&mut self, action: &UiAction) -> bool {

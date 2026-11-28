@@ -1,0 +1,27 @@
+# Built-in performance script (gor --perf-script): writes perf.json.
+# Start -> atlas -> back -> Ridge Road -> 2D/3D switches -> jumps along the road.
+wait 0.5
+click-label "Open the regional atlas"
+wait-text "Back" 20
+click-label "Back"
+wait-text "Open Ridge Road" 10
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 20
+select vehicle:drone-1
+# Split is the default view: this is the first time a 3D view is visible (cold worker start).
+wait-3d 60
+set-view 2d
+wait 0.5
+set-view 3d
+wait-3d 30
+set-view 2d
+wait 0.5
+set-view split
+wait-3d 30
+jump-km 20
+wait 0.3
+jump-km 41.5
+wait 0.3
+jump-km 79.9
+wait 0.3
+exit

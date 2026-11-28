@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 gor-core.workspace = true
-gor-exercise.workspace = true
 gor-scenario.workspace = true
 gor-profiles.workspace = true
 gor-sim.workspace = true

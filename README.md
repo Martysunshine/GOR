@@ -52,8 +52,32 @@ pwsh scripts/setup.ps1          # fetch MuJoCo 3.17.0 (SHA-256 pinned) into thir
 cargo test -p gor-core          # the contract crate's test suite
 ```
 
-Launch and test commands for the application and the headless runner are added here as each stage
-lands, exactly as they were run.
+## Build, test, package, run
+
+All scripts are PowerShell 7, set `$ErrorActionPreference = 'Stop'`, print each command they run and exit
+non-zero on any failure. `*.sh` twins exist for the headless runner (`build.sh`, `test.sh`, `setup.sh`, `docker.sh`).
+Status of each command as run on the build laptop (Windows 11 x64, `CARGO_BUILD_JOBS=2`) is recorded in
+`docs/RELEASE_NOTES.md`; a command listed below with "not yet run" has never been executed.
+
+```powershell
+pwsh scripts/setup.ps1                      # MuJoCo 3.17.0, once (network)
+pwsh scripts/build.ps1 [-Release]           # gor.exe, gor-view3d.exe, gor-headless.exe
+pwsh scripts/test.ps1 [-Quick]              # tests, clippy, pack verify, smoke, golden check, dependency audits
+pwsh scripts/package.ps1                    # dist/gor-<version>-windows-x64.zip + SHA-256 + PE import audit
+pwsh scripts/verify_package.ps1 dist/gor-<version>-windows-x64.zip   # fresh dir, fresh profile, stripped PATH
+pwsh scripts/offline_check.ps1              # no network crates; smoke with a dead proxy
+pwsh scripts/docker.ps1 [-StartDaemon]      # headless container, --network none  (see docker/README.md)
+pwsh scripts/release_notes.ps1              # docs/RELEASE_NOTES.md skeleton with real values
+```
+
+Launch (from a build tree or the unzipped package): `gor.exe`, `gor.exe --no-3d`, `gor.exe --probe-3d`,
+`gor-headless.exe smoke`. Self-test: `gor.exe --ui-script crates\gor-app\scripts\first_milestone.script --capture-dir out\fm`
+(see `crates/gor-app/SELFTEST.md`). A source build needs `third_party/mujoco-3.17.0` from `setup.ps1` and a committed
+`Cargo.lock` (release builds use `--locked`).
+
+Install instructions, the three-minute walkthrough and the known-limits sheet:
+[`docs/INSTALL.md`](docs/INSTALL.md), [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md), [`docs/KNOWN_LIMITS.md`](docs/KNOWN_LIMITS.md);
+performance record: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 
 ## Key documents
 

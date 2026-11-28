@@ -24,7 +24,8 @@ pub enum InitError {
 /// Oldest OpenGL version MuJoCo's renderer works with (framebuffer objects).
 pub const MIN_GL_VERSION: (u32, u32) = (3, 0);
 
-const GL_DRIVER_SUMMARY: &str = "This computer's graphics driver cannot provide the OpenGL the 3D view needs";
+const GL_DRIVER_SUMMARY: &str =
+    "This computer's graphics driver cannot provide the OpenGL the 3D view needs";
 const GL_DRIVER_REMEDY: &str = "Update the graphics driver, or keep using the 2D view";
 
 impl InitError {
@@ -35,15 +36,22 @@ impl InitError {
                 detail,
                 "Retry, or keep using the 2D view",
             ),
-            InitError::NoContext(detail) => FaultReport::new(GL_DRIVER_SUMMARY, detail, GL_DRIVER_REMEDY),
+            InitError::NoContext(detail) => {
+                FaultReport::new(GL_DRIVER_SUMMARY, detail, GL_DRIVER_REMEDY)
+            }
             InitError::NotCompatibilityProfile { version, profile } => FaultReport::new(
                 GL_DRIVER_SUMMARY,
-                format!("OpenGL {version} provided a {profile} context; the 3D renderer needs the compatibility profile"),
+                format!(
+                    "OpenGL {version} provided a {profile} context; the 3D renderer needs the compatibility profile"
+                ),
                 GL_DRIVER_REMEDY,
             ),
             InitError::GlTooOld { version } => FaultReport::new(
                 GL_DRIVER_SUMMARY,
-                format!("OpenGL {version} is older than {}.{}", MIN_GL_VERSION.0, MIN_GL_VERSION.1),
+                format!(
+                    "OpenGL {version} is older than {}.{}",
+                    MIN_GL_VERSION.0, MIN_GL_VERSION.1
+                ),
                 GL_DRIVER_REMEDY,
             ),
             InitError::Injected => FaultReport::new(
@@ -65,17 +73,28 @@ impl InitError {
 /// when the query is not available, i.e. before GL 3.2).
 pub fn check_gl_capabilities(version: &str, profile_mask: Option<i32>) -> Result<(), InitError> {
     let Some((major, minor)) = parse_gl_version(version) else {
-        return Err(InitError::GlTooOld { version: format!("'{version}' (unreadable)") });
+        return Err(InitError::GlTooOld {
+            version: format!("'{version}' (unreadable)"),
+        });
     };
     if (major, minor) < MIN_GL_VERSION {
-        return Err(InitError::GlTooOld { version: version.to_owned() });
+        return Err(InitError::GlTooOld {
+            version: version.to_owned(),
+        });
     }
     if let Some(mask) = profile_mask {
         const CORE: i32 = 0x1;
         const COMPATIBILITY: i32 = 0x2;
         if mask & COMPATIBILITY == 0 {
-            let profile = if mask & CORE != 0 { "core-profile" } else { "unknown-profile" };
-            return Err(InitError::NotCompatibilityProfile { version: version.to_owned(), profile: profile.to_owned() });
+            let profile = if mask & CORE != 0 {
+                "core-profile"
+            } else {
+                "unknown-profile"
+            };
+            return Err(InitError::NotCompatibilityProfile {
+                version: version.to_owned(),
+                profile: profile.to_owned(),
+            });
         }
     }
     Ok(())
@@ -83,7 +102,7 @@ pub fn check_gl_capabilities(version: &str, profile_mask: Option<i32>) -> Result
 
 /// `"4.6.0 - Build 31.0.101.5186"` -> `(4, 6)`.
 pub fn parse_gl_version(version: &str) -> Option<(u32, u32)> {
-    let digits = version.trim().split_whitespace().next()?;
+    let digits = version.split_whitespace().next()?;
     let mut parts = digits.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next().unwrap_or("0").parse().ok()?;
@@ -135,11 +154,19 @@ pub mod request {
     }
 
     pub fn render(e: &dyn std::fmt::Display) -> FaultReport {
-        FaultReport::new("The 3D view could not draw this frame", e.to_string(), "Retry, or keep using the 2D view")
+        FaultReport::new(
+            "The 3D view could not draw this frame",
+            e.to_string(),
+            "Retry, or keep using the 2D view",
+        )
     }
 
     pub fn bad_camera(detail: &str) -> FaultReport {
-        FaultReport::new("The 3D camera position is not valid", detail, "Reset the 3D camera, or keep using the 2D view")
+        FaultReport::new(
+            "The 3D camera position is not valid",
+            detail,
+            "Reset the 3D camera, or keep using the 2D view",
+        )
     }
 
     pub fn pick_before_frame() -> FaultReport {
@@ -269,7 +296,10 @@ mod tests {
 
     #[test]
     fn gl_versions_parse() {
-        assert_eq!(parse_gl_version("4.6.0 - Build 31.0.101.5186"), Some((4, 6)));
+        assert_eq!(
+            parse_gl_version("4.6.0 - Build 31.0.101.5186"),
+            Some((4, 6))
+        );
         assert_eq!(parse_gl_version("3.1 Mesa 24.0"), Some((3, 1)));
         assert_eq!(parse_gl_version("1.1.0"), Some((1, 1)));
         assert_eq!(parse_gl_version("2"), Some((2, 0)));
@@ -279,7 +309,10 @@ mod tests {
 
     #[test]
     fn capability_check_accepts_a_modern_compatibility_context() {
-        assert_eq!(check_gl_capabilities("4.6.0 - Build 31.0.101.5186", Some(2)), Ok(()));
+        assert_eq!(
+            check_gl_capabilities("4.6.0 - Build 31.0.101.5186", Some(2)),
+            Ok(())
+        );
         // Both bits set is what some drivers report for a compatibility context.
         assert_eq!(check_gl_capabilities("4.6.0", Some(3)), Ok(()));
         // Before 3.2 the profile cannot be queried; a 3.0 context is fine.
@@ -298,7 +331,10 @@ mod tests {
         let gdi = check_gl_capabilities("1.1.0", None).unwrap_err();
         assert!(matches!(gdi, InitError::GlTooOld { .. }));
         assert!(gdi.report().detail.contains("older than 3.0"));
-        assert!(matches!(check_gl_capabilities("???", Some(2)), Err(InitError::GlTooOld { .. })));
+        assert!(matches!(
+            check_gl_capabilities("???", Some(2)),
+            Err(InitError::GlTooOld { .. })
+        ));
     }
 
     #[test]
@@ -308,7 +344,8 @@ mod tests {
         assert_eq!(r.detail, "winit event loop: no display");
         assert!(r.unavailable_line().starts_with("3D unavailable: "));
 
-        let r = InitError::NoContext("create OpenGL 2.0 compatibility context: unsupported".into()).report();
+        let r = InitError::NoContext("create OpenGL 2.0 compatibility context: unsupported".into())
+            .report();
         assert_eq!(r.summary, GL_DRIVER_SUMMARY);
         assert!(r.detail.contains("unsupported"));
 
@@ -350,9 +387,16 @@ mod tests {
             request::unreadable("snapshot", &"eof"),
             request::panicked(&"boom"),
         ] {
-            assert!(!r.summary.is_empty() && !r.detail.is_empty() && !r.remedy.is_empty(), "{r:?}");
+            assert!(
+                !r.summary.is_empty() && !r.detail.is_empty() && !r.remedy.is_empty(),
+                "{r:?}"
+            );
         }
-        assert!(request::unreadable("scene description", &"eof").summary.contains("scene description"));
+        assert!(
+            request::unreadable("scene description", &"eof")
+                .summary
+                .contains("scene description")
+        );
     }
 
     #[test]
@@ -370,6 +414,10 @@ mod tests {
         ] {
             assert_eq!(FaultInjection::parse(text), Ok(want), "{text:?}");
         }
-        assert!(FaultInjection::parse("explode").unwrap_err().contains("unknown GOR_3D_FAULT"));
+        assert!(
+            FaultInjection::parse("explode")
+                .unwrap_err()
+                .contains("unknown GOR_3D_FAULT")
+        );
     }
 }

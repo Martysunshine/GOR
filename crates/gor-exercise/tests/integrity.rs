@@ -192,3 +192,38 @@ fn a_stray_unlisted_terrain_file_is_ignored_because_the_manifest_is_the_source_o
     pack.verify().expect("unlisted files do not affect verification");
     assert!(!pack.load_world().unwrap().terrain.has_chunk(ChunkIx::new(900, 900)));
 }
+
+/// On a case-insensitive file system (Windows), a manifest entry written with the
+/// wrong case must not verify by accident: the same pack would fail on Linux.
+#[test]
+fn a_manifest_entry_with_the_wrong_case_does_not_verify() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("world.json"), b"{}").unwrap();
+    // `DirSource` is private; exercise it through the public pack API by copying
+    // the real pack and renaming a file's case in the manifest.
+    let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/exercises/ridge-road");
+    let copy = dir.path().join("ridge-road");
+    copy_dir(&real, &copy);
+    let manifest_path = copy.join("manifest.json");
+    let text = std::fs::read_to_string(&manifest_path).unwrap();
+    let broken = text.replacen("\"path\": \"world.json\"", "\"path\": \"WORLD.JSON\"", 1);
+    assert_ne!(text, broken, "test setup: the manifest must list world.json");
+    std::fs::write(&manifest_path, broken).unwrap();
+    let pack = gor_exercise::ExercisePack::open(&copy).unwrap();
+    let err = pack.verify().unwrap_err();
+    assert!(err.to_string().contains("world.json"), "the error must name the file: {err}");
+    assert!(err.to_string().contains("Remedy"), "{err}");
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}

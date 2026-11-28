@@ -119,8 +119,15 @@ impl Relief {
     /// The cell containing `p` (whose centre is nearest), as `(col, row)`.
     pub fn cell_of(&self, p: LonLat) -> Option<(u32, u32)> {
         let g = &self.georef;
-        let fc = ((p.lon - g.west_deg) / g.cell_deg).floor();
-        let fr = ((g.north_deg - p.lat) / g.cell_deg).floor();
+        // A point written exactly on a cell edge (13 + 44/60 degrees) divides to a hair below the
+        // integer; snap values within 1e-9 of a cell to it so the edge belongs to the cell
+        // east / south of it, as the half-open cells promise.
+        let snap_floor = |v: f64| {
+            let r = v.round();
+            if (v - r).abs() < 1e-9 { r } else { v.floor() }
+        };
+        let fc = snap_floor((p.lon - g.west_deg) / g.cell_deg);
+        let fr = snap_floor((g.north_deg - p.lat) / g.cell_deg);
         if !(fc >= 0.0 && fr >= 0.0 && fc < self.cols as f64 && fr < self.rows as f64) {
             return None;
         }

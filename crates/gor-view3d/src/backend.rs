@@ -51,16 +51,16 @@ pub struct ViewCamera {
 
 impl ViewCamera {
     fn to_mjv(self) -> MjvCamera {
-        let mut c = MjvCamera::default();
-        c.type_ = MjtCamera::mjCAMERA_FREE as i32;
-        c.fixedcamid = -1;
-        c.trackbodyid = -1;
-        c.lookat = self.lookat;
-        c.distance = self.distance;
-        c.azimuth = self.azimuth_deg;
-        c.elevation = self.elevation_deg;
-        c.orthographic = 0;
-        c
+        MjvCamera {
+            type_: MjtCamera::mjCAMERA_FREE as i32,
+            fixedcamid: -1,
+            trackbodyid: -1,
+            lookat: self.lookat,
+            distance: self.distance,
+            azimuth: self.azimuth_deg,
+            elevation: self.elevation_deg,
+            orthographic: 0,
+        }
     }
 }
 
@@ -112,7 +112,8 @@ impl Renderer {
             version,
             profile: sys::gl_profile_string(),
             glsl: sys::gl_string(sys::GL_SHADING_LANGUAGE_VERSION),
-            max_renderbuffer: sys::gl_integer(sys::GL_MAX_RENDERBUFFER_SIZE).map_or(0, |v| v.max(0) as u32),
+            max_renderbuffer: sys::gl_integer(sys::GL_MAX_RENDERBUFFER_SIZE)
+                .map_or(0, |v| v.max(0) as u32),
             max_samples: sys::gl_integer(sys::GL_MAX_SAMPLES).map_or(0, |v| v.max(0) as u32),
         };
         Ok(Self {
@@ -179,14 +180,18 @@ impl Renderer {
     /// Re-uploads the (single) height field after its samples changed.
     pub fn upload_hfield(&mut self, model: &MjModel) -> Result<(), String> {
         let s = self.gl_scene.as_ref().ok_or("no scene is loaded")?;
-        s.context.upload_hfield(model, 0).map_err(|e| format!("upload_hfield: {e}"))?;
+        s.context
+            .upload_hfield(model, 0)
+            .map_err(|e| format!("upload_hfield: {e}"))?;
         // Charge the GPU work of the upload to the upload, not to the next frame.
         sys::gl_finish();
         Ok(())
     }
 
     fn ensure_offscreen(&mut self, size: (u32, u32)) {
-        let Some(s) = self.gl_scene.as_mut() else { return };
+        let Some(s) = self.gl_scene.as_mut() else {
+            return;
+        };
         if size.0 > self.off.0 || size.1 > self.off.1 {
             // Grow only, so a panel dragged back and forth does not reallocate every frame.
             let grown = (size.0.max(self.off.0), size.1.max(self.off.1));
@@ -211,7 +216,8 @@ impl Renderer {
         target: Option<&mut [u8]>,
         allow_bottom_up: bool,
     ) -> Result<RenderOut, String> {
-        validate_frame_size(size.0, size.1, Some(self.info.max_renderbuffer)).map_err(|e| e.to_string())?;
+        validate_frame_size(size.0, size.1, Some(self.info.max_renderbuffer))
+            .map_err(|e| e.to_string())?;
         if self.gl_scene.is_none() {
             return Err("no scene is loaded".into());
         }
@@ -220,14 +226,18 @@ impl Renderer {
         if let Some(t) = target.as_deref()
             && t.len() < bytes
         {
-            return Err(format!("shared memory block holds {} bytes, the frame needs {bytes}", t.len()));
+            return Err(format!(
+                "shared memory block holds {} bytes, the frame needs {bytes}",
+                t.len()
+            ));
         }
 
         self.ensure_offscreen(size);
         let s = self.gl_scene.as_mut().expect("checked above");
         let mut camera = camera.to_mjv();
         let t = Instant::now();
-        s.scene.update(data, &self.option, &MjvPerturb::default(), &mut camera);
+        s.scene
+            .update(data, &self.option, &MjvPerturb::default(), &mut camera);
         if let Some(body) = highlight_body {
             highlight(&mut s.scene, data.model(), body);
         }
@@ -243,21 +253,32 @@ impl Renderer {
         self.size = size;
 
         let t = Instant::now();
-        let mut out = RenderOut { sync_ms, render_ms, ..RenderOut::default() };
+        let mut out = RenderOut {
+            sync_ms,
+            render_ms,
+            ..RenderOut::default()
+        };
         let read = |e| format!("read_pixels: {e}");
         match target {
             Some(target) => {
                 let target = &mut target[..bytes];
                 if allow_bottom_up {
                     // glReadPixels straight into the shared block: no copy, no flip.
-                    s.context.read_pixels(Some(target), None, &viewport).map_err(read)?;
+                    s.context
+                        .read_pixels(Some(target), None, &viewport)
+                        .map_err(read)?;
                     out.bottom_up = true;
                 } else {
                     self.rgb.resize(bytes, 0);
-                    s.context.read_pixels(Some(&mut self.rgb), None, &viewport).map_err(read)?;
+                    s.context
+                        .read_pixels(Some(&mut self.rgb), None, &viewport)
+                        .map_err(read)?;
                     // One pass: copy rows in reverse order instead of flip-then-copy.
                     let stride = w * 3;
-                    for (dst, src) in target.chunks_exact_mut(stride).zip(self.rgb.chunks_exact(stride).rev()) {
+                    for (dst, src) in target
+                        .chunks_exact_mut(stride)
+                        .zip(self.rgb.chunks_exact(stride).rev())
+                    {
                         dst.copy_from_slice(src);
                     }
                 }
@@ -265,7 +286,9 @@ impl Renderer {
             }
             None => {
                 self.rgb.resize(bytes, 0);
-                s.context.read_pixels(Some(&mut self.rgb), None, &viewport).map_err(read)?;
+                s.context
+                    .read_pixels(Some(&mut self.rgb), None, &viewport)
+                    .map_err(read)?;
                 flip_rows(&mut self.rgb, h, w * 3);
             }
         }
@@ -274,14 +297,20 @@ impl Renderer {
     }
 
     /// `mjv_select` through the camera of the last render. `norm_y_top` is measured from the top.
-    pub fn pick(&self, data: &mut SceneData, norm_x: f64, norm_y_top: f64) -> Result<SceneSelection, String> {
+    pub fn pick(
+        &self,
+        data: &mut SceneData,
+        norm_x: f64,
+        norm_y_top: f64,
+    ) -> Result<SceneSelection, String> {
         let s = self.gl_scene.as_ref().ok_or("no scene is loaded")?;
         if self.size.0 == 0 {
             return Err("pick before the first render".into());
         }
         let aspect = self.size.0 as f64 / self.size.1 as f64;
         // mjv_select wants the vertical coordinate measured from the BOTTOM edge.
-        Ok(s.scene.find_selection(data, &self.option, aspect, norm_x, 1.0 - norm_y_top))
+        Ok(s.scene
+            .find_selection(data, &self.option, aspect, norm_x, 1.0 - norm_y_top))
     }
 }
 
@@ -295,7 +324,9 @@ fn highlight(scene: &mut MjvScene, model: &MjModel, body: usize) {
     for g in unsafe { scene.geoms_mut() } {
         if g.objtype == MjtObjBase::mjOBJ_GEOM as i32
             && g.objid >= 0
-            && geom_body.get(g.objid as usize).is_some_and(|&b| b as usize == body)
+            && geom_body
+                .get(g.objid as usize)
+                .is_some_and(|&b| b as usize == body)
         {
             for (c, a) in g.rgba.iter_mut().zip(AMBER) {
                 *c = *c * 0.4 + a * 0.6;
@@ -332,9 +363,18 @@ mod tests {
 
     #[test]
     fn view_camera_maps_to_a_free_mujoco_camera() {
-        let c = ViewCamera { lookat: [1.0, 2.0, 3.0], distance: 40.0, azimuth_deg: 60.0, elevation_deg: -20.0 }.to_mjv();
+        let c = ViewCamera {
+            lookat: [1.0, 2.0, 3.0],
+            distance: 40.0,
+            azimuth_deg: 60.0,
+            elevation_deg: -20.0,
+        }
+        .to_mjv();
         assert_eq!(c.type_, MjtCamera::mjCAMERA_FREE as i32);
-        assert_eq!((c.lookat, c.distance, c.azimuth, c.elevation), ([1.0, 2.0, 3.0], 40.0, 60.0, -20.0));
+        assert_eq!(
+            (c.lookat, c.distance, c.azimuth, c.elevation),
+            ([1.0, 2.0, 3.0], 40.0, 60.0, -20.0)
+        );
         assert_eq!((c.fixedcamid, c.trackbodyid, c.orthographic), (-1, -1, 0));
     }
 }

@@ -6,14 +6,24 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+name = "gor_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "gor"
 path = "src/main.rs"
 
+# No MuJoCo, no gor-physics, no glutin: the 3D view lives in the separate `gor-view3d`
+# worker process, which this crate only talks to through `gor-wire`.
 [dependencies]
 gor-core.workspace = true
 gor-ui.workspace = true
 gor-cli.workspace = true
+gor-atlas.workspace = true
+gor-exercise.workspace = true
+gor-sim.workspace = true
+gor-wire.workspace = true
 eframe.workspace = true
 egui.workspace = true
 clap.workspace = true
@@ -21,6 +31,9 @@ png.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

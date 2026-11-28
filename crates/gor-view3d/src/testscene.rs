@@ -23,17 +23,29 @@ pub const SIDE: u32 = 33;
 /// The demo vehicle's ID.
 pub const DRONE_ID: &str = "selftest-drone";
 /// Where the demo drone is posed unless a test says otherwise (exercise-wide, millimetres).
-pub const DRONE_POS: PosMm = PosMm { x_mm: 250_123, y_mm: 262_456, z_mm: 61_789 };
+pub const DRONE_POS: PosMm = PosMm {
+    x_mm: 250_123,
+    y_mm: 262_456,
+    z_mm: 61_789,
+};
 /// Where the demo tower stands (exercise-wide, horizontal).
-pub const TOWER_AT: PointMm = PointMm { x_mm: 128_000, y_mm: 352_000 };
+pub const TOWER_AT: PointMm = PointMm {
+    x_mm: 128_000,
+    y_mm: 352_000,
+};
 /// Where the demo house stands (exercise-wide, horizontal).
-pub const HOUSE_AT: PointMm = PointMm { x_mm: 352_000, y_mm: 144_000 };
+pub const HOUSE_AT: PointMm = PointMm {
+    x_mm: 352_000,
+    y_mm: 144_000,
+};
 
 /// Height in metres at exercise-wide metres `(x, y)`: gentle rolls, a hill north-east and a valley
 /// south-west, so a flipped or transposed field is visible.
 pub fn ground_m(x: f64, y: f64) -> f64 {
-    let g = |cx: f64, cy: f64, s: f64| (-((x - cx).powi(2) + (y - cy).powi(2)) / (2.0 * s * s)).exp();
-    30.0 + 3.0 * (x / 70.0).sin() * (y / 90.0).cos() + 24.0 * g(384.0, 384.0, 70.0) - 12.0 * g(128.0, 128.0, 70.0)
+    let g =
+        |cx: f64, cy: f64, s: f64| (-((x - cx).powi(2) + (y - cy).powi(2)) / (2.0 * s * s)).exp();
+    30.0 + 3.0 * (x / 70.0).sin() * (y / 90.0).cos() + 24.0 * g(384.0, 384.0, 70.0)
+        - 12.0 * g(128.0, 128.0, 70.0)
 }
 
 pub fn demo_patch() -> HeightPatch {
@@ -44,11 +56,24 @@ pub fn demo_patch() -> HeightPatch {
             heights_q.push((ground_m(x, y) * 10.0).round() as i16);
         }
     }
-    HeightPatch { origin: SampleIx::new(0, 0), cols: SIDE, rows: SIDE, heights_q }
+    HeightPatch {
+        origin: SampleIx::new(0, 0),
+        cols: SIDE,
+        rows: SIDE,
+        heights_q,
+    }
 }
 
 fn entity(id: &str, kind: EntityKind, pos: PointMm, shape: Shape, status: EntityStatus) -> Entity {
-    Entity { id: EntityId::new(id).expect("valid id"), kind, name: String::new(), pos, yaw_mdeg: 0, shape, status }
+    Entity {
+        id: EntityId::new(id).expect("valid id"),
+        kind,
+        name: String::new(),
+        pos,
+        yaw_mdeg: 0,
+        shape,
+        status,
+    }
 }
 
 /// The demo neighbourhood with the given `revision`.
@@ -68,19 +93,29 @@ pub fn demo_neighbourhood(revision: u64) -> SceneNeighbourhood {
                 "tower-1",
                 EntityKind::UtilityTower,
                 TOWER_AT,
-                Shape::Mast { height_mm: 30_000, radius_mm: 400 },
+                Shape::Mast {
+                    height_mm: 30_000,
+                    radius_mm: 400,
+                },
                 EntityStatus::Standing,
             ),
             entity(
                 "house-1",
                 EntityKind::Building,
                 HOUSE_AT,
-                Shape::Box { length_mm: 10_000, width_mm: 8_000, height_mm: 6_000 },
+                Shape::Box {
+                    length_mm: 10_000,
+                    width_mm: 8_000,
+                    height_mm: 6_000,
+                },
                 EntityStatus::Intact,
             ),
         ],
         routes: Vec::new(),
-        vehicles: vec![VehicleBody { id: DRONE_ID.to_owned(), motion: MotionKind::AerialWaypoints }],
+        vehicles: vec![VehicleBody {
+            id: DRONE_ID.to_owned(),
+            motion: MotionKind::AerialWaypoints,
+        }],
     }
 }
 

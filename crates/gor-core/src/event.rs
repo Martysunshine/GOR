@@ -333,7 +333,7 @@ pub fn parse_jsonl(bytes: &[u8]) -> Result<Vec<Event>, String> {
         let expected = out.len() as u64;
         if e.seq != expected {
             return Err(format!(
-                "event log line {}: seq is {} but must be {expected} (sequence starts at 0 and increases by 1)",
+                "event log line {}: sequence number is {} but must be {expected} (sequence numbers run 0, 1, 2, ...)",
                 i + 1,
                 e.seq
             ));
@@ -444,7 +444,7 @@ mod tests {
         assert_eq!(parse_jsonl(spaced.as_bytes()).unwrap().len(), 2);
         for (seqs, bad_line) in [(&[7, 3][..], 1), (&[1][..], 1), (&[0, 2][..], 2), (&[0, 1, 1][..], 3), (&[0, 0][..], 2)] {
             let err = parse_jsonl(join(seqs).as_bytes()).unwrap_err();
-            assert!(err.contains(&format!("line {bad_line}")) && err.contains("seq"), "{seqs:?}: {err}");
+            assert!(err.contains(&format!("line {bad_line}")) && err.contains("sequence number"), "{seqs:?}: {err}");
         }
         // What EventLog writes always parses back.
         let log = sample_log();

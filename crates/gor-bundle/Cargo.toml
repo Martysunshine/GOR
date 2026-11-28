@@ -12,7 +12,6 @@ gor-exercise.workspace = true
 gor-scenario.workspace = true
 gor-profiles.workspace = true
 gor-sim.workspace = true
-gor-store.workspace = true
 gor-analysis.workspace = true
 serde.workspace = true
 serde_json.workspace = true

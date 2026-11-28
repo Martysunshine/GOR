@@ -1,0 +1,113 @@
+{
+  "base": "c505f75c61aeb5480073136ccfbff06890a28586c9acb87bade93cf3d97a26e4",
+  "edits": [
+    {
+      "cid": "c-001",
+      "entity": "tower-valley-yard",
+      "op": "set_status",
+      "status": "fallen"
+    },
+    {
+      "cid": "c-002",
+      "entity": "vy-vacant-house",
+      "op": "remove_entity"
+    },
+    {
+      "cid": "c-003",
+      "entity": {
+        "id": "debris-1",
+        "kind": "debris",
+        "name": "Debris pile",
+        "pos": {
+          "x_mm": 110000,
+          "y_mm": 72000
+        },
+        "shape": {
+          "height_mm": 1500,
+          "radius_mm": 2000,
+          "type": "pile"
+        },
+        "status": "present",
+        "yaw_mdeg": 0
+      },
+      "op": "add_entity"
+    },
+    {
+      "cid": "c-004",
+      "op": "close_segment",
+      "segment": "seg-041"
+    },
+    {
+      "changes": [
+        {
+          "i": 7,
+          "j": 3,
+          "new": 215,
+          "old": 212
+        },
+        {
+          "i": 7,
+          "j": 4,
+          "new": 227,
+          "old": 219
+        },
+        {
+          "i": 7,
+          "j": 5,
+          "new": 204,
+          "old": 201
+        },
+        {
+          "i": 8,
+          "j": 3,
+          "new": 208,
+          "old": 200
+        },
+        {
+          "i": 8,
+          "j": 4,
+          "new": 222,
+          "old": 207
+        },
+        {
+          "i": 8,
+          "j": 5,
+          "new": 222,
+          "old": 214
+        },
+        {
+          "i": 9,
+          "j": 3,
+          "new": 216,
+          "old": 213
+        },
+        {
+          "i": 9,
+          "j": 4,
+          "new": 228,
+          "old": 220
+        },
+        {
+          "i": 9,
+          "j": 5,
+          "new": 205,
+          "old": 202
+        }
+      ],
+      "cid": "c-005",
+      "footprint": {
+        "cx_mm": 128000,
+        "cy_mm": 64000,
+        "delta_mm": 1500,
+        "falloff": "smooth",
+        "radius_mm": 32000
+      },
+      "op": "terrain_patch"
+    }
+  ],
+  "id": "after-storm",
+  "name": "After storm",
+  "parent": null,
+  "saved_at": "2026-03-14T09:26:53Z",
+  "version": 0
+}

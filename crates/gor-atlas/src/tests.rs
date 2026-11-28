@@ -744,3 +744,26 @@ fn unsafe_and_case_colliding_manifest_asset_paths_are_refused() {
     .unwrap_err();
     assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("differ only by letter case")), "{err:?}");
 }
+
+#[test]
+fn relief_cell_edges_belong_to_the_cell_east_and_south_of_them() {
+    // A 60-arc-second grid like the real pack's: edges are multiples of 1/60 degree, which have
+    // no exact binary form, so `(lon - west) / cell_deg` can land a hair below the integer.
+    let (cols, rows) = (1920u32, 840u32);
+    let g = ReliefGeoref { west_deg: 13.0, north_deg: 57.0, cell_deg: 60.0 / 3600.0 };
+    let n = (cols * rows) as usize;
+    let r = Relief::from_parts(cols, rows, g, -32768, vec![0; n], vec![3; n], "").unwrap();
+    for row in (0..rows).step_by(7) {
+        for col in (0..cols).step_by(11) {
+            let lon = 13.0 + f64::from(col) / 60.0;
+            let lat = 57.0 - f64::from(row) / 60.0;
+            assert_eq!(r.cell_of(ll(lon, lat)), Some((col, row)), "edge of cell ({col}, {row})");
+        }
+    }
+    // Just inside a cell stays in that cell, and the far bounds are outside (half-open).
+    assert_eq!(r.cell_of(ll(13.0 + 44.9 / 60.0, 57.0 - 0.1 / 60.0)), Some((44, 0)));
+    assert_eq!(r.cell_of(ll(13.0 + 43.999 / 60.0, 57.0)), Some((43, 0)));
+    assert_eq!(r.cell_of(ll(45.0, 50.0)), None);
+    assert_eq!(r.cell_of(ll(30.0, 43.0)), None);
+    assert_eq!(r.cell_of(ll(13.0, 57.0)), Some((0, 0)));
+}
