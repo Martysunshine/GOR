@@ -1,0 +1,13 @@
+[package]
+name = "g0-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "eframe(wgpu) host: shows frames from g0-worker. Does not link MuJoCo."
+
+[dependencies]
+g0-proto.workspace = true
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu"] }
+egui = "0.37"
+png = "0.18"
+serde_json = "1"

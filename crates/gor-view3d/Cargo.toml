@@ -1,0 +1,29 @@
+[package]
+name = "gor-view3d"
+description = "3D worker process: renders the MuJoCo scene offscreen and serves frames, picks and queries over a pipe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gor-view3d"
+path = "src/main.rs"
+
+[dependencies]
+gor-core.workspace = true
+gor-physics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+png.workspace = true
+
+# The wrapper offscreen renderer uses EGL on Linux and a hidden window elsewhere.
+[target.'cfg(target_os = "linux")'.dependencies]
+mujoco-rs = { workspace = true, features = ["renderer"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+mujoco-rs = { workspace = true, features = ["renderer", "renderer-winit-fallback"] }
+
+[lints]
+workspace = true

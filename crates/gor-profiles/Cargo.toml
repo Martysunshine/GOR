@@ -1,0 +1,16 @@
+[package]
+name = "gor-profiles"
+description = "Vehicle profile schema, validation, drafts and content-hash versioning."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gor-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

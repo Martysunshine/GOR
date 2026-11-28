@@ -1,0 +1,25 @@
+# G0 technical spike: eframe(wgpu) host + MuJoCo render worker process over pipes.
+# Standalone workspace on purpose: it is excluded from the root workspace, has its own
+# Cargo.lock and builds into spikes/g0-view3d/target/.
+[workspace]
+resolver = "3"
+members = ["g0-proto", "g0-worker", "g0-host"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+g0-proto = { path = "g0-proto" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[profile.release]
+debug = false

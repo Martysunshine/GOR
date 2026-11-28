@@ -1,0 +1,26 @@
+[package]
+name = "gor-app"
+description = "Desktop host: one eframe window, 3D worker client, scripted self-test with frame capture."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gor"
+path = "src/main.rs"
+
+[dependencies]
+gor-core.workspace = true
+gor-ui.workspace = true
+gor-cli.workspace = true
+eframe.workspace = true
+egui.workspace = true
+clap.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

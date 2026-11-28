@@ -1,0 +1,6 @@
+# Pinned direct dependencies of prepare_atlas.py (Python 3.13, Windows x64 wheels).
+# The pack bytes depend on GEOS (bundled with shapely) and GDAL (bundled with rasterio),
+# so do not bump these without re-checking the content hash.
+rasterio==1.5.2
+numpy==2.5.5
+shapely==2.2.0

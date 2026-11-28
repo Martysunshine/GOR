@@ -1,0 +1,23 @@
+[package]
+name = "gor-ui"
+description = "Every egui screen as host-agnostic functions over AppState. No window, no GPU, no MuJoCo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Deliberately narrow while other crates are being built in parallel: the UI
+# depends only on the frozen gor-core contract and egui. Adapters to gor-sim,
+# gor-exercise and gor-atlas are added at integration.
+[dependencies]
+gor-core.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+
+[lints]
+workspace = true

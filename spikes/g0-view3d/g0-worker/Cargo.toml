@@ -1,0 +1,16 @@
+[package]
+name = "g0-worker"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+description = "MuJoCo offscreen render worker: speaks g0-proto over stdin/stdout."
+
+[dependencies]
+g0-proto.workspace = true
+mujoco-rs = { version = "=7.1.0", features = ["renderer", "renderer-winit-fallback"] }
+# Only for the "raw" backend, which creates its own hidden window instead of using MjRenderer.
+# Same versions mujoco-rs 7.1.0 already pulls in, so nothing extra is compiled.
+winit = "=0.30.13"
+glutin = "=0.32.3"
+glutin-winit = "=0.5.0"

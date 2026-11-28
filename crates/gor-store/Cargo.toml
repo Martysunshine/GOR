@@ -1,0 +1,23 @@
+[package]
+name = "gor-store"
+description = "Persistence: revisions, drafts journal, profile registry, run plans, runs, migrations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gor-core.workspace = true
+gor-exercise.workspace = true
+gor-scenario.workspace = true
+gor-profiles.workspace = true
+gor-sim.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

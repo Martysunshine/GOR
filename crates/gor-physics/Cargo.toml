@@ -1,0 +1,20 @@
+[package]
+name = "gor-physics"
+description = "Snapshot neighbourhood to MuJoCo model: scene building, ray and collision queries. No windowing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gor-core.workspace = true
+mujoco-rs.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

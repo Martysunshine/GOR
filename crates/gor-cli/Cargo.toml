@@ -1,0 +1,32 @@
+[package]
+name = "gor-cli"
+description = "Headless commands shared by gor-headless and the desktop binary. No windowing, no MuJoCo, no network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gor_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gor-headless"
+path = "src/main.rs"
+
+[dependencies]
+gor-core.workspace = true
+gor-atlas.workspace = true
+gor-exercise.workspace = true
+gor-profiles.workspace = true
+gor-sim.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

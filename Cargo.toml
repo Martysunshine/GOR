@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["spikes", "third_party", "tools"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+repository = "https://github.com/Martysunshine/GOR"
+
+# Every external dependency is declared once here and pinned by Cargo.lock.
+# Crates opt in with `name.workspace = true`.
+[workspace.dependencies]
+# --- internal ---
+gor-core     = { path = "crates/gor-core" }
+gor-atlas    = { path = "crates/gor-atlas" }
+gor-exercise = { path = "crates/gor-exercise" }
+gor-scenario = { path = "crates/gor-scenario" }
+gor-profiles = { path = "crates/gor-profiles" }
+gor-sim      = { path = "crates/gor-sim" }
+gor-store    = { path = "crates/gor-store" }
+gor-analysis = { path = "crates/gor-analysis" }
+gor-bundle   = { path = "crates/gor-bundle" }
+gor-physics  = { path = "crates/gor-physics" }
+gor-ui       = { path = "crates/gor-ui" }
+gor-cli      = { path = "crates/gor-cli" }
+
+# --- data / utility (no windowing, no network) ---
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2       = "0.10"
+thiserror  = "2"
+libm       = "0.2"
+clap       = { version = "4", features = ["derive"] }
+earcutr    = "0.4"
+png        = "0.17"
+zip        = { version = "2", default-features = false, features = ["deflate"] }
+tempfile   = "3"
+
+# --- MuJoCo (only gor-physics and gor-view3d) ---
+mujoco-rs = { version = "=7.1.0", default-features = false }
+
+# --- UI (only gor-ui, gor-app) ---
+egui         = "0.37"
+eframe       = "0.37"
+egui_kittest = "0.37"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Error enums carry the offending asset, field and remedy as owned strings so
+# the UI can show them beside the field. They are built only on failure paths;
+# boxing them would make every match site noisier for no measurable gain.
+result_large_err = "allow"
+
+[profile.dev]
+# Smaller, faster debug builds: several agents build in parallel on a 16 GB laptop.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[profile.release]
+# Canonical arithmetic must fail loudly, never wrap, in the shipped build too.
+overflow-checks = true
+debug = "line-tables-only"

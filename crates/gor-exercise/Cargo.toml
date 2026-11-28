@@ -1,0 +1,25 @@
+[package]
+name = "gor-exercise"
+description = "Exercise pack loader, integrity checks and the deterministic Ridge Road generator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gen-ridge-road"
+path = "src/bin/gen_ridge_road.rs"
+
+[dependencies]
+gor-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+libm.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
