@@ -42,6 +42,22 @@ evidence); verified platforms, open defects and the manual checklist are in `doc
 | `docs/` | Briefs, design background, acceptance registry, tick semantics, decisions |
 | `tools/` | One-time dataset preparation (Python; the only parts that use the network) |
 
+## Quick start (one command)
+
+From the repository root on Windows, with Rust, MSVC Build Tools and PowerShell 7 installed:
+
+```
+dev                # build what changed and launch the desktop app
+dev -No3d          # launch without the 3D view (2D only)
+dev -Release       # optimised build (slower to build, faster to run)
+dev -Smoke         # headless smoke test instead of the GUI
+dev -SkipBuild     # launch the last build without building
+```
+
+`dev.cmd` runs `scripts/dev.ps1`. It fetches MuJoCo once if it is missing (the only step that needs
+the network), builds `gor.exe`, the 3D worker `gor-view3d.exe` and `gor-headless.exe`, and starts the app.
+Re-running is fast when nothing changed.
+
 ## Setup (Windows)
 
 Requirements for the initial install: Rust via `rustup` (the pinned toolchain 1.99.1 installs
