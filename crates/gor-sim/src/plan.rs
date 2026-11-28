@@ -53,8 +53,13 @@ impl Weather {
 }
 
 /// What a vehicle is asked to do.
+///
+/// Serialised as an object tagged by `"type"`. Unknown fields are refused for
+/// every variant (serde cannot do that for a unit variant of an internally
+/// tagged enum, so the wire form is a separate type with an empty
+/// `Stationary` struct variant).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(from = "TaskRepr", into = "TaskRepr")]
 pub enum Task {
     /// Fly an authored aerial path of the exercise.
     AirPath { path_id: AirPathId, laps: u32 },
@@ -65,6 +70,38 @@ pub enum Task {
     Road { route_id: RouteId, start_um: i64, end_um: i64, stops: Vec<StopId> },
     /// Never moves (test equipment). Placed at the exercise origin.
     Stationary,
+}
+
+/// The wire form of [`Task`].
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum TaskRepr {
+    AirPath { path_id: AirPathId, laps: u32 },
+    Waypoints { waypoints: Vec<Waypoint>, closed: bool, laps: u32 },
+    Road { route_id: RouteId, start_um: i64, end_um: i64, stops: Vec<StopId> },
+    Stationary {},
+}
+
+impl From<TaskRepr> for Task {
+    fn from(repr: TaskRepr) -> Task {
+        match repr {
+            TaskRepr::AirPath { path_id, laps } => Task::AirPath { path_id, laps },
+            TaskRepr::Waypoints { waypoints, closed, laps } => Task::Waypoints { waypoints, closed, laps },
+            TaskRepr::Road { route_id, start_um, end_um, stops } => Task::Road { route_id, start_um, end_um, stops },
+            TaskRepr::Stationary {} => Task::Stationary,
+        }
+    }
+}
+
+impl From<Task> for TaskRepr {
+    fn from(task: Task) -> TaskRepr {
+        match task {
+            Task::AirPath { path_id, laps } => TaskRepr::AirPath { path_id, laps },
+            Task::Waypoints { waypoints, closed, laps } => TaskRepr::Waypoints { waypoints, closed, laps },
+            Task::Road { route_id, start_um, end_um, stops } => TaskRepr::Road { route_id, start_um, end_um, stops },
+            Task::Stationary => TaskRepr::Stationary {},
+        }
+    }
 }
 
 impl Task {

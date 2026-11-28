@@ -1,0 +1,444 @@
+[
+  {
+    "backend": "wrapper",
+    "case": "invalid MJCF (five variants)",
+    "files_written_to_working_directory": [],
+    "frame_afterwards": "ok (15.9 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "not XML at all: Err(LoadFailed(\"XML parse error 8:\\nError=XML_ERROR_PARSING_TEXT ErrorID=8 (0x8) Line number=1\\n\"))\nunknown geom type: Err(LoadFailed(\"XML Error: invalid keyword: 'nonsense'\\nElement 'geom', line 1\\n\"))\nmissing hfield file: Err(LoadFailed(\"Error: Error opening file 'does_not_exist.png'\"))\nnegative mass: Err(LoadFailed(\"Error: mass, inertia or density are negative in geom\\nElement name '', id 0, line 1\"))\nvalid scene with zero-size hfield: Err(LoadFailed(\"Error: hfield not specified\\nElement name 'terrain', id 0, line 13\"))"
+    },
+    "reply_after_ms": 19.6227,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      3.6     -",
+      "  other:          2.0   (wall clock)",
+      "worker: ready unix_ms=1795887061027"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "invalid MJCF (five variants)",
+    "files_written_to_working_directory": [],
+    "frame_afterwards": "ok (22.0 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "not XML at all: Err(LoadFailed(\"XML parse error 8:\\nError=XML_ERROR_PARSING_TEXT ErrorID=8 (0x8) Line number=1\\n\"))\nunknown geom type: Err(LoadFailed(\"XML Error: invalid keyword: 'nonsense'\\nElement 'geom', line 1\\n\"))\nmissing hfield file: Err(LoadFailed(\"Error: Error opening file 'does_not_exist.png'\"))\nnegative mass: Err(LoadFailed(\"Error: mass, inertia or density are negative in geom\\nElement name '', id 0, line 1\"))\nvalid scene with zero-size hfield: Err(LoadFailed(\"Error: hfield not specified\\nElement name 'terrain', id 0, line 13\"))"
+    },
+    "reply_after_ms": 17.5503,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.7     -",
+      "  other:          2.4   (wall clock)",
+      "worker: ready unix_ms=1795887062016"
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "mju_warning, log handler installed",
+    "files_written_to_working_directory": [],
+    "frame_afterwards": "ok (17.1 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "mju_warning returned"
+    },
+    "reply_after_ms": 0.3572,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.7     -",
+      "  other:          1.8   (wall clock)",
+      "worker: ready unix_ms=1795887063039",
+      "[mujoco mjLOG_WARNING] G0 deliberate mju_warning"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "mju_warning, log handler installed",
+    "files_written_to_working_directory": [],
+    "frame_afterwards": "ok (20.3 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "mju_warning returned"
+    },
+    "reply_after_ms": 0.3547,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.7     -",
+      "  other:          1.7   (wall clock)",
+      "worker: ready unix_ms=1795887064011",
+      "[mujoco mjLOG_WARNING] G0 deliberate mju_warning"
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "mju_warning, MuJoCo default handler",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": "ok (26.7 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": false,
+    "reply": {
+      "kind": "worker answered",
+      "text": "mju_warning returned"
+    },
+    "reply_after_ms": 2.4978000000000002,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "worker: main entered unix_ms=1795887064714",
+      "worker: ready unix_ms=1795887065003",
+      "WARNING: G0 deliberate mju_warning",
+      ""
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "mju_error, log handler installed",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: MuJoCo error (worker exits): G0 deliberate mju_error; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] G0 deliberate mju_error",
+    "log_handler_installed": true,
+    "reply": {
+      "host_error": "MuJoCo error (worker exits): G0 deliberate mju_error; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] G0 deliberate mju_error",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 228.1625,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000001",
+    "worker_stderr_tail": [
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      2.0     -",
+      "  other:          2.4   (wall clock)",
+      "worker: ready unix_ms=1795887068298",
+      "[mujoco mjLOG_ERROR] G0 deliberate mju_error"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "mju_error, log handler installed",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: MuJoCo error (worker exits): G0 deliberate mju_error; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] G0 deliberate mju_error",
+    "log_handler_installed": true,
+    "reply": {
+      "host_error": "MuJoCo error (worker exits): G0 deliberate mju_error; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] G0 deliberate mju_error",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 166.40279999999998,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000001",
+    "worker_stderr_tail": [
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      3.2     -",
+      "  other:          2.1   (wall clock)",
+      "worker: ready unix_ms=1795887069385",
+      "[mujoco mjLOG_ERROR] G0 deliberate mju_error"
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "mju_error, MuJoCo default handler",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: worker stopped while handling Debug (the worker closed its stdout); worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: ERROR: G0 deliberate mju_error",
+    "log_handler_installed": false,
+    "reply": {
+      "host_error": "worker stopped while handling Debug (the worker closed its stdout); worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: ERROR: G0 deliberate mju_error",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 196.00119999999998,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000001",
+    "worker_stderr_tail": [
+      "worker: main entered unix_ms=1795887070163",
+      "worker: ready unix_ms=1795887070476",
+      "ERROR: G0 deliberate mju_error",
+      ""
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "100000x100000 offscreen buffer, log handler installed",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: MuJoCo error (worker exits): Offscreen framebuffer is not complete, error 0x8cd6; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] Offscreen framebuffer is not complete, error 0x8cd6",
+    "log_handler_installed": true,
+    "reply": {
+      "host_error": "MuJoCo error (worker exits): Offscreen framebuffer is not complete, error 0x8cd6; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] Offscreen framebuffer is not complete, error 0x8cd6",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 193.99169999999998,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000001",
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.5     -",
+      "  other:          0.7   (wall clock)",
+      "[mujoco mjLOG_ERROR] Offscreen framebuffer is not complete, error 0x8cd6"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "100000x100000 offscreen buffer, log handler installed",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: MuJoCo error (worker exits): Offscreen framebuffer is not complete, error 0x8cd6; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] Offscreen framebuffer is not complete, error 0x8cd6",
+    "log_handler_installed": true,
+    "reply": {
+      "host_error": "MuJoCo error (worker exits): Offscreen framebuffer is not complete, error 0x8cd6; worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: [mujoco mjLOG_ERROR] Offscreen framebuffer is not complete, error 0x8cd6",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 184.9599,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000001",
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      2.8     -",
+      "  other:          1.0   (wall clock)",
+      "[mujoco mjLOG_ERROR] Offscreen framebuffer is not complete, error 0x8cd6"
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "100000x100000 offscreen buffer, MuJoCo default handler",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: worker stopped while handling Debug (the worker closed its stdout); worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: ERROR: Offscreen framebuffer is not complete, error 0x8cd6",
+    "log_handler_installed": false,
+    "reply": {
+      "host_error": "worker stopped while handling Debug (the worker closed its stdout); worker exit code 0x00000001 (exit code 1: MuJoCo's error handler ends the process with this code); last output: ERROR: Offscreen framebuffer is not complete, error 0x8cd6",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 198.9946,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000001",
+    "worker_stderr_tail": [
+      "worker: main entered unix_ms=1795887072893",
+      "worker: ready unix_ms=1795887073162",
+      "ERROR: Offscreen framebuffer is not complete, error 0x8cd6",
+      ""
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "second renderer in the same process",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": "ok (13.5 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "second MjRenderer: Err(event loop failed to initialize: EventLoopError(RecreationAttempt)); first renderer still usable: true"
+    },
+    "reply_after_ms": 1.6637,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.6     -",
+      "  other:          1.5   (wall clock)",
+      "worker: ready unix_ms=1795887074012"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "second renderer in the same process",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": "ok (19.8 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "second renderer (MjRenderer): Err(event loop failed to initialize: EventLoopError(RecreationAttempt)); own context made current again: true"
+    },
+    "reply_after_ms": 0.5495,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.4     -",
+      "  other:          1.3   (wall clock)",
+      "worker: ready unix_ms=1795887074817"
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "frame larger than the offscreen buffer (4096x2304)",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": "ok (12.9 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "render 4096x2304 with offscreen (1280, 800): Err(\"frame size 4096x2304 requested but this MjRenderer was built for 1280x800: its size is fixed at construction and a second MjRenderer cannot be created in the same process\"); offscreen now (1280, 800)"
+    },
+    "reply_after_ms": 0.24000000000000002,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.7     -",
+      "  other:          1.9   (wall clock)",
+      "worker: ready unix_ms=1795887075722"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "frame larger than the offscreen buffer (4096x2304)",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": "ok (19.9 ms)",
+    "frame_before_ok": true,
+    "log_handler_installed": true,
+    "reply": {
+      "kind": "worker answered",
+      "text": "render 4096x2304 with offscreen (1920, 1080): Ok(66.6006); offscreen now (4096, 2304)"
+    },
+    "reply_after_ms": 173.00879999999998,
+    "worker_alive_afterwards": true,
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      2.0     -",
+      "  other:          1.7   (wall clock)",
+      "worker: ready unix_ms=1795887076533"
+    ]
+  },
+  {
+    "backend": "wrapper",
+    "case": "Rust panic in the worker",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "frame_afterwards": null,
+    "frame_before_ok": true,
+    "host_shows": "3D unavailable: worker panicked: panicked at g0-worker\\src\\main.rs:393:31:\nG0 deliberate panic; worker exit code 0x00000065 (exit code 101: Rust panic)",
+    "log_handler_installed": true,
+    "reply": {
+      "host_error": "worker panicked: panicked at g0-worker\\src\\main.rs:393:31:\nG0 deliberate panic; worker exit code 0x00000065 (exit code 101: Rust panic)",
+      "kind": "no reply"
+    },
+    "reply_after_ms": 165.326,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000065",
+    "worker_stderr_tail": [
+      "    octree:       0.0     -",
+      "    texture:      1.4     -",
+      "  other:          1.4   (wall clock)",
+      "worker: ready unix_ms=1795887077633",
+      "worker: panicked at g0-worker\\src\\main.rs:393:31:",
+      "G0 deliberate panic"
+    ]
+  },
+  {
+    "backend": "raw",
+    "case": "real GL failure: OpenGL 9.9 compatibility context requested",
+    "files_written_to_working_directory": [
+      {
+        "content": "WARNING Sat Nov 28 18:31:05 2026: G0 deliberate mju_warning\r\n\r\nERROR Sat Nov 28 18:31:10 2026: G0 deliberate mju_error\r\n\r\nERROR Sat Nov 28 18:31:13 2026: Offscreen framebuffer is not complete, error 0x8cd6\r\n\r\n",
+        "file": "MUJOCO_LOG.TXT"
+      }
+    ],
+    "host_shows": "3D unavailable: create OpenGL 9.9 compatibility context: [ffffffffc0072095] OS Error -1073274731 (FormatMessageW() returned error 317) (os error -1073274731); worker exit code 0x00000003 (exit code 3: the worker reported that it could not initialise); last output: worker: create OpenGL 9.9 compatibility context: [ffffffffc0072095] OS Error -1073274731 (FormatMessageW() returned error 317) (os error -1073274731)",
+    "log_handler_installed": true,
+    "worker_alive_afterwards": false,
+    "worker_exit_code": "0x00000003",
+    "worker_stderr_tail": [
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      1.2     -",
+      "  other:          1.3   (wall clock)",
+      "worker: create OpenGL 9.9 compatibility context: [ffffffffc0072095] OS Error -1073274731 (FormatMessageW() returned error 317) (os error -1073274731)"
+    ]
+  }
+]

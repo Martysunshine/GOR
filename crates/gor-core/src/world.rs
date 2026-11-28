@@ -7,10 +7,10 @@
 
 use crate::canon::digest_of;
 use crate::entity::{Entity, EntityError};
-use crate::geom::{PointMm, PosMm, isqrt_round_u128, mul_div_round};
+use crate::geom::{MAX_COORD_MM, PointMm, PosMm, coord_in_range, isqrt_round_u128, mul_div_round};
 use crate::ids::{AirPathId, EntityId, ExerciseId, LandmarkId, RevisionId, RouteId, SegmentId, StopId};
 use crate::route::{Route, RouteData, RouteError};
-use crate::terrain::{SampleIx, Terrain};
+use crate::terrain::{ChunkIx, SampleIx, Terrain};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,14 +102,40 @@ pub enum WorldError {
     SegmentOnTwoRoutes { segment: String },
     #[error("waypoint of air path '{path}' refers to stop '{stop}', which does not exist")]
     WaypointStopMissing { path: String, stop: String },
+    #[error("{record}: {axis} = {value_mm} mm is outside +-{max_mm} mm")]
+    CoordinateOutOfRange { record: String, axis: &'static str, value_mm: i64, max_mm: i64 },
+    #[error("air path '{path}' is too long: the length up to waypoint {leg_end} does not fit 64-bit micrometres")]
+    AirPathTooLong { path: String, leg_end: usize },
+    #[error("terrain seam mismatch at sample ({i}, {j}): chunk {a:?} has {a_q}, chunk {b:?} has {b_q}")]
+    SeamMismatch { i: i64, j: i64, a: ChunkIx, a_q: i16, b: ChunkIx, b_q: i16 },
+    #[error("terrain is invalid: {0}")]
+    Terrain(crate::terrain::TerrainError),
+}
+
+/// `Err(CoordinateOutOfRange)` naming `record` unless `v_mm` is within +-[`MAX_COORD_MM`].
+fn check_coord(record: impl FnOnce() -> String, axis: &'static str, v_mm: i64) -> Result<(), WorldError> {
+    if coord_in_range(v_mm) {
+        Ok(())
+    } else {
+        Err(WorldError::CoordinateOutOfRange { record: record(), axis, value_mm: v_mm, max_mm: MAX_COORD_MM })
+    }
+}
+
+/// 3D distance between two positions, micrometres, rounded to nearest;
+/// `None` if the result does not fit an `i64`. Overflow-free for any `i64`
+/// coordinates.
+pub fn checked_distance3_um(a: PosMm, b: PosMm) -> Option<i64> {
+    let d = |from: i64, to: i64| (i128::from(to) - i128::from(from)).checked_mul(1_000);
+    let (dx, dy, dz) = (d(a.x_mm, b.x_mm)?, d(a.y_mm, b.y_mm)?, d(a.z_mm, b.z_mm)?);
+    let sq = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?.checked_add(dz.checked_mul(dz)?)?;
+    i64::try_from(isqrt_round_u128(sq as u128)).ok()
 }
 
 /// 3D distance between two positions, micrometres, rounded to nearest.
+/// Never panics: saturates to `i64::MAX` for positions far outside
+/// +-[`MAX_COORD_MM`]; see [`checked_distance3_um`].
 pub fn distance3_um(a: PosMm, b: PosMm) -> i64 {
-    let dx = i128::from(b.x_mm - a.x_mm) * 1_000;
-    let dy = i128::from(b.y_mm - a.y_mm) * 1_000;
-    let dz = i128::from(b.z_mm - a.z_mm) * 1_000;
-    i64::try_from(isqrt_round_u128((dx * dx + dy * dy + dz * dz) as u128)).expect("distance fits i64")
+    checked_distance3_um(a, b).unwrap_or(i64::MAX)
 }
 
 /// A validated aerial path with derived cumulative 3D length.
@@ -141,16 +167,28 @@ impl AirPath {
         if n < 2 {
             return Err(WorldError::AirPathTooShort { path });
         }
+        for (index, w) in data.waypoints.iter().enumerate() {
+            let record = || format!("air path '{path}' waypoint {index}");
+            check_coord(record, "x_mm", w.pos.x_mm)?;
+            check_coord(record, "y_mm", w.pos.y_mm)?;
+            check_coord(record, "z_mm", w.pos.z_mm)?;
+        }
         let legs = if data.closed { n } else { n - 1 };
         let mut chainage_um = Vec::with_capacity(legs + 1);
         chainage_um.push(0i64);
         for leg in 0..legs {
             let (a, b) = (data.waypoints[leg].pos, data.waypoints[(leg + 1) % n].pos);
-            let d = distance3_um(a, b);
+            let leg_end = (leg + 1) % n;
+            let Some(d) = checked_distance3_um(a, b) else {
+                return Err(WorldError::AirPathTooLong { path, leg_end });
+            };
             if d == 0 {
-                return Err(WorldError::AirPathZeroLeg { path, index: leg, next: (leg + 1) % n });
+                return Err(WorldError::AirPathZeroLeg { path, index: leg, next: leg_end });
             }
-            chainage_um.push(chainage_um[leg] + d);
+            let Some(total) = chainage_um[leg].checked_add(d) else {
+                return Err(WorldError::AirPathTooLong { path, leg_end });
+            };
+            chainage_um.push(total);
         }
         Ok(Self { data, chainage_um })
     }
@@ -328,7 +366,24 @@ impl World {
     }
 
     /// Check every cross-reference. The error names the offending record.
+    ///
+    /// Also checks that every shared terrain sample agrees in all loaded
+    /// chunks, and that entity, landmark, route and air-path coordinates stay
+    /// within +-[`MAX_COORD_MM`] (10,000 km).
     pub fn validate(&self) -> Result<(), WorldError> {
+        self.terrain.verify_seams().map_err(|e| match e {
+            crate::terrain::TerrainError::SeamMismatch { i, j, a, a_q, b, b_q } => {
+                WorldError::SeamMismatch { i, j, a, a_q, b, b_q }
+            }
+            other => WorldError::Terrain(other),
+        })?;
+        for route in self.routes.values() {
+            for (index, v) in route.vertices().iter().enumerate() {
+                let record = || format!("route '{}' vertex {index}", route.id());
+                check_coord(record, "x_mm", v.x_mm)?;
+                check_coord(record, "y_mm", v.y_mm)?;
+            }
+        }
         let mut segment_owner: BTreeMap<&SegmentId, &RouteId> = BTreeMap::new();
         for (rid, route) in &self.routes {
             for seg in route.segments() {
@@ -338,6 +393,9 @@ impl World {
             }
         }
         for e in self.entities.values() {
+            let record = || format!("entity '{}'", e.id);
+            check_coord(record, "pos.x_mm", e.pos.x_mm)?;
+            check_coord(record, "pos.y_mm", e.pos.y_mm)?;
             e.validate().map_err(|source| WorldError::Entity { entity: e.id.to_string(), source })?;
         }
         for s in self.stops.values() {
@@ -355,9 +413,17 @@ impl World {
             }
         }
         for l in self.landmarks.values() {
+            let off_terrain =
+                || WorldError::LandmarkOffTerrain { landmark: l.id.to_string(), i: l.sample.i, j: l.sample.j };
             if self.terrain.height_q(l.sample).is_none() {
-                return Err(WorldError::LandmarkOffTerrain { landmark: l.id.to_string(), i: l.sample.i, j: l.sample.j });
+                return Err(off_terrain());
             }
+            let Some(p) = self.terrain.spec().checked_sample_pos(l.sample) else {
+                return Err(off_terrain());
+            };
+            let record = || format!("landmark '{}'", l.id);
+            check_coord(record, "x_mm", p.x_mm)?;
+            check_coord(record, "y_mm", p.y_mm)?;
         }
         for seg in &self.closed_segments {
             if !segment_owner.contains_key(seg) {
@@ -431,8 +497,10 @@ impl World {
             .entities
             .values()
             .filter_map(|e| {
-                let (dx, dy) = (i128::from(p.x_mm - e.pos.x_mm), i128::from(p.y_mm - e.pos.y_mm));
-                let d2 = dx * dx + dy * dy;
+                let (dx, dy) =
+                    (i128::from(p.x_mm) - i128::from(e.pos.x_mm), i128::from(p.y_mm) - i128::from(e.pos.y_mm));
+                // Saturating: a pick point near the i64 limits squares past i128.
+                let d2 = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
                 let r = i128::from(e.bounding_radius_mm());
                 (d2 <= r * r).then_some((d2, e))
             })
@@ -617,6 +685,123 @@ mod tests {
         let mut d = w.to_data();
         d.air_paths[0].waypoints[1].stop_id = Some(StopId::new("ghost").unwrap());
         assert!(matches!(rebuild(d), Err(WorldError::WaypointStopMissing { .. })));
+    }
+
+    #[test]
+    fn coordinates_beyond_ten_thousand_kilometres_name_the_record() {
+        let w = small_world();
+        let rebuild = |data: WorldData| World::from_parts(w.exercise.clone(), w.title.clone(), w.kind, w.terrain.clone(), data);
+        let limit = crate::geom::MAX_COORD_MM;
+
+        // Exactly at the bound is accepted.
+        let mut d = w.to_data();
+        d.entities[0].pos = PointMm::new(limit, -limit);
+        rebuild(d).unwrap();
+
+        let mut d = w.to_data();
+        d.entities[0].pos = PointMm::new(limit + 1, 0);
+        let err = rebuild(d).unwrap_err();
+        assert!(
+            matches!(&err, WorldError::CoordinateOutOfRange { record, axis, .. } if record == "entity 'tower'" && *axis == "pos.x_mm"),
+            "{err:?}"
+        );
+
+        // The reviewer's input: chunk index 2^32 wraps to chunk 0 under `as i32`.
+        let sp = *w.terrain.spec();
+        let mut d = w.to_data();
+        d.entities[0].pos = PointMm::new((1i64 << 32) * sp.chunk_size_mm() + 1_000, 0);
+        assert!(matches!(rebuild(d), Err(WorldError::CoordinateOutOfRange { .. })));
+
+        let mut d = w.to_data();
+        d.air_paths[0].waypoints[2].pos = PosMm::new(0, 0, limit + 1);
+        let err = rebuild(d).unwrap_err();
+        assert!(
+            matches!(&err, WorldError::CoordinateOutOfRange { record, axis, .. } if record == "air path 'loop' waypoint 2" && *axis == "z_mm"),
+            "{err:?}"
+        );
+
+        let mut d = w.to_data();
+        d.routes[0].vertices[3] = PointMm::new(0, -limit - 1);
+        assert!(matches!(rebuild(d), Err(WorldError::Route(RouteError::CoordinateOutOfRange { index: 3, axis: "y_mm", .. }))));
+    }
+
+    #[test]
+    fn untrusted_air_paths_return_errors_instead_of_panicking() {
+        let two = |a: PosMm, b: PosMm, closed: bool| AirPathData {
+            id: AirPathId::new("p").unwrap(),
+            name: String::new(),
+            waypoints: vec![
+                Waypoint { pos: a, stop_id: None, dwell_ticks: 0 },
+                Waypoint { pos: b, stop_id: None, dwell_ticks: 0 },
+            ],
+            closed,
+        };
+        let limit = crate::geom::MAX_COORD_MM;
+        let o = PosMm::new(0, 0, 0);
+        AirPath::new(two(PosMm::new(-limit, -limit, -limit), PosMm::new(limit, limit, limit), true)).unwrap();
+        for far in [PosMm::new(1_000_000_000_000_000, 0, 0), PosMm::new(i64::MIN, i64::MAX, 0), PosMm::new(0, 0, i64::MAX)] {
+            assert!(matches!(AirPath::new(two(o, far, false)), Err(WorldError::CoordinateOutOfRange { .. })));
+        }
+        let json = r#"{"id":"p","name":"p","closed":false,"waypoints":[{"pos":{"x_mm":0,"y_mm":0,"z_mm":0}},
+            {"pos":{"x_mm":100000000000000000,"y_mm":100000000000000000,"z_mm":100000000000000000}}]}"#;
+        assert!(serde_json::from_str::<AirPath>(json).is_err());
+        // Total length past i64 micrometres: ~326_000 maximal legs.
+        let n = 330_000;
+        let waypoints: Vec<Waypoint> = (0..n)
+            .map(|i| {
+                let p = if i % 2 == 0 { PosMm::new(-limit, -limit, 0) } else { PosMm::new(limit, limit, 0) };
+                Waypoint { pos: p, stop_id: None, dwell_ticks: 0 }
+            })
+            .collect();
+        let err = AirPath::new(AirPathData { id: AirPathId::new("long").unwrap(), name: String::new(), waypoints, closed: false })
+            .err()
+            .expect("too long");
+        assert!(matches!(&err, WorldError::AirPathTooLong { path, leg_end } if path == "long" && *leg_end > 300_000), "{err:?}");
+        // Distances never panic.
+        assert_eq!(checked_distance3_um(o, PosMm::new(i64::MAX, i64::MAX, i64::MAX)), None);
+        assert_eq!(distance3_um(o, PosMm::new(i64::MAX, i64::MAX, i64::MAX)), i64::MAX);
+        assert_eq!(distance3_um(PosMm::from_m(0, 0, 0), PosMm::from_m(30, 0, 40)), 50_000_000);
+    }
+
+    #[test]
+    fn a_world_whose_chunks_disagree_on_a_shared_sample_is_rejected() {
+        use crate::terrain::{Chunk, ChunkIx};
+        let w = small_world();
+        let sp = *w.terrain.spec();
+        let mut terrain = Terrain::new(sp).unwrap();
+        terrain.insert_chunk(ChunkIx::new(0, 0), Chunk::flat(&sp, 10)).unwrap();
+        terrain.insert_chunk(ChunkIx::new(1, 0), Chunk::flat(&sp, 20)).unwrap();
+        let err = World::from_parts(w.exercise.clone(), "t".into(), w.kind, terrain, WorldData::default()).unwrap_err();
+        // The first disagreeing shared sample in index order: the east edge of chunk (0,0).
+        assert!(
+            matches!(&err, WorldError::SeamMismatch { i: 4, j: 0, a, a_q: 10, b, b_q: 20 }
+                if *a == ChunkIx::new(0, 0) && *b == ChunkIx::new(1, 0)),
+            "{err:?}"
+        );
+        let text = err.to_string();
+        assert!(text.contains("(4, 0)") && text.contains("10") && text.contains("20") && text.contains("cx: 1"), "{text}");
+        // And validate() on an already-built world catches a seam broken afterwards.
+        let mut broken = small_world();
+        let mut t = broken.terrain.clone();
+        t.insert_chunk(ChunkIx::new(1, 0), Chunk::flat(&sp, 0)).unwrap();
+        t.insert_chunk(ChunkIx::new(0, 0), Chunk::flat(&sp, 1)).unwrap();
+        broken.terrain = t;
+        assert!(matches!(broken.validate(), Err(WorldError::SeamMismatch { .. })));
+    }
+
+    #[test]
+    fn far_away_queries_return_none_instead_of_panicking() {
+        let w = small_world();
+        let far = PointMm::new((1i64 << 32) * w.terrain.spec().chunk_size_mm() + 1_000, 0);
+        assert_eq!(w.ground_z_mm(far), None);
+        assert_eq!(w.ground_z_mm(PointMm::new(i64::MAX, i64::MIN)), None);
+        // A picked point near the i64 limits does not overflow the coarse pick either.
+        assert!(w.entities_near(PointMm::new(i64::MAX, i64::MIN)).is_empty());
+        // entity_pos on an entity that was moved far away after validation: None, not a panic.
+        let mut w = small_world();
+        w.entities.get_mut(&EntityId::new("tower").unwrap()).unwrap().pos = far;
+        assert_eq!(w.entity_pos(&EntityId::new("tower").unwrap()), None);
+        assert!(w.validate().is_err());
     }
 
     #[test]

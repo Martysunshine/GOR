@@ -26,6 +26,8 @@ gor-bundle   = { path = "crates/gor-bundle" }
 gor-physics  = { path = "crates/gor-physics" }
 gor-ui       = { path = "crates/gor-ui" }
 gor-cli      = { path = "crates/gor-cli" }
+gor-wire     = { path = "crates/gor-wire" }
+gor-view3d   = { path = "crates/gor-view3d" }
 
 # --- data / utility (no windowing, no network) ---
 serde      = { version = "1", features = ["derive"] }
@@ -41,6 +43,11 @@ tempfile   = "3"
 
 # --- MuJoCo (only gor-physics and gor-view3d) ---
 mujoco-rs = { version = "=7.1.0", default-features = false }
+
+# --- 3D worker window and GL context (only gor-view3d); pinned as proven in the G0 spike ---
+winit        = "=0.30.13"
+glutin       = "=0.32.3"
+glutin-winit = "=0.5.0"
 
 # --- UI (only gor-ui, gor-app) ---
 egui         = "0.37"

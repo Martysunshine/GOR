@@ -11,7 +11,7 @@
 //! All arithmetic is integer (see [`crate::geom::distance_um`]), so chainage is
 //! identical on every platform.
 
-use crate::geom::{PointMm, distance_um, mul_div_round};
+use crate::geom::{MAX_COORD_MM, PointMm, checked_distance_um, coord_in_range, mul_div_round};
 use crate::ids::{RouteId, SegmentId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -33,6 +33,10 @@ pub enum RouteError {
     SegmentsDoNotReachEnd { route: String, expected: u32, found: u32 },
     #[error("route '{route}': segment id '{segment}' is used more than once")]
     DuplicateSegment { route: String, segment: String },
+    #[error("route '{route}': vertex {index} has {axis} = {value_mm} mm, outside +-{max_mm} mm")]
+    CoordinateOutOfRange { route: String, index: usize, axis: &'static str, value_mm: i64, max_mm: i64 },
+    #[error("route '{route}' is too long: the length up to vertex {index} does not fit 64-bit micrometres")]
+    TooLong { route: String, index: usize },
 }
 
 /// A stable-ID section of a route covering vertices `first_vertex..=last_vertex`.
@@ -90,14 +94,26 @@ impl Route {
         if data.vertices.len() < 2 {
             return Err(RouteError::TooFewVertices { route });
         }
+        for (index, v) in data.vertices.iter().enumerate() {
+            for (axis, value_mm) in [("x_mm", v.x_mm), ("y_mm", v.y_mm)] {
+                if !coord_in_range(value_mm) {
+                    return Err(RouteError::CoordinateOutOfRange { route, index, axis, value_mm, max_mm: MAX_COORD_MM });
+                }
+            }
+        }
         let mut chainage_um = Vec::with_capacity(data.vertices.len());
         chainage_um.push(0i64);
         for i in 1..data.vertices.len() {
-            let d = distance_um(data.vertices[i - 1], data.vertices[i]);
+            let Some(d) = checked_distance_um(data.vertices[i - 1], data.vertices[i]) else {
+                return Err(RouteError::TooLong { route, index: i });
+            };
             if d == 0 {
                 return Err(RouteError::ZeroLengthEdge { route, index: i - 1, next: i });
             }
-            chainage_um.push(chainage_um[i - 1] + d);
+            let Some(total) = chainage_um[i - 1].checked_add(d) else {
+                return Err(RouteError::TooLong { route, index: i });
+            };
+            chainage_um.push(total);
         }
         if data.segments.is_empty() {
             return Err(RouteError::NoSegments { route });
@@ -215,8 +231,8 @@ impl Route {
         let mut best: Option<(i128, i64)> = None;
         for e in 0..self.data.vertices.len() - 1 {
             let (a, b) = (self.data.vertices[e], self.data.vertices[e + 1]);
-            let (abx, aby) = (i128::from(b.x_mm - a.x_mm), i128::from(b.y_mm - a.y_mm));
-            let (apx, apy) = (i128::from(p.x_mm - a.x_mm), i128::from(p.y_mm - a.y_mm));
+            let (abx, aby) = (i128::from(b.x_mm) - i128::from(a.x_mm), i128::from(b.y_mm) - i128::from(a.y_mm));
+            let (apx, apy) = (i128::from(p.x_mm) - i128::from(a.x_mm), i128::from(p.y_mm) - i128::from(a.y_mm));
             let len2 = abx * abx + aby * aby; // > 0: zero-length edges are rejected
             // Projection parameter t = dot / len2, clamped to the edge.
             let dot = (apx * abx + apy * aby).clamp(0, len2);
@@ -224,7 +240,8 @@ impl Route {
             let cx = if abx >= 0 { div_round(abx * dot, len2) } else { -div_round(-abx * dot, len2) };
             let cy = if aby >= 0 { div_round(aby * dot, len2) } else { -div_round(-aby * dot, len2) };
             let (dx, dy) = (apx - cx, apy - cy);
-            let d2 = dx * dx + dy * dy; // mm^2, far below i128 range
+            // mm^2; saturating, because a query point near the i64 limits squares past i128.
+            let d2 = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
             let edge_len = i128::from(self.chainage_um[e + 1] - self.chainage_um[e]);
             let chainage = self.chainage_um[e] + div_round(edge_len * dot, len2) as i64;
             if best.is_none_or(|(bd, _)| d2 < bd) {
@@ -319,12 +336,12 @@ mod tests {
     }
 
     #[test]
-    fn chainage_on_a_curve_matches_the_analytic_arc_within_tolerance() {
-        // Quarter circle of radius 1000 m, discretised every 0.5 degree using
-        // exact integer vertex coordinates precomputed from a rational
-        // parametrisation is overkill here; instead use a regular polygon whose
-        // perimeter is known in closed form: an inscribed N-gon has perimeter
-        // 2 N R sin(pi/N). For a square (N = 4), R = 1000 m: side = R*sqrt(2).
+    fn chainage_of_an_inscribed_square_is_exact_to_the_micrometre() {
+        // A regular polygon whose perimeter is known in closed form: an
+        // inscribed N-gon has perimeter 2 N R sin(pi/N). For a square (N = 4),
+        // R = 1000 m: side = R*sqrt(2). The vertices are exact integers, so the
+        // assertion is exact. (The arc-versus-polyline tolerance check is
+        // `chainage_of_a_discretised_arc_is_within_a_documented_tolerance`.)
         let r = Route::new(RouteData {
             id: RouteId::new("square").unwrap(),
             name: "Square".into(),
@@ -343,6 +360,88 @@ mod tests {
         assert_eq!(r.length_um(), 4 * 1_414_213_562);
         // Halfway along the first side.
         assert_eq!(r.point_at(1_414_213_562 / 2), PointMm::from_m(500, 500));
+    }
+
+    #[test]
+    fn chainage_of_a_discretised_arc_is_within_a_documented_tolerance() {
+        // Half circle of radius 1000 m (centre at the origin) from east to
+        // west, in 360 chords of 0.5 degree, vertices rounded to 1 mm. The
+        // analytic arc is pi * R = 3_141_592.6536 mm. The polyline is shorter
+        // by about R * theta * (dtheta/2)^2 / 6 = 10 mm (inscribed chords), and
+        // each rounded vertex moves the length by at most ~1 mm, so the
+        // tolerance is 30 mm = 30_000 um.
+        const R_MM: f64 = 1_000_000.0;
+        let vertices: Vec<PointMm> = (0..=360)
+            .map(|k| {
+                let a = f64::from(k) * 0.5_f64.to_radians();
+                PointMm::new((R_MM * a.cos()).round() as i64, (R_MM * a.sin()).round() as i64)
+            })
+            .collect();
+        let r = Route::new(RouteData {
+            id: RouteId::new("arc").unwrap(),
+            name: "Arc".into(),
+            vertices,
+            segments: vec![seg("s", 0, 360)],
+        })
+        .unwrap();
+        let analytic_um = (std::f64::consts::PI * R_MM * 1_000.0).round() as i64;
+        let diff = (r.length_um() - analytic_um).abs();
+        assert!(diff < 30_000, "polyline {} um vs arc {analytic_um} um (diff {diff} um)", r.length_um());
+        // And it is a polyline, never longer than the arc it approximates.
+        assert!(r.length_um() < analytic_um + 1_000);
+    }
+
+    #[test]
+    fn coordinates_beyond_the_bound_and_overlong_routes_are_errors_not_panics() {
+        let one = |a: PointMm, b: PointMm| RouteData {
+            id: RouteId::new("far").unwrap(),
+            name: String::new(),
+            vertices: vec![a, b],
+            segments: vec![seg("s", 0, 1)],
+        };
+        let limit = crate::geom::MAX_COORD_MM;
+        // At the bound is fine.
+        Route::new(one(PointMm::new(-limit, -limit), PointMm::new(limit, limit))).unwrap();
+        // Beyond it, naming the vertex and the axis.
+        for (a, b, index, axis) in [
+            (PointMm::new(0, 0), PointMm::new(limit + 1, 0), 1, "x_mm"),
+            (PointMm::new(0, -limit - 1), PointMm::new(1, 1), 0, "y_mm"),
+            (PointMm::new(i64::MIN, 0), PointMm::new(i64::MAX, 0), 0, "x_mm"),
+        ] {
+            let err = Route::new(one(a, b)).unwrap_err();
+            assert!(
+                matches!(&err, RouteError::CoordinateOutOfRange { index: i, axis: x, .. } if *i == index && *x == axis),
+                "{err:?}"
+            );
+            assert!(err.to_string().contains("route 'far'"), "{err}");
+        }
+        // Untrusted JSON takes the same path (no panic).
+        let json = r#"{"id":"r","name":"r","vertices":[{"x_mm":0,"y_mm":0},{"x_mm":10000000000000000,"y_mm":0}],
+            "segments":[{"id":"s","first_vertex":0,"last_vertex":1}]}"#;
+        assert!(serde_json::from_str::<Route>(json).is_err());
+        // Individually legal edges whose cumulative length overflows 64-bit micrometres.
+        let n = 330_000; // each edge ~2.83e13 um: ~326_000 of them pass i64::MAX
+        let vertices: Vec<PointMm> =
+            (0..=n).map(|i| if i % 2 == 0 { PointMm::new(-limit, -limit) } else { PointMm::new(limit, limit) }).collect();
+        let err = Route::new(RouteData {
+            id: RouteId::new("long").unwrap(),
+            name: String::new(),
+            vertices,
+            segments: vec![seg("s", 0, n as u32)],
+        })
+        .err()
+        .expect("a route longer than i64 micrometres is rejected");
+        assert!(matches!(&err, RouteError::TooLong { route, index } if route == "long" && *index > 300_000), "{err:?}");
+    }
+
+    #[test]
+    fn nearest_chainage_survives_an_extreme_query_point() {
+        let r = l_route();
+        for p in [PointMm::new(i64::MAX, i64::MIN), PointMm::new(i64::MIN, i64::MAX), PointMm::new(i64::MAX, i64::MAX)] {
+            let c = r.nearest_chainage_um(p);
+            assert!((0..=r.length_um()).contains(&c));
+        }
+        assert_eq!(r.nearest_chainage_um(PointMm::new(i64::MAX, 0)), r.length_um() - 4_000 * M);
     }
 
     #[test]

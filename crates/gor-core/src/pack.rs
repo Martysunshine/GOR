@@ -28,6 +28,10 @@ pub struct AssetEntry {
 
 /// The content hash of a pack: SHA-256 over lines `"<sha256>  <path>\n"`
 /// (two spaces, like `sha256sum`), assets sorted by path.
+///
+/// The text is unambiguous only for paths accepted by [`is_safe_relative_path`]
+/// (no newline or other control character can occur in a path), which
+/// [`verify_assets`] enforces before it compares this hash.
 pub fn content_hash(assets: &[AssetEntry]) -> String {
     let mut sorted: Vec<&AssetEntry> = assets.iter().collect();
     sorted.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
@@ -41,13 +45,54 @@ pub fn content_hash(assets: &[AssetEntry]) -> String {
     sha256_hex(text.as_bytes())
 }
 
-/// Whether an asset path is safe to join onto a pack root.
+/// Whether `name` (one path component or an ID) is a Windows reserved device
+/// name: `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9` (also the
+/// superscript-digit forms and `CONIN$` / `CONOUT$`), case-insensitively, with
+/// or without an extension (`nul.txt` is still the NUL device).
+pub fn is_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_lowercase();
+    match stem.as_str() {
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" => true,
+        _ => {
+            let mut chars = stem.chars();
+            let head: String = chars.by_ref().take(3).collect();
+            matches!(head.as_str(), "com" | "lpt")
+                && matches!(chars.next(), Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'))
+                && chars.next().is_none()
+        }
+    }
+}
+
+/// Whether an asset path is safe to join onto a pack root on **every**
+/// platform. It must be non-empty and `/`-separated, with no empty, `.` or `..`
+/// component, and no control character (including newline, tab and NUL) or any
+/// of `\ : < > " | ? *`. A component must also not end in `.` or a space and
+/// must not be a reserved device name (see [`is_reserved_device_name`]),
+/// because on Windows those names alias other files or devices.
 pub fn is_safe_relative_path(path: &str) -> bool {
     !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains('\\')
-        && !path.contains(':')
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && !path.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && !part.ends_with(['.', ' '])
+                && !is_reserved_device_name(part)
+        })
+}
+
+/// The first pair of paths, in the order given, that name the same file on a
+/// case-insensitive file system (equal after lower-casing; includes exact
+/// duplicates). Windows and macOS would otherwise let one file satisfy two
+/// entries, or let two entries overwrite each other.
+pub fn find_case_collision<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+    let mut seen: std::collections::BTreeMap<String, &'a str> = std::collections::BTreeMap::new();
+    for p in paths {
+        if let Some(first) = seen.insert(p.to_lowercase(), p) {
+            return Some((first, p));
+        }
+    }
+    None
 }
 
 /// Which pack a problem was found in.
@@ -144,6 +189,13 @@ pub fn verify_assets(
 ) -> Result<(), PackError> {
     let mut sorted: Vec<&AssetEntry> = assets.iter().collect();
     sorted.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    if let Some((first, second)) = find_case_collision(sorted.iter().map(|a| a.path.as_str())) {
+        return Err(PackError::Invalid {
+            pack: pack.clone(),
+            detail: format!("assets '{first}' and '{second}' differ only by letter case (or are listed twice)"),
+            remedy: remedy.into(),
+        });
+    }
     for a in sorted {
         if !is_safe_relative_path(&a.path) {
             return Err(PackError::UnsafePath { pack: pack.clone(), asset: a.path.clone(), remedy: remedy.into() });
@@ -338,6 +390,61 @@ mod tests {
         let hash = content_hash(&assets);
         let err = verify_assets(&src, &label(), &assets, &hash, "r").unwrap_err();
         assert!(matches!(err, PackError::UnsafePath { .. }));
+    }
+
+    #[test]
+    fn windows_aliases_and_control_characters_are_unsafe_paths() {
+        let bad = [
+            "con", "CON.txt", "nul", "NUL.txt", "aux.json", "prn", "com1", "COM9.bin", "lpt1.bin", "LPT9", "a/con/b",
+            "terrain/nul.i16le", "com\u{b9}", "conin$", "a.", "a /b", "a/b.", "a/b ", "a\nb", "a\tb", "a\0b", "a\rb",
+            "a\u{7f}b", "terrain/..", "a/./b", "a//b", "//server/share", "C:foo", "a:b", "a:b:$DATA", "a/b/", "...",
+            "a/.../b", "a<b", "a>b", "a|b", "a?b", "a*b", "a\"b", "a\\b", "", "/", " ", ".", "..",
+        ];
+        for b in bad {
+            assert!(!is_safe_relative_path(b), "{b:?} must be unsafe");
+        }
+        for ok in [
+            "world.json", "ATTRIBUTION.md", "terrain/c+0000_+0000.i16le", "terrain/c-0003_-0001.i16le", "a/b/c.bin",
+            "console.txt", "com10.bin", "com.txt", "lpt.txt", "nullable", "a b", "x.con", "relief_60s.i16le.bin",
+        ] {
+            assert!(is_safe_relative_path(ok), "{ok:?} must be safe");
+        }
+        assert!(is_reserved_device_name("Nul.TXT") && is_reserved_device_name("com5") && !is_reserved_device_name("com0"));
+    }
+
+    #[test]
+    fn a_path_with_a_newline_cannot_forge_another_asset_list() {
+        // "a\n<sha of b>  b" hashes like the two honest entries "a" and "b" ...
+        let (d1, d2) = (b"one".as_slice(), b"two".as_slice());
+        let (s1, s2) = (sha256_hex(d1), sha256_hex(d2));
+        let honest = vec![entry("a", d1), entry("b", d2)];
+        let forged = vec![AssetEntry { path: format!("a\n{s2}  b"), bytes: d1.len() as u64, sha256: s1 }];
+        assert_eq!(content_hash(&honest), content_hash(&forged), "the text form is ambiguous for such paths");
+        // ... which is why such a path is not a legal asset path, and verification refuses it
+        // before the hash is ever compared.
+        assert!(!is_safe_relative_path(&forged[0].path));
+        let (src, _, _) = pack();
+        let err = verify_assets(&src, &label(), &forged, &content_hash(&honest), "r").unwrap_err();
+        assert!(matches!(err, PackError::UnsafePath { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn paths_that_differ_only_by_case_are_rejected() {
+        let (src, mut assets, _) = pack();
+        assets.push(entry("WORLD.JSON", b"{}"));
+        let hash = content_hash(&assets);
+        let err = verify_assets(&src, &label(), &assets, &hash, "r").unwrap_err();
+        assert!(
+            matches!(&err, PackError::Invalid { detail, .. } if detail.contains("WORLD.JSON") && detail.contains("world.json")),
+            "{err:?}"
+        );
+        // A path listed twice is the same collision.
+        let (src, mut assets, _) = pack();
+        assets.push(assets[0].clone());
+        let hash = content_hash(&assets);
+        assert!(matches!(verify_assets(&src, &label(), &assets, &hash, "r"), Err(PackError::Invalid { .. })));
+        assert_eq!(find_case_collision(["a/b", "a/c", "A/B"]), Some(("a/b", "A/B")));
+        assert_eq!(find_case_collision(["a/b", "a/c"]), None);
     }
 
     #[test]

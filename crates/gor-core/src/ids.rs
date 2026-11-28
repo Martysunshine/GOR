@@ -3,6 +3,10 @@
 //! Every ID is a validated lowercase string: it starts with `[a-z0-9]` and
 //! continues with `[a-z0-9._-]`, at most 64 bytes. IDs are compared and
 //! ordered bytewise, which is the tie-break order the engine uses.
+//!
+//! IDs name files and directories, so they must also be portable file names:
+//! an ID may not end in `.` and may not be (or start, before the first `.`,
+//! with) a Windows reserved device name such as `con`, `nul` or `com1`.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +19,10 @@ pub enum IdError {
     TooLong { kind: &'static str },
     #[error("{kind} '{value}' may only contain a-z, 0-9, '.', '_' and '-', and must start with a letter or digit")]
     BadCharacter { kind: &'static str, value: String },
+    #[error("{kind} '{value}' is a reserved device name on Windows (con, prn, aux, nul, com1-9, lpt1-9), alone or before a '.'")]
+    ReservedName { kind: &'static str, value: String },
+    #[error("{kind} '{value}' must not end with '.' (Windows treats it as the same file name without the dot)")]
+    TrailingDot { kind: &'static str, value: String },
 }
 
 /// Maximum identifier length in bytes.
@@ -32,11 +40,16 @@ fn validate(kind: &'static str, s: &str) -> Result<(), IdError> {
     let rest_ok = bytes
         .iter()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'));
-    if first_ok && rest_ok {
-        Ok(())
-    } else {
-        Err(IdError::BadCharacter { kind, value: s.to_string() })
+    if !(first_ok && rest_ok) {
+        return Err(IdError::BadCharacter { kind, value: s.to_string() });
     }
+    if s.ends_with('.') {
+        return Err(IdError::TrailingDot { kind, value: s.to_string() });
+    }
+    if crate::pack::is_reserved_device_name(s) {
+        return Err(IdError::ReservedName { kind, value: s.to_string() });
+    }
+    Ok(())
 }
 
 macro_rules! define_id {
@@ -153,6 +166,23 @@ mod tests {
         assert!(matches!(EntityId::new("a b"), Err(IdError::BadCharacter { .. })));
         assert!(matches!(EntityId::new("../x"), Err(IdError::BadCharacter { .. })));
         assert_eq!(EntityId::new("a".repeat(65)), Err(IdError::TooLong { kind: "entity id" }));
+    }
+
+    #[test]
+    fn windows_device_names_and_trailing_dots_are_rejected() {
+        for bad in ["con", "nul", "aux", "prn", "com1", "com9", "lpt1", "lpt9", "con.json", "nul.txt", "aux.tar.gz"] {
+            assert!(matches!(EntityId::new(bad), Err(IdError::ReservedName { .. })), "{bad}");
+        }
+        for bad in ["a.", "a..", "x.", "0.", "9.", "rev-1."] {
+            assert!(matches!(EntityId::new(bad), Err(IdError::TrailingDot { .. })), "{bad}");
+        }
+        assert!(matches!(EntityId::new("."), Err(IdError::BadCharacter { .. })));
+        assert!(matches!(EntityId::new(".."), Err(IdError::BadCharacter { .. })));
+        // Names that merely contain or resemble a device name are fine.
+        for ok in ["console", "com", "com10", "com0", "lpt", "nullable", "my-con", "con-1", "x.con", "a.b"] {
+            assert!(EntityId::new(ok).is_ok(), "{ok}");
+        }
+        assert!(serde_json::from_str::<ExerciseId>(r#""nul""#).is_err());
     }
 
     #[test]

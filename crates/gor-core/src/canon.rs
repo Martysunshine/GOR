@@ -28,7 +28,16 @@ pub enum CanonError {
 }
 
 /// Serialise `value` to canonical JSON bytes.
+///
+/// A float is rejected whatever its value. `serde_json::to_value` turns NaN
+/// and the infinities into `null`, so a pre-pass over the value itself
+/// (`FloatScan`) reports those as [`CanonError::Float`] before conversion.
 pub fn to_canonical_bytes<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, CanonError> {
+    let mut path = String::from("$");
+    value.serialize(FloatScan { path: &mut path }).map_err(|e| match e {
+        ScanError::Float { value, path } => CanonError::Float { value, path },
+        ScanError::Other(m) => CanonError::Serialize(m),
+    })?;
     let v = serde_json::to_value(value).map_err(|e| CanonError::Serialize(e.to_string()))?;
     value_to_canonical_bytes(&v)
 }
@@ -45,6 +54,260 @@ pub fn value_to_canonical_bytes(v: &Value) -> Result<Vec<u8>, CanonError> {
 pub fn to_canonical_string<T: Serialize + ?Sized>(value: &T) -> Result<String, CanonError> {
     let bytes = to_canonical_bytes(value)?;
     Ok(String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+}
+
+/// Failure of the float pre-scan.
+#[derive(Debug)]
+enum ScanError {
+    Float { value: String, path: String },
+    Other(String),
+}
+
+impl std::fmt::Display for ScanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ScanError::Float { value, path } => write!(f, "float {value} at {path}"),
+            ScanError::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for ScanError {}
+
+impl serde::ser::Error for ScanError {
+    fn custom<T: std::fmt::Display>(msg: T) -> Self {
+        ScanError::Other(msg.to_string())
+    }
+}
+
+/// A `serde` serializer that writes nothing and fails on a **non-finite**
+/// float (finite floats are left for the later pass, which rejects them with
+/// their own text). `path` is the JSON-pointer-like location reached so far.
+struct FloatScan<'a> {
+    path: &'a mut String,
+}
+
+/// Walks the children of a sequence, tuple, map or struct.
+struct ScanCompound<'a> {
+    path: &'a mut String,
+    index: usize,
+    key: Option<String>,
+}
+
+impl<'a> ScanCompound<'a> {
+    fn new(path: &'a mut String) -> Self {
+        ScanCompound { path, index: 0, key: None }
+    }
+    fn child<T: Serialize + ?Sized>(&mut self, segment: &str, value: &T) -> Result<(), ScanError> {
+        let mark = self.path.len();
+        self.path.push_str(segment);
+        let r = value.serialize(FloatScan { path: &mut *self.path });
+        self.path.truncate(mark);
+        r
+    }
+    fn element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ScanError> {
+        let segment = format!("[{}]", self.index);
+        self.index += 1;
+        self.child(&segment, value)
+    }
+    fn field<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), ScanError> {
+        self.child(&format!(".{name}"), value)
+    }
+}
+
+fn scan_float(v: f64, path: &str) -> Result<(), ScanError> {
+    if v.is_finite() { Ok(()) } else { Err(ScanError::Float { value: v.to_string(), path: path.to_string() }) }
+}
+
+macro_rules! scan_leaf {
+    ($($method:ident($ty:ty)),* $(,)?) => {
+        $(fn $method(self, _v: $ty) -> Result<(), ScanError> { Ok(()) })*
+    };
+}
+
+impl<'a> serde::Serializer for FloatScan<'a> {
+    type Ok = ();
+    type Error = ScanError;
+    type SerializeSeq = ScanCompound<'a>;
+    type SerializeTuple = ScanCompound<'a>;
+    type SerializeTupleStruct = ScanCompound<'a>;
+    type SerializeTupleVariant = ScanCompound<'a>;
+    type SerializeMap = ScanCompound<'a>;
+    type SerializeStruct = ScanCompound<'a>;
+    type SerializeStructVariant = ScanCompound<'a>;
+
+    scan_leaf!(
+        serialize_bool(bool),
+        serialize_i8(i8),
+        serialize_i16(i16),
+        serialize_i32(i32),
+        serialize_i64(i64),
+        serialize_i128(i128),
+        serialize_u8(u8),
+        serialize_u16(u16),
+        serialize_u32(u32),
+        serialize_u64(u64),
+        serialize_u128(u128),
+        serialize_char(char),
+        serialize_str(&str),
+        serialize_bytes(&[u8]),
+    );
+
+    fn serialize_f32(self, v: f32) -> Result<(), ScanError> {
+        scan_float(f64::from(v), self.path)
+    }
+    fn serialize_f64(self, v: f64) -> Result<(), ScanError> {
+        scan_float(v, self.path)
+    }
+    fn serialize_none(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<(), ScanError> {
+        value.serialize(self)
+    }
+    fn serialize_unit(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), ScanError> {
+        Ok(())
+    }
+    fn serialize_unit_variant(self, _name: &'static str, _index: u32, _variant: &'static str) -> Result<(), ScanError> {
+        Ok(())
+    }
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _name: &'static str, value: &T) -> Result<(), ScanError> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), ScanError> {
+        ScanCompound::new(self.path).field(variant, value)
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn serialize_tuple_struct(self, _name: &'static str, _len: usize) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<ScanCompound<'a>, ScanError> {
+        Ok(ScanCompound::new(self.path))
+    }
+    fn is_human_readable(&self) -> bool {
+        true
+    }
+}
+
+impl serde::ser::SerializeSeq for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ScanError> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ScanError> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ScanError> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ScanError> {
+        self.element(value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeMap for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), ScanError> {
+        self.key = Some(match serde_json::to_value(key) {
+            Ok(Value::String(s)) => s,
+            Ok(other) => other.to_string(),
+            Err(_) => "?".to_string(),
+        });
+        Ok(())
+    }
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), ScanError> {
+        let key = self.key.take().unwrap_or_default();
+        self.field(&key, value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStruct for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), ScanError> {
+        self.field(key, value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStructVariant for ScanCompound<'_> {
+    type Ok = ();
+    type Error = ScanError;
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), ScanError> {
+        self.field(key, value)
+    }
+    fn end(self) -> Result<(), ScanError> {
+        Ok(())
+    }
 }
 
 fn write_value(v: &Value, out: &mut Vec<u8>, path: &mut String) -> Result<(), CanonError> {
@@ -185,6 +448,44 @@ mod tests {
     fn floats_are_rejected_with_their_location() {
         let err = to_canonical_bytes(&json!({"a": {"b": [1, 2.5]}})).unwrap_err();
         assert_eq!(err, CanonError::Float { value: "2.5".into(), path: "$.a.b[1]".into() });
+    }
+
+    #[derive(serde::Serialize)]
+    struct HasFloat {
+        x: f64,
+    }
+
+    #[test]
+    fn non_finite_floats_are_rejected_not_turned_into_null() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = to_canonical_string(&HasFloat { x: v }).unwrap_err();
+            assert!(matches!(&err, CanonError::Float { path, .. } if path == "$.x"), "{v}: {err:?}");
+        }
+        let err = to_canonical_bytes(&vec![(1u8, f32::NAN)]).unwrap_err();
+        assert!(matches!(&err, CanonError::Float { path, .. } if path == "$[0][1]"), "{err:?}");
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("k".to_string(), vec![0.5f64, f64::INFINITY]);
+        let err = to_canonical_bytes(&m).unwrap_err();
+        assert!(matches!(&err, CanonError::Float { path, .. } if path == "$.k[1]"), "{err:?}");
+    }
+
+    #[test]
+    fn finite_floats_stay_rejected_and_other_values_are_untouched() {
+        for v in [0.0, -0.0, 1.5, 1.0] {
+            assert!(matches!(to_canonical_bytes(&HasFloat { x: v }), Err(CanonError::Float { .. })), "{v}");
+        }
+        #[derive(serde::Serialize)]
+        enum E {
+            Unit,
+            New(i64),
+            Tuple(u8, String),
+            Struct { a: Option<i64>, b: [u8; 2] },
+        }
+        let items = vec![E::Unit, E::New(-3), E::Tuple(7, "x".into()), E::Struct { a: None, b: [1, 2] }];
+        assert_eq!(
+            to_canonical_string(&items).unwrap(),
+            to_canonical_string(&serde_json::to_value(&items).unwrap()).unwrap()
+        );
     }
 
     #[test]

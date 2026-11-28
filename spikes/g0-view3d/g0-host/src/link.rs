@@ -50,6 +50,8 @@ pub struct LinkConfig {
     pub msaa: Option<u32>,
     pub shadows: bool,
     pub no_log_hook: bool,
+    /// Start with the scripted flight running (false = idle until the user asks for a frame).
+    pub start_flying: bool,
     /// Extra environment for the worker (experiments such as `GOR_3D_GL_VERSION`).
     pub extra_env: Vec<(String, String)>,
     /// Working directory for the worker; `None` inherits the host's.
@@ -151,6 +153,8 @@ pub struct Shared {
     pub child_memory: Option<(u64, u64, u64)>,
     pub transport: Transport,
     pub finished: bool,
+    /// Every worker pid this link ever started (to attribute foreground-window changes).
+    pub worker_pids: Vec<u32>,
 }
 
 enum Cmd {
@@ -185,7 +189,7 @@ impl Link {
             positions_checked: 0,
             positions_bit_identical: 0,
             position_max_delta: 0.0,
-            flying: true,
+            flying: config.start_flying,
             size: config.size,
             soft_error: None,
             stderr_tail: VecDeque::new(),
@@ -193,6 +197,7 @@ impl Link {
             child_memory: None,
             transport: config.transport,
             finished: false,
+            worker_pids: Vec::new(),
         }));
         let (tx, rx) = mpsc::channel();
         let link = Link { shared: shared.clone(), tx, config: Arc::new(config.clone()) };
@@ -475,6 +480,7 @@ impl Session {
             line.strip_prefix("worker: main entered unix_ms=")?.trim().parse::<f64>().ok().map(|t| t - spawn_unix_ms)
         });
         let mut s = shared.lock().unwrap();
+        s.worker_pids.push(pid);
         s.session = SessionInfo {
             pid,
             spawn_count: s.session.spawn_count + 1,

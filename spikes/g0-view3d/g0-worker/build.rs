@@ -18,13 +18,18 @@ use std::{env, fs};
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=DEP_MUJOCO_LIB_DIR");
+    println!("cargo::rerun-if-env-changed=MUJOCO_DYNAMIC_LINK_DIR");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
+    // DEP_MUJOCO_LIB_DIR only reaches *direct* dependents of mujoco-rs; a crate further down the
+    // dependency chain falls back to the variable that told mujoco-rs where the import library is.
     let lib_dir = PathBuf::from(
-        env::var_os("DEP_MUJOCO_LIB_DIR").expect("mujoco-rs did not export DEP_MUJOCO_LIB_DIR (is it a direct dependency?)"),
+        env::var_os("DEP_MUJOCO_LIB_DIR")
+            .or_else(|| env::var_os("MUJOCO_DYNAMIC_LINK_DIR"))
+            .expect("neither DEP_MUJOCO_LIB_DIR nor MUJOCO_DYNAMIC_LINK_DIR is set"),
     );
     let dll = lib_dir.parent().expect("lib dir has a parent").join("bin").join("mujoco.dll");
     assert!(dll.is_file(), "mujoco.dll not found at {}", dll.display());

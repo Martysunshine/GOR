@@ -26,6 +26,8 @@ pub struct UiStats {
     pub presented: Vec<Instant>,
     pub ui_frames: u64,
     pub focus_lost_events: u32,
+    /// Who held the foreground window right after each focus loss: (pid, description).
+    pub focus_lost_to: Vec<(u32, String)>,
     pub focused: bool,
     pub pixels_per_point: f32,
     pub native_pixels_per_point: Option<f32>,
@@ -458,6 +460,8 @@ impl eframe::App for App {
         stats.ui_frames += 1;
         if self.was_focused && !focused {
             stats.focus_lost_events += 1;
+            let to = crate::win::foreground();
+            stats.focus_lost_to.push(to);
         }
         self.was_focused = focused;
         stats.focused = focused;

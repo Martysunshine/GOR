@@ -1,0 +1,12 @@
+[package]
+name = "gor-wire"
+description = "Wire protocol between the desktop app and the 3D worker. No MuJoCo, no windowing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,263 @@
+{
+  "command_line": [
+    "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\target\\release\\g0-host.exe",
+    "--auto",
+    "6",
+    "--size",
+    "1920x1080",
+    "--bench-only",
+    "--matrix",
+    "--backend",
+    "wrapper",
+    "--tag",
+    "bench1080_wrapper"
+  ],
+  "configuration": {
+    "auto_seconds": 6.0,
+    "backend": "wrapper",
+    "fault": null,
+    "hello_timeout_s": 90.0,
+    "primary_size": [
+      1920,
+      1080
+    ],
+    "render_timeout_s": 3.0,
+    "transport": "pipe"
+  },
+  "drone_position_sent_vs_read_back": {
+    "frames_bit_identical": 622,
+    "frames_compared": 622,
+    "max_abs_difference_m": 0.0
+  },
+  "exit_code": 0,
+  "frame_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_frame_bench1080_wrapper.png",
+  "frame_rate": [
+    {
+      "duration_s": 6.0,
+      "fps_from_worker": 53.7,
+      "fps_shown": 53.5,
+      "frame_mib": 5.93,
+      "frames_from_worker": 322,
+      "frames_shown": 321,
+      "host_cpu_percent_of_one_core": 51.3,
+      "host_rgb_to_rgba_ms": {
+        "max": 3.736,
+        "mean": 2.379,
+        "min": 1.67,
+        "n": 322,
+        "p50": 2.298,
+        "p95": 3.037
+      },
+      "host_texture_set_call_ms": {
+        "max": 0.017,
+        "mean": 0.002,
+        "min": 0.001,
+        "n": 321,
+        "p50": 0.002,
+        "p95": 0.004
+      },
+      "host_texture_upload_ms_estimate": 1.424,
+      "host_ui_frame_cpu_ms_with_upload": {
+        "max": 3.228,
+        "mean": 2.08,
+        "min": 1.491,
+        "n": 321,
+        "p50": 2.012,
+        "p95": 2.736
+      },
+      "host_ui_frame_cpu_ms_without_upload": {
+        "max": 1.51,
+        "mean": 0.656,
+        "min": 0.407,
+        "n": 221,
+        "p50": 0.628,
+        "p95": 0.825
+      },
+      "roundtrip_ms": {
+        "max": 23.966,
+        "mean": 15.997,
+        "min": 13.234,
+        "n": 322,
+        "p50": 15.723,
+        "p95": 18.992
+      },
+      "size": [
+        1920,
+        1080
+      ],
+      "transfer_ms": {
+        "max": 3.351,
+        "mean": 2.256,
+        "min": 1.695,
+        "n": 322,
+        "p50": 2.22,
+        "p95": 2.703
+      },
+      "transport": "pipe",
+      "worker_cpu_percent_of_one_core": 38.8,
+      "worker_readback_includes_render": true,
+      "worker_readback_ms": {
+        "max": 21.513,
+        "mean": 13.711,
+        "min": 10.975,
+        "n": 322,
+        "p50": 13.506,
+        "p95": 16.637
+      },
+      "worker_render_ms": "not separable: MjRenderer::render() renders and reads back in one call",
+      "worker_scene_sync_ms": {
+        "max": 0.075,
+        "mean": 0.026,
+        "min": 0.013,
+        "n": 322,
+        "p50": 0.021,
+        "p95": 0.051
+      },
+      "worker_total_ms": {
+        "max": 21.537,
+        "mean": 13.741,
+        "min": 11.006,
+        "n": 322,
+        "p50": 13.533,
+        "p95": 16.673
+      }
+    },
+    {
+      "duration_s": 4.017,
+      "fps_from_worker": 58.7,
+      "fps_shown": 58.5,
+      "frame_mib": 5.93,
+      "frames_from_worker": 236,
+      "frames_shown": 235,
+      "host_cpu_percent_of_one_core": 46.3,
+      "host_rgb_to_rgba_ms": {
+        "max": 3.75,
+        "mean": 2.484,
+        "min": 1.987,
+        "n": 236,
+        "p50": 2.442,
+        "p95": 3.087
+      },
+      "host_texture_set_call_ms": {
+        "max": 0.018,
+        "mean": 0.003,
+        "min": 0.002,
+        "n": 235,
+        "p50": 0.002,
+        "p95": 0.004
+      },
+      "host_texture_upload_ms_estimate": 1.449,
+      "host_ui_frame_cpu_ms_with_upload": {
+        "max": 3.501,
+        "mean": 2.075,
+        "min": 1.579,
+        "n": 236,
+        "p50": 2.006,
+        "p95": 2.741
+      },
+      "host_ui_frame_cpu_ms_without_upload": {
+        "max": 0.941,
+        "mean": 0.626,
+        "min": 0.443,
+        "n": 126,
+        "p50": 0.617,
+        "p95": 0.787
+      },
+      "roundtrip_ms": {
+        "max": 23.07,
+        "mean": 14.581,
+        "min": 11.454,
+        "n": 236,
+        "p50": 14.026,
+        "p95": 19.541
+      },
+      "size": [
+        1920,
+        1080
+      ],
+      "transfer_ms": {
+        "max": 0.37,
+        "mean": 0.191,
+        "min": 0.105,
+        "n": 236,
+        "p50": 0.178,
+        "p95": 0.295
+      },
+      "transport": "shm",
+      "worker_cpu_percent_of_one_core": 36.9,
+      "worker_readback_includes_render": true,
+      "worker_readback_ms": {
+        "max": 22.868,
+        "mean": 14.364,
+        "min": 11.226,
+        "n": 236,
+        "p50": 13.829,
+        "p95": 19.361
+      },
+      "worker_render_ms": "not separable: MjRenderer::render() renders and reads back in one call",
+      "worker_scene_sync_ms": {
+        "max": 0.073,
+        "mean": 0.023,
+        "min": 0.013,
+        "n": 236,
+        "p50": 0.018,
+        "p95": 0.043
+      },
+      "worker_total_ms": {
+        "max": 22.9,
+        "mean": 14.39,
+        "min": 11.248,
+        "n": 236,
+        "p50": 13.855,
+        "p95": 19.377
+      }
+    }
+  ],
+  "host": {
+    "focus_lost_events": 0,
+    "native_pixels_per_point": 2.0,
+    "pixels_per_point": 2.0,
+    "ui_frames_total": 1039,
+    "wgpu_adapter": "Intel(R) Iris(R) Xe Graphics | backend Vulkan | IntegratedGpu | driver Intel Corporation Intel driver | surface format Bgra8Unorm",
+    "window_focused_at_end": true,
+    "window_inner_size_points": [
+      1180.0,
+      700.0
+    ],
+    "worker_starts": 1
+  },
+  "idle": {
+    "duration_s": 3.0136396,
+    "host_cpu_percent_of_one_core": 1.04,
+    "host_ui_frames": 0,
+    "worker_cpu_percent_of_one_core": 0.0,
+    "worker_cpu_seconds_used": 0.0,
+    "worker_frames_rendered": 0,
+    "worker_peak_working_set_mib": 676.4921875,
+    "worker_private_commit_mib": 140.640625,
+    "worker_working_set_mib": 676.0234375
+  },
+  "problems": [],
+  "window_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_window_bench1080_wrapper.png",
+  "worker": {
+    "backend": "wrapper (mujoco_rs::renderer::MjRenderer)",
+    "gl_profile": "compatibility (profile mask 0x2, context flags 0x0)",
+    "gl_renderer": "Intel(R) Iris(R) Xe Graphics",
+    "gl_vendor": "Intel",
+    "gl_version": "4.6.0 - Build 31.0.101.4255",
+    "glsl_version": "4.60 - Build 31.0.101.4255",
+    "hfield_samples": 193,
+    "mujoco_version": "3.17.0",
+    "notes": "znear=0.300m zfar=15000m; GL_MAX_RENDERBUFFER_SIZE=Some(16384) GL_MAX_SAMPLES=Some(16) GL_MAX_TEXTURE_SIZE=Some(16384); ngeom=12 nhfielddata=37249; windows: top_level_windows=2 visible=0 foreground_window_is_worker=false [class=\"Window Class\" visible=false ws_visible=false toolwindow=false appwindow=true; class=\"IME\" visible=false ws_visible=false toolwindow=false appwindow=false]",
+    "offscreen_buffer": [
+      1920,
+      1080
+    ],
+    "offscreen_msaa_samples": 4,
+    "os_process_start_ms": 61.14453125,
+    "pid": 20636,
+    "renderer_init_ms": 134.63710021972656,
+    "scene_compile_ms": 6.006800174713135,
+    "spawn_to_hello_ms": 204.4062
+  }
+}

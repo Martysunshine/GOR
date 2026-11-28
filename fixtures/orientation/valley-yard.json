@@ -1,0 +1,145 @@
+{
+  "_doc": "Orientation fixture for the Valley Yard area of the fictional Ridge Road exercise. Frame: local metres, x east, y north, z up; all lengths in millimetres; no geographic transformation. fixture_version: format version of this file. exercise_id: the exercise pack this describes. frame: the coordinate frame statement. cell_mm: terrain sample spacing; sample (i, j) sits at x_mm = i * cell_mm, y_mm = j * cell_mm. z_quantum_mm: the stored height increment (the tolerance for 'agrees within one stored height increment'); height_mm = height_q * z_quantum_mm. landmarks[]: id and name of each named landmark; sample = {i, j} the terrain sample node it sits on; x_mm and y_mm = exercise-wide position of that node; height_q = stored height in quanta (the value in the terrain chunk, not an interpolation); height_mm = height_q * z_quantum_mm. valley_yard_stop: the Valley Yard inspection stop on the road: stop_id, chainage_um along the route in micrometres, x_mm and y_mm = position on the road, ground_z_mm = interpolated terrain height there. expected_relations[]: how landmark 'a' lies relative to landmark 'b' in x (east), y (north) and stored height: 'greater' or 'less'. Mast Hill summit lies north-east of and above the yard gate; Low Ford lies south-west of and below it. mast_hill_asymmetry: walking along the terrain row through the summit, the horizontal distance from the summit to the first sample at least drop_mm below it, towards the west (steep face) and the east (gentle back slope); east_over_west_permille = 1000 * east / west. straddled_chunks[]: the two terrain chunks (cx, cy) that the Valley Yard area (stop, tower, vacant house, depot and barrier) straddles; chunk_boundary gives the shared edge: axis 'x' at position_mm. brush_example: a brush centred on the yard gate with radius_mm touches samples owned by touches_chunks, so one terrain edit there changes two chunks. entities[]: the id, kind, position (x_mm, y_mm) and chunk of the Valley Yard objects: vy-tower (utility tower, standing) and vy-vacant-house (the vacant house that the 'After storm' revision removes) among them.",
+  "fixture_version": 1,
+  "exercise_id": "ridge-road",
+  "frame": "local metres: x east, y north, z up; no geographic transformation",
+  "cell_mm": 16000,
+  "z_quantum_mm": 100,
+  "landmarks": [
+    {
+      "id": "mast-hill-summit",
+      "name": "Mast Hill summit",
+      "sample": {
+        "i": 1902,
+        "j": 1174
+      },
+      "x_mm": 30432000,
+      "y_mm": 18784000,
+      "height_q": 3533,
+      "height_mm": 353300
+    },
+    {
+      "id": "low-ford",
+      "name": "Low Ford",
+      "sample": {
+        "i": 1812,
+        "j": 1086
+      },
+      "x_mm": 28992000,
+      "y_mm": 17376000,
+      "height_q": 1315,
+      "height_mm": 131500
+    },
+    {
+      "id": "yard-gate",
+      "name": "Valley Yard gate",
+      "sample": {
+        "i": 1853,
+        "j": 1124
+      },
+      "x_mm": 29648000,
+      "y_mm": 17984000,
+      "height_q": 1633,
+      "height_mm": 163300
+    }
+  ],
+  "valley_yard_stop": {
+    "stop_id": "valley-yard",
+    "chainage_um": 41500000000,
+    "x_mm": 29647192,
+    "y_mm": 17976818,
+    "ground_z_mm": 163345
+  },
+  "expected_relations": [
+    {
+      "a": "mast-hill-summit",
+      "b": "yard-gate",
+      "x": "greater",
+      "y": "greater",
+      "height": "greater"
+    },
+    {
+      "a": "low-ford",
+      "b": "yard-gate",
+      "x": "less",
+      "y": "less",
+      "height": "less"
+    }
+  ],
+  "mast_hill_asymmetry": {
+    "drop_mm": 100000,
+    "west_distance_mm": 304000,
+    "east_distance_mm": 752000,
+    "east_over_west_permille": 2473
+  },
+  "straddled_chunks": [
+    {
+      "cx": 28,
+      "cy": 17
+    },
+    {
+      "cx": 29,
+      "cy": 17
+    }
+  ],
+  "chunk_boundary": {
+    "axis": "x",
+    "position_mm": 29696000
+  },
+  "brush_example": {
+    "centre": "yard-gate",
+    "radius_mm": 96000,
+    "touches_chunks": [
+      {
+        "cx": 28,
+        "cy": 17
+      },
+      {
+        "cx": 29,
+        "cy": 17
+      }
+    ]
+  },
+  "entities": [
+    {
+      "id": "vy-tower",
+      "kind": "utility_tower",
+      "x_mm": 29673192,
+      "y_mm": 17986818,
+      "chunk": {
+        "cx": 28,
+        "cy": 17
+      }
+    },
+    {
+      "id": "vy-vacant-house",
+      "kind": "building",
+      "x_mm": 29719192,
+      "y_mm": 17956818,
+      "chunk": {
+        "cx": 29,
+        "cy": 17
+      }
+    },
+    {
+      "id": "vy-depot",
+      "kind": "depot",
+      "x_mm": 29585192,
+      "y_mm": 18006818,
+      "chunk": {
+        "cx": 28,
+        "cy": 17
+      }
+    },
+    {
+      "id": "vy-barrier",
+      "kind": "barrier",
+      "x_mm": 29629192,
+      "y_mm": 17941818,
+      "chunk": {
+        "cx": 28,
+        "cy": 17
+      }
+    }
+  ]
+}

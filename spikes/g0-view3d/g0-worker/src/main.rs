@@ -5,7 +5,8 @@
 //! * `GOR_3D_BACKEND`  `wrapper` (default, `MjRenderer`) or `raw` (own context + `MjrContext`).
 //! * `GOR_3D_SIZE`     `WxH` the wrapper backend is built for (default `1280x800`).
 //! * `GOR_3D_MSAA`     offscreen multisamples (default 4). `GOR_3D_SHADOWS=1` enables sun shadows.
-//! * `GOR_3D_FAULT`    `abort` | `timeout` | `bad-gl` fault injection.
+//! * `GOR_3D_FAULT`    `abort` | `timeout` | `bad-gl` (right after start) or `abort-late` | `timeout-late`
+//!   (mid-session, after 40 frames) fault injection.
 //! * `GOR_3D_NO_LOGHOOK=1` leaves MuJoCo's default message handler in place (experiment).
 
 use std::fs::File;
@@ -198,7 +199,7 @@ impl Worker {
                 Ok(ack) => ack,
                 Err(message) => Response::Error { fatal: false, message },
             },
-            Request::DepthTopDown { grid, eye_height } => match self.depth_top_down(grid, eye_height) {
+            Request::DepthTopDown { grid, eye_height, near_m } => match self.depth_top_down(grid, eye_height, near_m) {
                 Ok(depth) => depth,
                 Err(message) => Response::Error { fatal: false, message },
             },
@@ -311,14 +312,14 @@ impl Worker {
         })
     }
 
-    fn depth_top_down(&mut self, grid: u32, eye_height: f64) -> Result<Response, String> {
+    fn depth_top_down(&mut self, grid: u32, eye_height: f64, near_m: f64) -> Result<Response, String> {
         if grid == 0 || grid > 512 {
             return Err(format!("depth grid {grid} out of range 1..=512"));
         }
         // azimuth 90 + elevation -90: looking straight down with north at the top of the image.
         let camera = Camera { lookat: [0.0, 0.0, 0.0], distance: eye_height, azimuth: 90.0, elevation: -90.0 };
         let t = Instant::now();
-        let (depth, (w, h), cam) = self.backend.render_depth(&mut self.data, &camera)?;
+        let (depth, (w, h), cam) = self.backend.render_depth(&mut self.data, &camera, (near_m > 0.0).then_some(near_m as f32))?;
         let render_ms = ms(t);
 
         let (w, h) = (w as usize, h as usize);
@@ -485,6 +486,9 @@ fn main() -> ExitCode {
     }));
 
     let mut answered_hello = false;
+    // `*-late` faults strike mid-session, after this many Render requests: the realistic crash.
+    const LATE_AFTER_RENDERS: u32 = 40;
+    let mut renders = 0u32;
     loop {
         let request = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(request) => request,
@@ -494,7 +498,15 @@ fn main() -> ExitCode {
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        if fault == "timeout" && answered_hello {
+        if matches!(request, Request::Render { .. }) {
+            renders += 1;
+            if fault == "abort-late" && renders > LATE_AFTER_RENDERS {
+                eprintln!("worker: GOR_3D_FAULT=abort-late, calling std::process::abort() mid-session");
+                let _ = std::io::stderr().flush();
+                std::process::abort();
+            }
+        }
+        if (fault == "timeout" && answered_hello) || (fault == "timeout-late" && renders > LATE_AFTER_RENDERS) {
             eprintln!("worker: GOR_3D_FAULT=timeout, no longer answering");
             loop {
                 std::thread::sleep(Duration::from_secs(3600));

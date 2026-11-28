@@ -192,7 +192,7 @@ fn edit_rebuild_depth_and_heights() {
             assert!((probe(&mut client) - z0).abs() < 0.2);
         }
 
-        match client.call(&Request::DepthTopDown { grid: 32, eye_height: 4500.0 }) {
+        match client.call(&Request::DepthTopDown { grid: 32, eye_height: 4500.0, near_m: 0.0 }) {
             Response::Depth { render_ms, eye, grid, samples } => {
                 let valid: Vec<_> =
                     samples.iter().filter(|s| s.z.is_finite() && s.x.abs() < 1500.0 && s.y.abs() < 1500.0).collect();

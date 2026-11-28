@@ -158,8 +158,10 @@ impl Reason {
     }
 }
 
-/// One domain event.
+/// One domain event. Unknown fields are rejected on parse, so a log written
+/// by a newer build cannot silently lose data in an older one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Event {
     /// Position in the run's event log, starting at 0, strictly increasing.
     pub seq: u64,
@@ -317,15 +319,25 @@ pub fn digest_events(events: &[Event]) -> String {
 }
 
 /// Parse `events.jsonl`. Blank lines are ignored; a bad line is reported with
-/// its 1-based line number.
+/// its 1-based line number. Unknown fields are rejected, and `seq` must start
+/// at 0 and increase by exactly 1 per event (as [`EventLog`] writes it); the
+/// first event that breaks that is reported with its line number.
 pub fn parse_jsonl(bytes: &[u8]) -> Result<Vec<Event>, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| format!("event log is not UTF-8: {e}"))?;
-    let mut out = Vec::new();
+    let mut out: Vec<Event> = Vec::new();
     for (i, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
         let e: Event = serde_json::from_str(line).map_err(|e| format!("event log line {}: {e}", i + 1))?;
+        let expected = out.len() as u64;
+        if e.seq != expected {
+            return Err(format!(
+                "event log line {}: seq is {} but must be {expected} (sequence starts at 0 and increases by 1)",
+                i + 1,
+                e.seq
+            ));
+        }
         out.push(e);
     }
     Ok(out)
@@ -410,6 +422,33 @@ mod tests {
         bad.extend_from_slice(b"{not json}\n");
         let err = parse_jsonl(&bad).unwrap_err();
         assert!(err.contains("line 6"), "{err}");
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected_with_the_line_number() {
+        let good = r#"{"entity":"run","kind":"run.started","reason":"none","seq":0,"tick":0}"#;
+        assert_eq!(parse_jsonl(good.as_bytes()).unwrap().len(), 1);
+        let extra = r#"{"entity":"run","kind":"run.finished","reason":"none","seq":1,"tick":0,"bogus":1}"#;
+        let bad = [good, extra, ""].join("\n");
+        let err = parse_jsonl(bad.as_bytes()).unwrap_err();
+        assert!(err.contains("line 2") && err.contains("bogus"), "{err}");
+    }
+
+    #[test]
+    fn sequence_numbers_must_start_at_zero_and_be_contiguous() {
+        let line = |seq: u64| format!(r#"{{"entity":"run","kind":"run.started","reason":"none","seq":{seq},"tick":0}}"#);
+        let join = |seqs: &[u64]| seqs.iter().map(|s| line(*s)).collect::<Vec<_>>().join("\n");
+        assert_eq!(parse_jsonl(join(&[0, 1, 2]).as_bytes()).unwrap().len(), 3);
+        // Blank lines do not consume a sequence number.
+        let spaced = [line(0), String::new(), line(1), String::new()].join("\n");
+        assert_eq!(parse_jsonl(spaced.as_bytes()).unwrap().len(), 2);
+        for (seqs, bad_line) in [(&[7, 3][..], 1), (&[1][..], 1), (&[0, 2][..], 2), (&[0, 1, 1][..], 3), (&[0, 0][..], 2)] {
+            let err = parse_jsonl(join(seqs).as_bytes()).unwrap_err();
+            assert!(err.contains(&format!("line {bad_line}")) && err.contains("seq"), "{seqs:?}: {err}");
+        }
+        // What EventLog writes always parses back.
+        let log = sample_log();
+        assert_eq!(parse_jsonl(&log.to_jsonl()).unwrap(), log.events());
     }
 
     #[test]

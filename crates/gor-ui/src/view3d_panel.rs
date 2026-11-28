@@ -69,7 +69,7 @@ pub struct View3dPanelState {
 /// (current tick M)"` otherwise (e.g. after a reset or an edit).
 pub fn consistency_line(frame: &Scene3dFrame, snapshot: &WorldSnapshot, snapshot_digest: &str) -> String {
     if frame.snapshot_digest == snapshot_digest {
-        format!("3D frame: tick {} \u{b7} snapshot \u{2714} matches", frame.tick)
+        format!("3D frame: tick {} \u{b7} snapshot \u{2713} matches", frame.tick)
     } else if frame.tick < snapshot.tick {
         format!("3D frame: tick {} \u{b7} behind (current tick {})", frame.tick, snapshot.tick)
     } else {
@@ -93,6 +93,10 @@ pub fn view3d_panel(
     view: &mut ViewState,
 ) -> Vec<UiAction> {
     let mut actions = Vec::new();
+    // egui 0.37 panels shrink to their contents on the next frame. A status line
+    // is narrow, so claim the whole width: otherwise a split view would collapse
+    // to its minimum width as soon as the first frame has been drawn.
+    ui.set_min_width(ui.available_width());
     match &state.status {
         View3dStatus::Unavailable { reason, remedy } => {
             view.view3d_rect = None;
@@ -195,7 +199,7 @@ mod tests {
     fn harness(panel: View3dPanelState) -> Harness<'static, State> {
         let world = fixture_world();
         let snapshot = fixture_snapshot(&world);
-        Harness::builder().with_size(egui::vec2(640.0, 480.0)).build_ui_state(
+        Harness::builder().with_size(egui::vec2(640.0, 480.0)).with_context_setup(crate::theme::apply).build_ui_state(
             |ui, s: &mut State| {
                 let digest = s.snapshot.digest();
                 let a = view3d_panel(ui, &s.panel, &s.snapshot, &digest, &mut s.view);
@@ -242,7 +246,7 @@ mod tests {
         let world = fixture_world();
         let snap = fixture_snapshot(&world);
         let h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(frame_for(&snap)) });
-        h.get_by_label("3D frame: tick 1 \u{b7} snapshot \u{2714} matches");
+        h.get_by_label("3D frame: tick 1 \u{b7} snapshot \u{2713} matches");
         assert!(h.state().view.view3d_rect.is_some());
     }
 

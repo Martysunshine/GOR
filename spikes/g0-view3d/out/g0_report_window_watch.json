@@ -1,0 +1,1297 @@
+{
+  "command_line": [
+    "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\target\\release\\g0-host.exe",
+    "--auto",
+    "2",
+    "--backend",
+    "raw",
+    "--idle",
+    "0",
+    "--tag",
+    "window_watch"
+  ],
+  "configuration": {
+    "auto_seconds": 2.0,
+    "backend": "raw",
+    "fault": null,
+    "hello_timeout_s": 90.0,
+    "primary_size": [
+      1280,
+      800
+    ],
+    "render_timeout_s": 3.0,
+    "transport": "pipe"
+  },
+  "drone_position_sent_vs_read_back": {
+    "frames_bit_identical": 91,
+    "frames_compared": 91,
+    "max_abs_difference_m": 0.0
+  },
+  "exit_code": 0,
+  "frame_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_frame_window_watch.png",
+  "frame_rate": [
+    {
+      "duration_s": 2.005,
+      "fps_from_worker": 33.4,
+      "fps_shown": 33.4,
+      "frame_mib": 2.93,
+      "frames_from_worker": 67,
+      "frames_shown": 67,
+      "host_cpu_percent_of_one_core": 50.7,
+      "host_rgb_to_rgba_ms": {
+        "max": 4.5,
+        "mean": 2.9,
+        "min": 2.134,
+        "n": 67,
+        "p50": 2.753,
+        "p95": 3.849
+      },
+      "host_texture_set_call_ms": {
+        "max": 0.022,
+        "mean": 0.004,
+        "min": 0.003,
+        "n": 67,
+        "p50": 0.003,
+        "p95": 0.005
+      },
+      "host_texture_upload_ms_estimate": 1.746,
+      "host_ui_frame_cpu_ms_with_upload": {
+        "max": 5.991,
+        "mean": 3.111,
+        "min": 1.999,
+        "n": 66,
+        "p50": 3.078,
+        "p95": 4.15
+      },
+      "host_ui_frame_cpu_ms_without_upload": {
+        "max": 2.92,
+        "mean": 1.365,
+        "min": 0.802,
+        "n": 83,
+        "p50": 1.326,
+        "p95": 2.044
+      },
+      "roundtrip_ms": {
+        "max": 35.717,
+        "mean": 26.975,
+        "min": 20.201,
+        "n": 67,
+        "p50": 27.357,
+        "p95": 30.733
+      },
+      "size": [
+        1280,
+        800
+      ],
+      "transfer_ms": {
+        "max": 3.052,
+        "mean": 2.388,
+        "min": 1.578,
+        "n": 67,
+        "p50": 2.428,
+        "p95": 2.914
+      },
+      "transport": "pipe",
+      "worker_cpu_percent_of_one_core": 54.6,
+      "worker_readback_includes_render": false,
+      "worker_readback_ms": {
+        "max": 13.439,
+        "mean": 8.064,
+        "min": 6.136,
+        "n": 67,
+        "p50": 7.421,
+        "p95": 11.178
+      },
+      "worker_render_ms": {
+        "max": 21.994,
+        "mean": 16.488,
+        "min": 10.658,
+        "n": 67,
+        "p50": 16.479,
+        "p95": 20.978
+      },
+      "worker_scene_sync_ms": {
+        "max": 0.056,
+        "mean": 0.029,
+        "min": 0.02,
+        "n": 67,
+        "p50": 0.029,
+        "p95": 0.033
+      },
+      "worker_total_ms": {
+        "max": 33.234,
+        "mean": 24.587,
+        "min": 18.242,
+        "n": 67,
+        "p50": 24.951,
+        "p95": 28.163
+      }
+    }
+  ],
+  "hfield_edit": {
+    "after_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_edit_after_window_watch.png",
+    "before_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_edit_before_window_watch.png",
+    "delta_m": 40.0,
+    "edit_request_roundtrip_ms": 14.109,
+    "edit_sent_to_new_frame_received_ms": 40.5818,
+    "height_after_m": 32.99325704574585,
+    "height_before_m": -7.006746530532837,
+    "next_frame_worker_ms": 21.572399139404297,
+    "patch_samples": [
+      40,
+      40
+    ],
+    "pixels_changed": 109268,
+    "reupload_hfield_ms": {
+      "max": 25.327,
+      "mean": 16.431,
+      "min": 12.424,
+      "n": 11,
+      "p50": 15.939,
+      "p95": 25.327
+    },
+    "write_samples_ms": {
+      "max": 0.01,
+      "mean": 0.009,
+      "min": 0.007,
+      "n": 11,
+      "p50": 0.009,
+      "p95": 0.01
+    }
+  },
+  "host": {
+    "focus_lost_events": 1,
+    "focus_lost_to": [
+      {
+        "is_a_worker": false,
+        "pid": 13292,
+        "window": "class 'Chrome_WidgetWin_1' title 'Game of Robots Bullet Pr… - gor - Visual Studio Code'"
+      }
+    ],
+    "native_pixels_per_point": 2.0,
+    "pixels_per_point": 2.0,
+    "ui_frames_total": 365,
+    "wgpu_adapter": "Intel(R) Iris(R) Xe Graphics | backend Vulkan | IntegratedGpu | driver Intel Corporation Intel driver | surface format Bgra8Unorm",
+    "window_focused_at_end": false,
+    "window_inner_size_points": [
+      1180.0,
+      700.0
+    ],
+    "worker_pids_started": [
+      27324
+    ],
+    "worker_starts": 1
+  },
+  "picking": {
+    "direct_protocol_picks": [
+      {
+        "hit": {
+          "body": "drone",
+          "body_id": 3,
+          "geom": "drone_hub",
+          "geom_id": 3,
+          "point": [
+            189.86,
+            -134.05095493001608,
+            15.871506792869834
+          ]
+        },
+        "norm_top_left": [
+          0.5,
+          0.5
+        ],
+        "target": "image centre"
+      },
+      {
+        "hit": {
+          "body": "world",
+          "body_id": 0,
+          "geom": "terrain",
+          "geom_id": 0,
+          "point": [
+            186.85424196209638,
+            -118.02007850051814,
+            4.746820499556051
+          ]
+        },
+        "norm_top_left": [
+          0.02,
+          0.98
+        ],
+        "target": "bottom-left corner"
+      },
+      {
+        "hit": {
+          "body": null,
+          "geom": null
+        },
+        "norm_top_left": [
+          0.98,
+          0.02
+        ],
+        "target": "top-right corner"
+      },
+      {
+        "hit": {
+          "body": "building",
+          "body_id": 1,
+          "geom": "building_geom",
+          "geom_id": 1,
+          "point": [
+            203.0,
+            -143.53079663966525,
+            9.653870465460262
+          ]
+        },
+        "norm_top_left": [
+          0.8342556948656981,
+          0.6456172804875847
+        ],
+        "target": "building (host-projected centre)"
+      }
+    ],
+    "frame_size": [
+      1280,
+      800
+    ],
+    "max_world_point_difference_between_scales_m": 2.1690678977392963e-6,
+    "native_pixels_per_point": 2.0,
+    "pose": {
+      "azimuth": 20.0,
+      "distance": 20.0,
+      "drone": [
+        190.0,
+        -134.0,
+        15.831588902935943
+      ],
+      "elevation": -15.0,
+      "lookat": [
+        190.0,
+        -134.0,
+        15.831588902935943
+      ]
+    },
+    "same_object_at_every_scale": true,
+    "ui_click_picks": [
+      {
+        "picks": [
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.0,
+              0.0
+            ],
+            "error": null,
+            "hit": {
+              "body": "drone",
+              "body_id": 3,
+              "geom": "drone_hub",
+              "geom_id": 3,
+              "point": [
+                189.86,
+                -134.05095493001608,
+                15.871506792869834
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              70.625,
+              2352.0,
+              1329.375
+            ],
+            "norm_from_egui_click": [
+              0.5,
+              0.5
+            ],
+            "norm_requested": [
+              0.5,
+              0.5
+            ],
+            "pixels_per_point": 1.0,
+            "target": "image centre"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              5.72204590376657e-7,
+              0.00006294250489702335
+            ],
+            "error": null,
+            "hit": {
+              "body": "world",
+              "body_id": 0,
+              "geom": "terrain",
+              "geom_id": 0,
+              "point": [
+                186.8542402034557,
+                -118.0200806680381,
+                4.746820372696124
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              70.625,
+              2352.0,
+              1329.375
+            ],
+            "norm_from_egui_click": [
+              0.019999999552965164,
+              0.9800000786781311
+            ],
+            "norm_requested": [
+              0.02,
+              0.98
+            ],
+            "pixels_per_point": 1.0,
+            "target": "bottom-left corner"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.00010070800783523737,
+              2.6226043697841206e-6
+            ],
+            "error": null,
+            "hit": {
+              "body": null,
+              "geom": null
+            },
+            "image_rect_points": [
+              338.0,
+              70.625,
+              2352.0,
+              1329.375
+            ],
+            "norm_from_egui_click": [
+              0.9800000786781311,
+              0.020000003278255463
+            ],
+            "norm_requested": [
+              0.98,
+              0.02
+            ],
+            "pixels_per_point": 1.0,
+            "target": "top-right corner"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              6.109689820732456e-7,
+              0.000020595894145714055
+            ],
+            "error": null,
+            "hit": {
+              "body": "building",
+              "body_id": 1,
+              "geom": "building_geom",
+              "geom_id": 1,
+              "point": [
+                203.0,
+                -143.53079672887085,
+                9.653869787477436
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              70.625,
+              2352.0,
+              1329.375
+            ],
+            "norm_from_egui_click": [
+              0.8342556953430176,
+              0.6456173062324524
+            ],
+            "norm_requested": [
+              0.8342556948656981,
+              0.6456172804875847
+            ],
+            "pixels_per_point": 1.0,
+            "target": "building (host-projected centre)"
+          }
+        ],
+        "pixels_per_point": 1.0
+      },
+      {
+        "picks": [
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.0,
+              0.0
+            ],
+            "error": null,
+            "hit": {
+              "body": "drone",
+              "body_id": 3,
+              "geom": "drone_hub",
+              "geom_id": 3,
+              "point": [
+                189.86,
+                -134.05095493001608,
+                15.871506792869834
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              89.375,
+              1172.0,
+              610.625
+            ],
+            "norm_from_egui_click": [
+              0.5,
+              0.5
+            ],
+            "norm_requested": [
+              0.5,
+              0.5
+            ],
+            "pixels_per_point": 2.0,
+            "target": "image centre"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.000010108947754439157,
+              0.000015258789076710855
+            ],
+            "error": null,
+            "hit": {
+              "body": "world",
+              "body_id": 0,
+              "geom": "terrain",
+              "geom_id": 0,
+              "point": [
+                186.85424144367119,
+                -118.02007878476476,
+                4.746820471807947
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              89.375,
+              1172.0,
+              610.625
+            ],
+            "norm_from_egui_click": [
+              0.019999992102384567,
+              0.9800000190734863
+            ],
+            "norm_requested": [
+              0.02,
+              0.98
+            ],
+            "pixels_per_point": 2.0,
+            "target": "bottom-left corner"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.00010070800783523737,
+              4.112720489168886e-6
+            ],
+            "error": null,
+            "hit": {
+              "body": null,
+              "geom": null
+            },
+            "image_rect_points": [
+              338.0,
+              89.375,
+              1172.0,
+              610.625
+            ],
+            "norm_from_egui_click": [
+              0.9800000786781311,
+              0.020000005140900612
+            ],
+            "norm_requested": [
+              0.98,
+              0.02
+            ],
+            "pixels_per_point": 2.0,
+            "target": "top-right corner"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.00007690491429457325,
+              0.000020595894145714055
+            ],
+            "error": null,
+            "hit": {
+              "body": "building",
+              "body_id": 1,
+              "geom": "building_geom",
+              "geom_id": 1,
+              "point": [
+                203.0,
+                -143.53079889793867,
+                9.65387008538252
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              89.375,
+              1172.0,
+              610.625
+            ],
+            "norm_from_egui_click": [
+              0.8342557549476624,
+              0.6456173062324524
+            ],
+            "norm_requested": [
+              0.8342556948656981,
+              0.6456172804875847
+            ],
+            "pixels_per_point": 2.0,
+            "target": "building (host-projected centre)"
+          }
+        ],
+        "pixels_per_point": 2.0
+      },
+      {
+        "picks": [
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.0,
+              0.0
+            ],
+            "error": null,
+            "hit": {
+              "body": "drone",
+              "body_id": 3,
+              "geom": "drone_hub",
+              "geom_id": 3,
+              "point": [
+                189.86,
+                -134.05095493001608,
+                15.871506792869834
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              83.126953125,
+              1565.34375,
+              850.216796875
+            ],
+            "norm_from_egui_click": [
+              0.5,
+              0.5
+            ],
+            "norm_requested": [
+              0.5,
+              0.5
+            ],
+            "pixels_per_point": 1.5,
+            "target": "image centre"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              5.72204590376657e-7,
+              0.000015258789076710855
+            ],
+            "error": null,
+            "hit": {
+              "body": "world",
+              "body_id": 0,
+              "geom": "terrain",
+              "geom_id": 0,
+              "point": [
+                186.85424153175538,
+                -118.02007901549004,
+                4.746820468932814
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              83.126953125,
+              1565.34375,
+              850.216796875
+            ],
+            "norm_from_egui_click": [
+              0.019999999552965164,
+              0.9800000190734863
+            ],
+            "norm_requested": [
+              0.02,
+              0.98
+            ],
+            "pixels_per_point": 1.5,
+            "target": "bottom-left corner"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.000024414062522737368,
+              3.5762786898541066e-7
+            ],
+            "error": null,
+            "hit": {
+              "body": null,
+              "geom": null
+            },
+            "image_rect_points": [
+              338.0,
+              83.126953125,
+              1565.34375,
+              850.216796875
+            ],
+            "norm_from_egui_click": [
+              0.9800000190734863,
+              0.019999999552965164
+            ],
+            "norm_requested": [
+              0.98,
+              0.02
+            ],
+            "pixels_per_point": 1.5,
+            "target": "top-right corner"
+          },
+          {
+            "as_expected": true,
+            "click_error_frame_px": [
+              0.00007568297633042675,
+              0.000020595894145714055
+            ],
+            "error": null,
+            "hit": {
+              "body": "building",
+              "body_id": 1,
+              "geom": "building_geom",
+              "geom_id": 1,
+              "point": [
+                203.0,
+                -143.53079455980296,
+                9.653869489572333
+              ]
+            },
+            "image_rect_points": [
+              338.0,
+              83.126953125,
+              1565.34375,
+              850.216796875
+            ],
+            "norm_from_egui_click": [
+              0.8342556357383728,
+              0.6456173062324524
+            ],
+            "norm_requested": [
+              0.8342556948656981,
+              0.6456172804875847
+            ],
+            "pixels_per_point": 1.5,
+            "target": "building (host-projected centre)"
+          }
+        ],
+        "pixels_per_point": 1.5
+      }
+    ]
+  },
+  "problems": [],
+  "resize": [
+    {
+      "centre_pick": "drone",
+      "error": null,
+      "first_frame_worker_ms": 18.83820152282715,
+      "next_frame_worker_ms": 18.02480125427246,
+      "ok": true,
+      "size": [
+        640,
+        400
+      ],
+      "size_change_to_first_frame_ms": 54.0522,
+      "spawn_to_hello_ms": null,
+      "worker_restarted": false
+    },
+    {
+      "centre_pick": "drone",
+      "error": null,
+      "first_frame_worker_ms": 32.297698974609375,
+      "next_frame_worker_ms": 25.841899871826172,
+      "ok": true,
+      "size": [
+        1001,
+        701
+      ],
+      "size_change_to_first_frame_ms": 68.61630000000001,
+      "spawn_to_hello_ms": null,
+      "worker_restarted": false
+    },
+    {
+      "centre_pick": "drone",
+      "error": null,
+      "first_frame_worker_ms": 35.549400329589844,
+      "next_frame_worker_ms": 35.34749984741211,
+      "ok": true,
+      "size": [
+        1920,
+        1080
+      ],
+      "size_change_to_first_frame_ms": 82.1412,
+      "spawn_to_hello_ms": null,
+      "worker_restarted": false
+    },
+    {
+      "centre_pick": "drone",
+      "error": null,
+      "first_frame_worker_ms": 163.44000244140625,
+      "next_frame_worker_ms": 127.17780303955078,
+      "ok": true,
+      "size": [
+        2560,
+        1440
+      ],
+      "size_change_to_first_frame_ms": 238.096,
+      "spawn_to_hello_ms": null,
+      "worker_restarted": false
+    },
+    {
+      "centre_pick": "drone",
+      "error": null,
+      "first_frame_worker_ms": 26.04949951171875,
+      "next_frame_worker_ms": 28.355899810791016,
+      "ok": true,
+      "size": [
+        1280,
+        800
+      ],
+      "size_change_to_first_frame_ms": 66.001,
+      "spawn_to_hello_ms": null,
+      "worker_restarted": false
+    }
+  ],
+  "scene_rebuild": [
+    {
+      "compile_xml_ms": {
+        "max": 35.661,
+        "mean": 19.949,
+        "min": 11.225,
+        "n": 4,
+        "p50": 18.608,
+        "p95": 35.661
+      },
+      "edit_40x40_reupload_ms": {
+        "max": 8.367,
+        "mean": 5.973,
+        "min": 4.142,
+        "n": 6,
+        "p50": 6.641,
+        "p95": 8.367
+      },
+      "fill_hfield_ms": {
+        "max": 1.619,
+        "mean": 1.58,
+        "min": 1.499,
+        "n": 4,
+        "p50": 1.617,
+        "p95": 1.619
+      },
+      "first_frame_after_ms": {
+        "max": 26.399,
+        "mean": 19.931,
+        "min": 16.21,
+        "n": 4,
+        "p50": 19.53,
+        "p95": 26.399
+      },
+      "gpu_upload_ms": {
+        "max": 81.165,
+        "mean": 75.539,
+        "min": 67.122,
+        "n": 4,
+        "p50": 79.692,
+        "p95": 81.165
+      },
+      "hfield_samples": [
+        129,
+        129
+      ],
+      "make_data_ms": {
+        "max": 0.101,
+        "mean": 0.089,
+        "min": 0.068,
+        "n": 4,
+        "p50": 0.097,
+        "p95": 0.101
+      },
+      "request_roundtrip_ms": {
+        "max": 123.907,
+        "mean": 100.09,
+        "min": 82.313,
+        "n": 4,
+        "p50": 102.268,
+        "p95": 123.907
+      },
+      "same_layout_rebuild": "RebuildAck { samples: 129, compile_ms: 9.493, fill_ms: 1.7146, data_ms: 0.1207, upload_ms: 95.6594 }",
+      "same_layout_roundtrip_ms": 108.519
+    },
+    {
+      "compile_xml_ms": {
+        "max": 23.302,
+        "mean": 15.424,
+        "min": 11.326,
+        "n": 4,
+        "p50": 15.14,
+        "p95": 23.302
+      },
+      "edit_40x40_reupload_ms": {
+        "max": 19.366,
+        "mean": 15.518,
+        "min": 11.391,
+        "n": 6,
+        "p50": 16.919,
+        "p95": 19.366
+      },
+      "fill_hfield_ms": {
+        "max": 4.267,
+        "mean": 3.877,
+        "min": 3.549,
+        "n": 4,
+        "p50": 3.975,
+        "p95": 4.267
+      },
+      "first_frame_after_ms": {
+        "max": 40.893,
+        "mean": 29.463,
+        "min": 22.75,
+        "n": 4,
+        "p50": 28.007,
+        "p95": 40.893
+      },
+      "gpu_upload_ms": {
+        "max": 93.515,
+        "mean": 80.718,
+        "min": 67.659,
+        "n": 4,
+        "p50": 86.57,
+        "p95": 93.515
+      },
+      "hfield_samples": [
+        193,
+        193
+      ],
+      "make_data_ms": {
+        "max": 0.118,
+        "mean": 0.105,
+        "min": 0.09,
+        "n": 4,
+        "p50": 0.115,
+        "p95": 0.118
+      },
+      "request_roundtrip_ms": {
+        "max": 110.082,
+        "mean": 101.03,
+        "min": 84.586,
+        "n": 4,
+        "p50": 106.509,
+        "p95": 110.082
+      },
+      "same_layout_rebuild": "RebuildAck { samples: 193, compile_ms: 10.234699, fill_ms: 4.5483003, data_ms: 0.1889, upload_ms: 73.388 }",
+      "same_layout_roundtrip_ms": 89.1439
+    },
+    {
+      "compile_xml_ms": {
+        "max": 17.762,
+        "mean": 15.102,
+        "min": 10.811,
+        "n": 4,
+        "p50": 16.215,
+        "p95": 17.762
+      },
+      "edit_40x40_reupload_ms": {
+        "max": 43.737,
+        "mean": 33.882,
+        "min": 24.337,
+        "n": 6,
+        "p50": 36.756,
+        "p95": 43.737
+      },
+      "fill_hfield_ms": {
+        "max": 13.894,
+        "mean": 9.731,
+        "min": 6.007,
+        "n": 4,
+        "p50": 12.619,
+        "p95": 13.894
+      },
+      "first_frame_after_ms": {
+        "max": 45.447,
+        "mean": 34.367,
+        "min": 25.176,
+        "n": 4,
+        "p50": 33.879,
+        "p95": 45.447
+      },
+      "gpu_upload_ms": {
+        "max": 99.527,
+        "mean": 78.515,
+        "min": 67.768,
+        "n": 4,
+        "p50": 75.089,
+        "p95": 99.527
+      },
+      "hfield_samples": [
+        257,
+        257
+      ],
+      "make_data_ms": {
+        "max": 0.128,
+        "mean": 0.116,
+        "min": 0.11,
+        "n": 4,
+        "p50": 0.113,
+        "p95": 0.128
+      },
+      "request_roundtrip_ms": {
+        "max": 129.786,
+        "mean": 104.196,
+        "min": 91.051,
+        "n": 4,
+        "p50": 102.855,
+        "p95": 129.786
+      },
+      "same_layout_rebuild": "RebuildAck { samples: 257, compile_ms: 15.1601, fill_ms: 6.4113, data_ms: 0.1109, upload_ms: 72.5849 }",
+      "same_layout_roundtrip_ms": 95.4336
+    },
+    {
+      "compile_xml_ms": {
+        "max": 22.409,
+        "mean": 20.58,
+        "min": 18.75,
+        "n": 2,
+        "p50": 22.409,
+        "p95": 22.409
+      },
+      "edit_40x40_reupload_ms": {
+        "max": 120.097,
+        "mean": 107.755,
+        "min": 100.328,
+        "n": 6,
+        "p50": 107.183,
+        "p95": 120.097
+      },
+      "fill_hfield_ms": {
+        "max": 36.513,
+        "mean": 35.065,
+        "min": 33.617,
+        "n": 2,
+        "p50": 36.513,
+        "p95": 36.513
+      },
+      "first_frame_after_ms": {
+        "max": 145.728,
+        "mean": 123.849,
+        "min": 101.969,
+        "n": 2,
+        "p50": 145.728,
+        "p95": 145.728
+      },
+      "gpu_upload_ms": {
+        "max": 163.347,
+        "mean": 158.436,
+        "min": 153.526,
+        "n": 2,
+        "p50": 163.347,
+        "p95": 163.347
+      },
+      "hfield_samples": [
+        513,
+        513
+      ],
+      "make_data_ms": {
+        "max": 0.168,
+        "mean": 0.163,
+        "min": 0.159,
+        "n": 2,
+        "p50": 0.168,
+        "p95": 0.168
+      },
+      "request_roundtrip_ms": {
+        "max": 220.441,
+        "mean": 215.172,
+        "min": 209.903,
+        "n": 2,
+        "p50": 220.441,
+        "p95": 220.441
+      },
+      "same_layout_rebuild": "RebuildAck { samples: 513, compile_ms: 15.056701, fill_ms: 29.884201, data_ms: 0.106, upload_ms: 132.5229 }",
+      "same_layout_roundtrip_ms": 178.51069999999999
+    },
+    {
+      "compile_xml_ms": {
+        "max": 36.086,
+        "mean": 35.729,
+        "min": 35.373,
+        "n": 2,
+        "p50": 36.086,
+        "p95": 36.086
+      },
+      "edit_40x40_reupload_ms": {
+        "max": 581.814,
+        "mean": 427.725,
+        "min": 338.781,
+        "n": 6,
+        "p50": 458.612,
+        "p95": 581.814
+      },
+      "fill_hfield_ms": {
+        "max": 131.219,
+        "mean": 126.113,
+        "min": 121.008,
+        "n": 2,
+        "p50": 131.219,
+        "p95": 131.219
+      },
+      "first_frame_after_ms": {
+        "max": 344.196,
+        "mean": 297.285,
+        "min": 250.374,
+        "n": 2,
+        "p50": 344.196,
+        "p95": 344.196
+      },
+      "gpu_upload_ms": {
+        "max": 521.786,
+        "mean": 465.497,
+        "min": 409.208,
+        "n": 2,
+        "p50": 521.786,
+        "p95": 521.786
+      },
+      "hfield_samples": [
+        1025,
+        1025
+      ],
+      "make_data_ms": {
+        "max": 0.161,
+        "mean": 0.133,
+        "min": 0.105,
+        "n": 2,
+        "p50": 0.161,
+        "p95": 0.161
+      },
+      "request_roundtrip_ms": {
+        "max": 679.546,
+        "mean": 628.066,
+        "min": 576.586,
+        "n": 2,
+        "p50": 679.546,
+        "p95": 679.546
+      },
+      "same_layout_rebuild": "RebuildAck { samples: 1025, compile_ms: 36.7406, fill_ms: 130.21059, data_ms: 0.1376, upload_ms: 620.3241 }",
+      "same_layout_roundtrip_ms": 789.019
+    }
+  ],
+  "second_renderer_in_same_process": "second renderer (MjRenderer): Err(event loop failed to initialize: EventLoopError(RecreationAttempt)); own context made current again: true",
+  "terrain_heights": {
+    "max_node_error_vs_f32_stored_value_m": 0.0,
+    "max_node_error_vs_f64_generator_m": 8.840791736020037e-6,
+    "probes": [
+      {
+        "generator_as_stored_f32_m": 113.02506923675537,
+        "generator_f64_m": 113.02506039596364,
+        "mj_rayHfield_m": 113.02506923675537,
+        "mj_ray_geom": "terrain",
+        "mj_ray_m": 113.02506923675537,
+        "point": "hill peak (node 144,144)",
+        "rayHfield_minus_generator_m": 8.840791736020037e-6,
+        "triangle_split_nw_se_m": 113.02506923675537,
+        "triangle_split_sw_ne_m": 113.02506923675537,
+        "x": 768.0,
+        "y": 768.0
+      },
+      {
+        "generator_as_stored_f32_m": -33.025062084198,
+        "generator_f64_m": -33.025060568346845,
+        "mj_rayHfield_m": -33.025062084198,
+        "mj_ray_geom": "terrain",
+        "mj_ray_m": -33.025062084198,
+        "point": "valley floor (node 48,48)",
+        "rayHfield_minus_generator_m": -1.515851153044423e-6,
+        "triangle_split_nw_se_m": -33.025062084198,
+        "triangle_split_sw_ne_m": -33.025062084198,
+        "x": -768.0,
+        "y": -768.0
+      },
+      {
+        "generator_as_stored_f32_m": 0.24951696395874023,
+        "generator_f64_m": 0.24951265653829768,
+        "mj_rayHfield_m": 0.24951696395874023,
+        "mj_ray_geom": "terrain",
+        "mj_ray_m": 0.24951696395874023,
+        "point": "node (10,20)",
+        "rayHfield_minus_generator_m": 4.3074204425508356e-6,
+        "triangle_split_nw_se_m": 0.24951696395874023,
+        "triangle_split_sw_ne_m": 0.24951696395874023,
+        "x": -1216.0,
+        "y": -1376.0
+      },
+      {
+        "generator_as_stored_f32_m": 2.155482769012451,
+        "generator_f64_m": 2.155487650274919,
+        "mj_rayHfield_m": 2.155482769012451,
+        "mj_ray_geom": "terrain",
+        "mj_ray_m": 2.155482769012451,
+        "point": "node (191,3)",
+        "rayHfield_minus_generator_m": -4.881262468003911e-6,
+        "triangle_split_nw_se_m": 2.155482769012451,
+        "triangle_split_sw_ne_m": 2.155482769012451,
+        "x": -1488.0,
+        "y": 1520.0
+      },
+      {
+        "generator_as_stored_f32_m": -0.8170962333679199,
+        "generator_f64_m": -0.8170972857965441,
+        "mj_rayHfield_m": -0.8170962333679199,
+        "mj_ray_geom": "terrain",
+        "mj_ray_m": -0.8170962333679199,
+        "point": "node (5,186)",
+        "rayHfield_minus_generator_m": 1.052428624137569e-6,
+        "triangle_split_nw_se_m": -0.8170962333679199,
+        "triangle_split_sw_ne_m": -0.8170962333679199,
+        "x": 1440.0,
+        "y": -1456.0
+      },
+      {
+        "generator_as_stored_f32_m": 16.946935653686523,
+        "generator_f64_m": 16.946932102749958,
+        "mj_rayHfield_m": 16.95069670677185,
+        "mj_ray_geom": "terrain",
+        "mj_ray_m": 16.95069670677185,
+        "point": "inside cell (100,130) at u=0.3 v=0.6",
+        "rayHfield_minus_generator_m": 0.0037646040218923815,
+        "triangle_split_nw_se_m": 16.94568276405334,
+        "triangle_split_sw_ne_m": 16.950696706771847,
+        "x": 548.8,
+        "y": 73.6
+      }
+    ]
+  },
+  "top_down_depth": {
+    "near_0.3m_model_default": {
+      "abs_height_error_vs_generator_m": {
+        "max": 6.404,
+        "mean": 4.118,
+        "min": 1.838,
+        "n": 912,
+        "p50": 4.154,
+        "p95": 5.899
+      },
+      "expected_hill_xy": [
+        768.0,
+        768.0
+      ],
+      "expected_valley_xy": [
+        -768.0,
+        -768.0
+      ],
+      "eye": [
+        -0.03400000184774399,
+        -2.7554344981910173e-13,
+        4500.0
+      ],
+      "grid": 48,
+      "highest_quadrant": "NE",
+      "highest_sample_xyz": [
+        787.6699829101562,
+        792.2440185546875,
+        115.71044921875
+      ],
+      "lowest_quadrant": "SW",
+      "lowest_sample_xyz": [
+        -935.9444580078125,
+        -743.5679931640625,
+        -30.30126953125
+      ],
+      "quadrant_mean_height_m": {
+        "NE": 33.77,
+        "NW": 4.93,
+        "SE": 3.26,
+        "SW": -8.15
+      },
+      "render_ms": 40.6869010925293,
+      "samples_on_tile": 912
+    },
+    "near_2000m_override": {
+      "abs_height_error_vs_generator_m": {
+        "max": 0.402,
+        "mean": 0.064,
+        "min": 0.0,
+        "n": 912,
+        "p50": 0.048,
+        "p95": 0.22
+      },
+      "expected_hill_xy": [
+        768.0,
+        768.0
+      ],
+      "expected_valley_xy": [
+        -768.0,
+        -768.0
+      ],
+      "eye": [
+        -0.03400000184774399,
+        -2.7554344981910173e-13,
+        4500.0
+      ],
+      "grid": 48,
+      "highest_quadrant": "NE",
+      "highest_sample_xyz": [
+        788.152099609375,
+        792.7289428710938,
+        113.02685546875
+      ],
+      "lowest_quadrant": "SW",
+      "lowest_sample_xyz": [
+        -814.6119384765625,
+        -823.9678955078125,
+        -33.86767578125
+      ],
+      "quadrant_mean_height_m": {
+        "NE": 29.59,
+        "NW": 0.74,
+        "SE": -0.82,
+        "SW": -12.22
+      },
+      "render_ms": 29.39109992980957,
+      "samples_on_tile": 912
+    }
+  },
+  "window_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_window_window_watch.png",
+  "worker": {
+    "backend": "raw (own hidden window + MjrContext/MjvScene)",
+    "gl_profile": "compatibility (profile mask 0x2, context flags 0x0)",
+    "gl_renderer": "Intel(R) Iris(R) Xe Graphics",
+    "gl_vendor": "Intel",
+    "gl_version": "4.6.0 - Build 31.0.101.4255",
+    "glsl_version": "4.60 - Build 31.0.101.4255",
+    "hfield_samples": 193,
+    "mujoco_version": "3.17.0",
+    "notes": "znear=0.300m zfar=15000m; GL_MAX_RENDERBUFFER_SIZE=Some(16384) GL_MAX_SAMPLES=Some(16) GL_MAX_TEXTURE_SIZE=Some(16384); ngeom=12 nhfielddata=37249; windows: top_level_windows=3 visible=1 foreground_window_is_worker=false [class=\"Window Class\" visible=false ws_visible=false toolwindow=false appwindow=true; class=\"Winit Thread Event Target\" visible=true ws_visible=true toolwindow=true appwindow=false; class=\"IME\" visible=false ws_visible=false toolwindow=false appwindow=false]",
+    "offscreen_buffer": [
+      1920,
+      1080
+    ],
+    "offscreen_msaa_samples": 4,
+    "os_process_start_ms": 84.87158203125,
+    "pid": 27324,
+    "renderer_init_ms": 331.0765075683594,
+    "scene_compile_ms": 15.65250015258789,
+    "spawn_to_hello_ms": 436.3862
+  },
+  "worker_windows_seen_from_host": {
+    "answering_messages": 3,
+    "foreground_pid": 13292,
+    "reported_hung": 0,
+    "top_level_windows": 3,
+    "visible": 1,
+    "windows": [
+      "\"Window Class\": visible=false answers_WM_NULL_within_400ms=true IsHungAppWindow=false",
+      "\"Winit Thread Event Target\": visible=true answers_WM_NULL_within_400ms=true IsHungAppWindow=false",
+      "\"IME\": visible=false answers_WM_NULL_within_400ms=true IsHungAppWindow=false"
+    ],
+    "worker_owns_foreground_window": false
+  }
+}

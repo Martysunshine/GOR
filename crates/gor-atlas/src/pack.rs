@@ -13,6 +13,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Reads a pack from a directory. Never writes.
+///
+/// A file is returned only when its **exact** name (case included) exists in
+/// the pack: a name that the platform would alias to a different file (a
+/// case-insensitive match, a Windows short name, a trailing dot or space, a
+/// device such as `nul`) yields an error for an unsafe path or `Ok(None)`,
+/// never that other file's bytes.
 #[derive(Clone, Debug)]
 pub struct DirSource {
     root: PathBuf,
@@ -34,11 +40,36 @@ impl PackSource for DirSource {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("unsafe path '{path}'")));
         }
         let full = path.split('/').fold(self.root.clone(), |p, part| p.join(part));
-        match std::fs::read(full) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+        let bytes = match std::fs::read(&full) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        // The platform found *a* file. Make sure it is the one named: on a
+        // case-insensitive or alias-happy file system `WORLD.JSON` or
+        // `WORLD~1.JSO` opens `world.json`.
+        if self.has_exact_name(&full, path)? { Ok(Some(bytes)) } else { Ok(None) }
+    }
+}
+
+impl DirSource {
+    /// Whether the canonical (real, on-disk) path of `full` is the pack root
+    /// followed by exactly the components of `path`.
+    fn has_exact_name(&self, full: &Path, path: &str) -> std::io::Result<bool> {
+        let missing = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { Ok(false) } else { Err(e) };
+        let (root, real) = match (std::fs::canonicalize(&self.root), std::fs::canonicalize(full)) {
+            (Ok(root), Ok(real)) => (root, real),
+            (Err(e), _) | (_, Err(e)) => return missing(e),
+        };
+        let Ok(relative) = real.strip_prefix(&root) else { return Ok(false) };
+        let mut on_disk = relative.components();
+        for part in path.split('/') {
+            match on_disk.next() {
+                Some(std::path::Component::Normal(name)) if name.to_str() == Some(part) => {}
+                _ => return Ok(false),
+            }
         }
+        Ok(on_disk.next().is_none())
     }
 }
 
@@ -118,7 +149,7 @@ impl AtlasPack {
         let root = source.describe();
         let dir_name = Path::new(&root).file_name().map_or_else(|| root.clone(), |n| n.to_string_lossy().into_owned());
         let mut ctx = Ctx {
-            label: PackLabel { pack_type: ATLAS_PACK_TYPE.into(), pack_id: dir_name, root: root.clone() },
+            label: PackLabel { pack_type: ATLAS_PACK_TYPE.into(), pack_id: dir_name.clone(), root: root.clone() },
             remedy: reinstall_remedy(DEFAULT_PACK_DIR),
         };
 
@@ -129,6 +160,16 @@ impl AtlasPack {
         };
         let manifest = parse_manifest(&manifest_bytes, &mut ctx)?;
         validate_manifest(&manifest).map_err(|d| ctx.invalid(format!("manifest.json: {d}")))?;
+        // A pack installed under a known pack's directory name must be that pack: renaming
+        // `pack_id` in the manifest must not switch off the known-extent check.
+        if let Some(known) = known_pack(&dir_name)
+            && manifest.pack_id != known.pack_id
+        {
+            return Err(ctx.invalid(format!(
+                "manifest.json: pack_id is '{}' but this is the '{}' pack directory",
+                manifest.pack_id, known.pack_id
+            )));
+        }
         let projection = Projection::from_manifest(&manifest);
 
         // Size of the grids against their declared shape, before hashing.
@@ -372,6 +413,30 @@ fn parse_manifest(bytes: &[u8], ctx: &mut Ctx) -> Result<AtlasManifest, PackErro
     serde_json::from_value(value).map_err(|e| ctx.manifest_invalid(e.to_string()))
 }
 
+/// The fixed extent of a pack this build knows. `manifest.json` is not covered
+/// by the content hash, so for a known pack the bounds are checked against
+/// these constants: an edit that shifts the extent would silently
+/// mis-georeference the relief. A new pack adds a row.
+struct KnownPack {
+    pack_id: &'static str,
+    west_deg: f64,
+    east_deg: f64,
+    south_deg: f64,
+    north_deg: f64,
+}
+
+const KNOWN_PACKS: &[KnownPack] =
+    &[KnownPack { pack_id: "ukraine-region", west_deg: 13.0, east_deg: 45.0, south_deg: 43.0, north_deg: 57.0 }];
+
+fn known_pack(pack_id: &str) -> Option<&'static KnownPack> {
+    KNOWN_PACKS.iter().find(|k| k.pack_id == pack_id)
+}
+
+/// Sources whose licence requires a credit line (and, where `true`, a notice)
+/// to be shown. Removing them from the manifest must not silently drop the
+/// attribution, so the pack does not open without them.
+const REQUIRED_ATTRIBUTION: &[(&str, bool)] = &[("natural-earth", false), ("copernicus-dem-glo90", true)];
+
 /// Consistency of the manifest with itself. Returns the problem.
 fn validate_manifest(m: &AtlasManifest) -> Result<(), String> {
     let p = &m.projection;
@@ -411,6 +476,41 @@ fn validate_manifest(m: &AtlasManifest) -> Result<(), String> {
             "relief grid {} × {} at {}″ does not cover the bounds ({span_cols} × {span_rows} cells)",
             r.cols, r.rows, r.cell_arcsec
         ));
+    }
+
+    if let Some(known) = known_pack(&m.pack_id) {
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+        if !(same(b.west_deg, known.west_deg)
+            && same(b.east_deg, known.east_deg)
+            && same(b.south_deg, known.south_deg)
+            && same(b.north_deg, known.north_deg))
+        {
+            return Err(format!(
+                "bounds W {} E {} S {} N {} do not match pack '{}' (W {} E {} S {} N {}); the relief would be mis-georeferenced",
+                b.west_deg,
+                b.east_deg,
+                b.south_deg,
+                b.north_deg,
+                known.pack_id,
+                known.west_deg,
+                known.east_deg,
+                known.south_deg,
+                known.north_deg
+            ));
+        }
+    }
+
+    for (id, needs_notice) in REQUIRED_ATTRIBUTION {
+        let Some(source) = m.source(id) else {
+            return Err(format!("required source '{id}' is not listed, so its attribution would be dropped"));
+        };
+        let blank = |t: &Option<String>| t.as_deref().is_none_or(|t| t.trim().is_empty());
+        if blank(&source.credit) {
+            return Err(format!("source '{id}' has no credit line, which its licence requires"));
+        }
+        if *needs_notice && blank(&source.notice) {
+            return Err(format!("source '{id}' has no notice, which its licence requires"));
+        }
     }
 
     let listed = |path: &str| m.asset(path).is_some();

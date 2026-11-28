@@ -1691,6 +1691,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "egui_kittest",
+ "gor-atlas",
  "gor-core",
  "serde",
  "serde_json",
@@ -1701,14 +1702,21 @@ dependencies = [
 name = "gor-view3d"
 version = "0.1.0"
 dependencies = [
+ "glutin",
+ "glutin-winit",
  "gor-core",
  "gor-physics",
+ "gor-wire",
  "mujoco-rs",
  "png 0.17.16",
- "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "tempfile",
+ "winit",
 ]
+
+[[package]]
+name = "gor-wire"
+version = "0.1.0"
 
 [[package]]
 name = "gpu-allocator"

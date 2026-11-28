@@ -45,6 +45,7 @@ struct Args {
     worker: PathBuf,
     window: (f32, f32),
     probe_errors: bool,
+    no_fly: bool,
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
@@ -74,6 +75,7 @@ fn parse_args() -> Result<Args, String> {
         worker: link::default_worker_path(),
         window: (1180.0, 700.0),
         probe_errors: false,
+        no_fly: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -112,12 +114,13 @@ fn parse_args() -> Result<Args, String> {
                 args.window = (w as f32, h as f32);
             }
             "--probe-errors" => args.probe_errors = true,
+            "--no-fly" => args.no_fly = true,
             "--help" | "-h" => return Err("see the module documentation at the top of g0-host/src/main.rs".into()),
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
     if let Some(fault) = &args.fault
-        && !["abort", "timeout", "bad-gl", "missing-dll"].contains(&fault.as_str())
+        && !["abort", "timeout", "bad-gl", "missing-dll", "abort-late", "timeout-late"].contains(&fault.as_str())
     {
         return Err(format!("unknown fault '{fault}'"));
     }
@@ -148,6 +151,7 @@ fn main() -> ExitCode {
         msaa: args.msaa,
         shadows: args.shadows,
         no_log_hook: false,
+        start_flying: !args.no_fly,
         extra_env: Vec::new(),
         cwd: None,
         // The first start of a freshly built or freshly installed worker can sit in an

@@ -566,9 +566,15 @@ mod tests {
     }
 
     fn harness(view: ViewState) -> Harness<'static, State> {
+        harness_with_step(view, 0.25)
+    }
+
+    /// `step_dt` is the time one frame advances; each queued event gets its own frame,
+    /// so a double click needs a step shorter than a third of egui's 0.3 s double-click delay.
+    fn harness_with_step(view: ViewState, step_dt: f32) -> Harness<'static, State> {
         let world = fixture_world();
         let snapshot = fixture_snapshot(&world);
-        Harness::builder().with_size(egui::vec2(800.0, 800.0)).build_ui_state(
+        Harness::builder().with_size(egui::vec2(800.0, 800.0)).with_step_dt(step_dt).build_ui_state(
             |ui, s: &mut State| {
                 egui::CentralPanel::no_frame().show(ui, |ui| {
                     let a = canvas_2d(ui, &s.world, &s.snapshot, &mut s.view, &mut s.relief);
@@ -615,6 +621,111 @@ mod tests {
         // Hovering shows the readout with the ground height.
         let hover = h.state().view.hover.unwrap();
         assert!(hover.ground_mm.is_some());
+    }
+
+    fn press(h: &Harness<'_, State>, pos: Pos2, pressed: bool) {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+    }
+
+    #[test]
+    fn dragging_pans_the_content_with_the_pointer_and_emits_nothing() {
+        let mut h = harness(ViewState::default());
+        let rect = h.state().view.canvas_rect.unwrap();
+        let before = h.state().view.camera;
+        let start = rect.center() + vec2(-250.0, 200.0);
+        let probe = before.to_world(rect, start);
+        h.event(egui::Event::PointerMoved(start));
+        press(&h, start, true);
+        for i in 1..=6 {
+            h.event(egui::Event::PointerMoved(start + vec2(10.0 * i as f32, 6.0 * i as f32)));
+        }
+        press(&h, start + vec2(60.0, 36.0), false);
+        h.run();
+        let after = h.state().view.camera;
+        assert_eq!(after.m_per_pt, before.m_per_pt, "panning keeps the zoom");
+        // The world point that was under the pointer follows it (to within egui's drag threshold).
+        let moved = after.to_world(rect, start + vec2(60.0, 36.0));
+        let tolerance = 8.0 * before.m_per_pt;
+        assert!((moved[0] - probe[0]).abs() < tolerance && (moved[1] - probe[1]).abs() < tolerance, "{moved:?} vs {probe:?}");
+        assert!(after.centre_m[0] < before.centre_m[0] && after.centre_m[1] > before.centre_m[1]);
+        assert!(h.state().actions.is_empty(), "a drag is not a click: {:?}", h.state().actions);
+    }
+
+    #[test]
+    fn double_click_centres_the_map_without_selecting() {
+        let mut h = harness_with_step(ViewState::default(), 0.05);
+        let rect = h.state().view.canvas_rect.unwrap();
+        let cam = h.state().view.camera;
+        // An empty spot well off the road and every marker.
+        let at = rect.center() + vec2(180.0, -170.0);
+        let target = cam.to_world(rect, at);
+        h.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false, true, false] {
+            press(&h, at, pressed);
+        }
+        h.step(); // one frame per event
+        let c = h.state().view.camera.centre_m;
+        assert!((c[0] - target[0]).abs() < 1e-6 && (c[1] - target[1]).abs() < 1e-6, "{c:?} vs {target:?}");
+        assert_eq!(h.state().view.camera.m_per_pt, cam.m_per_pt, "centring keeps the zoom");
+        // Only the first click of the pair clears the selection; the double click selects nothing.
+        assert_eq!(h.state().actions, vec![UiAction::Select(None)]);
+    }
+
+    #[test]
+    fn an_80_km_polyline_is_culled_and_decimated() {
+        let ctx = egui::Context::default();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        // 80 km with a vertex every 10 m.
+        let vertices: Vec<PointMm> = (0..=8_000).map(|i| PointMm::from_m(i * 10, i % 7)).collect();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let points = |m_per_pt: f64, centre_x: f64| {
+            let cam = Camera2d::new([centre_x, 0.0], m_per_pt);
+            let (vmin, vmax) = cam.visible_world_rect(rect);
+            let d = Draw { painter: &painter, cam, rect, vmin, vmax };
+            visible_runs(&d, &vertices).iter().map(Vec::len).sum::<usize>()
+        };
+        let zoomed_in = points(1.0, 40_000.0); // 800 m on screen: about 80 edges
+        assert!((70..=100).contains(&zoomed_in), "culled to the visible part, got {zoomed_in} points");
+        let whole = points(100.0, 40_000.0); // 80 km on screen: 800 points long
+        assert!(whole <= 600, "decimated to about one point per 1.5 pt, got {whole} points");
+        assert_eq!(points(1.0, -50_000.0), 0, "nothing is drawn when the road is off screen");
+    }
+
+    #[test]
+    fn the_whole_80_km_road_fits_and_draws() {
+        use gor_core::ids::{RouteId, SegmentId};
+        use gor_core::route::{RouteData, RouteSegment};
+        use gor_core::world::WorldData;
+        let world = fixture_world();
+        let snapshot = WorldSnapshot { vehicles: Vec::new(), ..fixture_snapshot(&world) };
+        let route = RouteData {
+            id: RouteId::new("long").unwrap(),
+            name: "Long road".into(),
+            vertices: (0..=160).map(|i| PointMm::from_m(i * 500, (i % 5) * 20)).collect(),
+            segments: vec![RouteSegment { id: SegmentId::new("long-all").unwrap(), first_vertex: 0, last_vertex: 160 }],
+        };
+        let data = WorldData { routes: vec![route], ..WorldData::default() };
+        let world = World::from_parts(world.exercise.clone(), "Long".into(), world.kind, world.terrain.clone(), data).unwrap();
+        let mut h = Harness::builder().with_size(egui::vec2(800.0, 800.0)).build_ui_state(
+            |ui, s: &mut State| {
+                egui::CentralPanel::no_frame().show(ui, |ui| {
+                    let a = canvas_2d(ui, &s.world, &s.snapshot, &mut s.view, &mut s.relief);
+                    s.actions.extend(a);
+                });
+            },
+            State { world, snapshot, view: ViewState::default(), relief: ReliefCache::default(), actions: Vec::new() },
+        );
+        h.run_steps(3);
+        let cam = h.state().view.camera;
+        assert!(cam.m_per_pt > 90.0 && cam.m_per_pt < 130.0, "80 km fitted into 800 points: {} m/pt", cam.m_per_pt);
+        // Only the fixture's four 400 m chunks exist and they are tiny at this zoom: still drawn once each.
+        assert!(h.state().relief.built_count() <= 4);
+        assert!(h.state().actions.is_empty());
     }
 
     #[test]

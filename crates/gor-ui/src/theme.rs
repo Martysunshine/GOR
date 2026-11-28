@@ -55,6 +55,11 @@ pub const MAP_LABEL: Color32 = Color32::from_rgb(0xf4, 0xf6, 0xf8);
 /// Translucent box behind map overlays (scale bar, readout).
 pub const OVERLAY_BG: Color32 = Color32::from_rgba_premultiplied(0x0c, 0x0f, 0x12, 0xc8);
 
+/// Background of the scope banner (a dark amber tint, distinct from the panels).
+pub const BANNER_BG: Color32 = Color32::from_rgb(0x2b, 0x25, 0x16);
+/// Text of the scope banner (soft amber, high contrast on [`BANNER_BG`]).
+pub const BANNER_TEXT: Color32 = Color32::from_rgb(0xf0, 0xd9, 0xa0);
+
 /// Hypsometric ramp for the terrain tint, from the pack's `z_min` (0.0) to
 /// `z_max` (1.0). Muted so markers stay readable on top.
 pub const TERRAIN_RAMP: [(f32, Color32); 6] = [
@@ -146,7 +151,49 @@ pub fn visuals() -> Visuals {
     v
 }
 
-/// Apply the theme to a context. Call once at start-up; it selects dark mode.
+/// The check mark used in status text (`"snapshot ✓ matches"`).
+pub const CHECK_MARK: char = '\u{2713}';
+
+/// A drawn check mark for the fallback glyph rasterizer.
+///
+/// egui 0.37's bundled fonts (Ubuntu-Light and the icon font) have neither U+2713
+/// nor U+2714, so without this the status line would show a tofu box (and
+/// `egui_kittest` panics on a missing glyph). Coverage is the distance to two
+/// strokes, antialiased over one pixel; the glyph stands on the baseline.
+fn check_mark_glyph(font_size_px: f32) -> egui::RasterizedGlyph {
+    let side = (0.8 * font_size_px).round().max(4.0);
+    let n = side as usize;
+    let at = |x: f32, y: f32| egui::pos2(x * side, y * side);
+    let (a, b, c) = (at(0.10, 0.55), at(0.38, 0.85), at(0.92, 0.15));
+    let half = (0.06 * side).max(0.7);
+    let distance = |p: egui::Pos2, s: egui::Pos2, e: egui::Pos2| {
+        let (se, sp) = (e - s, p - s);
+        let t = (sp.dot(se) / se.length_sq()).clamp(0.0, 1.0);
+        (p - (s + se * t)).length()
+    };
+    let mut pixels = Vec::with_capacity(n * n);
+    for y in 0..n {
+        for x in 0..n {
+            let p = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+            let d = distance(p, a, b).min(distance(p, b, c));
+            let coverage = (half + 0.5 - d).clamp(0.0, 1.0);
+            pixels.push(Color32::from_white_alpha((coverage * 255.0).round() as u8));
+        }
+    }
+    let side_bearing = (0.08 * font_size_px).round();
+    egui::RasterizedGlyph {
+        bitmap: egui::GlyphBitmap {
+            image: egui::ColorImage::new([n, n], pixels),
+            offset_px: egui::vec2(side_bearing, -side),
+            is_color: false,
+        },
+        advance_px: side + 2.0 * side_bearing,
+    }
+}
+
+/// Apply the theme to a context. Call once at start-up; it selects dark mode,
+/// sets the palette and spacing and installs the fallback glyph for
+/// [`CHECK_MARK`].
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, visuals());
@@ -154,6 +201,9 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.item_spacing = egui::vec2(8.0, 5.0);
         style.spacing.button_padding = egui::vec2(8.0, 3.0);
     });
+    ctx.add_glyph_rasterizer(egui::GlyphRasterizer::new("gor_ui::check_mark", |req| {
+        (req.cluster.chars().eq([CHECK_MARK])).then(|| check_mark_glyph(req.font_size_px))
+    }));
 }
 
 #[cfg(test)]
@@ -173,5 +223,42 @@ mod tests {
         let ctx = egui::Context::default();
         apply(&ctx);
         assert_eq!(ctx.theme(), egui::Theme::Dark);
+    }
+
+    /// Non-ASCII characters in the code of this crate (string escapes and
+    /// literals, comments excluded), without duplicates.
+    fn non_ascii_characters_in_code() -> std::collections::BTreeSet<char> {
+        let mut found = std::collections::BTreeSet::new();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                found.extend(line.chars().filter(|c| !c.is_ascii()));
+                for part in line.split("\\u{").skip(1) {
+                    if let Some(hex) = part.split('}').next()
+                        && let Some(c) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+                    {
+                        found.insert(c);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_non_ascii_character_the_ui_uses_can_be_drawn() {
+        // egui_kittest and a host both draw with the bundled fonts, which lack
+        // some common symbols; a character that is not covered shows as a box.
+        let used = non_ascii_characters_in_code();
+        assert!(used.contains(&CHECK_MARK) && used.contains(&'\u{394}'), "the scan sees the escapes: {used:?}");
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Panic);
+        let text: String = used.iter().flat_map(|c| [*c, ' ']).collect();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            ui.label(text.as_str());
+        });
+        output.textures_delta.clear(); // nothing is rendered; the pass only lays the text out
     }
 }

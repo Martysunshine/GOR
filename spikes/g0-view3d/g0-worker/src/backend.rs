@@ -46,7 +46,10 @@ pub trait Backend {
 
     /// Renders with depth read-back. Returns per-pixel depth in metres along the view axis, top
     /// row first, the size it was rendered at and the GL camera that produced it.
-    fn render_depth(&mut self, data: &mut Data, cam: &Camera) -> Result<(Vec<f32>, (u32, u32), MjvGLCamera), String>;
+    ///
+    /// `near_m` overrides the near clip plane (metres) for this pass only: the 24-bit depth buffer
+    /// resolves about `z^2 / (near * 2^24)`, so a tight near plane is what makes depth usable at 4 km.
+    fn render_depth(&mut self, data: &mut Data, cam: &Camera, near_m: Option<f32>) -> Result<(Vec<f32>, (u32, u32), MjvGLCamera), String>;
 
     /// `mjv_select` through the camera of the last render. `norm_y_top` is measured from the top.
     fn pick(&self, data: &mut Data, norm_x: f64, norm_y_top: f64) -> Result<SceneSelection, String>;
@@ -161,7 +164,10 @@ impl Backend for WrapperBackend {
         self.renderer.rgb_flat().unwrap_or(&[])
     }
 
-    fn render_depth(&mut self, data: &mut Data, cam: &Camera) -> Result<(Vec<f32>, (u32, u32), MjvGLCamera), String> {
+    fn render_depth(&mut self, data: &mut Data, cam: &Camera, near_m: Option<f32>) -> Result<(Vec<f32>, (u32, u32), MjvGLCamera), String> {
+        if near_m.is_some() {
+            return Err("MjRenderer fixes its near/far at build time: no near-plane override (use the raw backend)".into());
+        }
         self.renderer.set_camera(mjv_camera(cam));
         self.renderer.set_depth_rendering(true);
         let result = (|| {
@@ -479,20 +485,33 @@ impl Backend for RawBackend {
         &self.rgb
     }
 
-    fn render_depth(&mut self, data: &mut Data, cam: &Camera) -> Result<(Vec<f32>, (u32, u32), MjvGLCamera), String> {
+    fn render_depth(&mut self, data: &mut Data, cam: &Camera, near_m: Option<f32>) -> Result<(Vec<f32>, (u32, u32), MjvGLCamera), String> {
         let size = if self.size.0 == 0 { (1280, 800) } else { self.size };
+        let extent = data.model().stat().extent as f32;
+        let original_znear = data.model().vis().map.znear;
+        if let Some(near) = near_m {
+            // SAFETY: only a visualisation scalar changes, and it is restored below.
+            unsafe { data.model_mut() }.vis_mut().map.znear = near / extent;
+        }
+        let near_far = (data.model().vis().map.znear * extent, self.near_far.1);
         let (_, _, viewport) = self.update_and_draw(data, cam, size);
         let (w, h) = (size.0 as usize, size.1 as usize);
         let mut depth = vec![0f32; w * h];
-        self.context.read_pixels(None, Some(&mut depth), &viewport).map_err(|e| format!("read_pixels: {e}"))?;
+        let read = self.context.read_pixels(None, Some(&mut depth), &viewport).map_err(|e| format!("read_pixels: {e}"));
+        let gl_camera = self.scene.camera()[0].clone();
+        if near_m.is_some() {
+            // SAFETY: as above.
+            unsafe { data.model_mut() }.vis_mut().map.znear = original_znear;
+        }
+        read?;
         flip_rows(&mut depth, h, w);
         // mjr_readPixels returns the 0..1 depth buffer value (0 = near plane); linearise it the
         // same way the wrapper does for a perspective projection.
-        let (near, far) = self.near_far;
+        let (near, far) = near_far;
         for d in &mut depth {
             *d = near / (1.0 - *d * (1.0 - near / far));
         }
-        Ok((depth, size, self.scene.camera()[0].clone()))
+        Ok((depth, size, gl_camera))
     }
 
     fn pick(&self, data: &mut Data, norm_x: f64, norm_y_top: f64) -> Result<SceneSelection, String> {

@@ -80,13 +80,36 @@ pub fn isqrt_round_u128(n: u128) -> u128 {
     if n - r * r > r { r + 1 } else { r }
 }
 
+/// Largest magnitude accepted for any authored horizontal or vertical
+/// coordinate: 10,000 km, in millimetres. Records beyond it (entities,
+/// landmarks, route vertices, air-path waypoints) are rejected by validation, so
+/// every distance between accepted points is exact in 128-bit arithmetic and
+/// fits an `i64` of micrometres.
+pub const MAX_COORD_MM: i64 = 10_000_000_000;
+
+/// Whether `v_mm` is within +-[`MAX_COORD_MM`].
+pub const fn coord_in_range(v_mm: i64) -> bool {
+    v_mm >= -MAX_COORD_MM && v_mm <= MAX_COORD_MM
+}
+
+/// Planimetric distance between two points, in micrometres, rounded to the
+/// nearest micrometre; `None` if the result does not fit an `i64`. Integer-only
+/// and overflow-free for any `i64` coordinates, so identical on every platform.
+pub fn checked_distance_um(a: PointMm, b: PointMm) -> Option<i64> {
+    let dx = (i128::from(b.x_mm) - i128::from(a.x_mm)).checked_mul(1_000)?;
+    let dy = (i128::from(b.y_mm) - i128::from(a.y_mm)).checked_mul(1_000)?;
+    let sq = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+    i64::try_from(isqrt_round_u128(sq as u128)).ok()
+}
+
 /// Planimetric distance between two points, in micrometres, rounded to the
 /// nearest micrometre. Integer-only, so identical on every platform.
+///
+/// Never panics: a distance beyond `i64` micrometres (only possible for
+/// coordinates far outside +-[`MAX_COORD_MM`]) saturates to `i64::MAX`. Use
+/// [`checked_distance_um`] to detect that.
 pub fn distance_um(a: PointMm, b: PointMm) -> i64 {
-    let dx = i128::from(b.x_mm - a.x_mm) * 1_000;
-    let dy = i128::from(b.y_mm - a.y_mm) * 1_000;
-    let sq = (dx * dx + dy * dy) as u128;
-    i64::try_from(isqrt_round_u128(sq)).expect("distance fits in i64 micrometres")
+    checked_distance_um(a, b).unwrap_or(i64::MAX)
 }
 
 /// `a * b / c` in 128-bit, rounded to nearest (ties away from zero).
@@ -126,6 +149,31 @@ mod tests {
         assert_eq!(distance_um(PointMm::from_m(7, 7), PointMm::from_m(7, 7)), 0);
         // 80 km fits comfortably.
         assert_eq!(distance_um(PointMm::from_m(0, 0), PointMm::from_m(80_000, 0)), 80_000_000_000);
+    }
+
+    #[test]
+    fn checked_distance_reports_overflow_instead_of_panicking() {
+        let o = PointMm::new(0, 0);
+        assert_eq!(checked_distance_um(o, PointMm::from_m(3, 4)), Some(5_000_000));
+        // The largest distance between points within the documented bound fits comfortably.
+        let far = PointMm::new(MAX_COORD_MM, MAX_COORD_MM);
+        let near = PointMm::new(-MAX_COORD_MM, -MAX_COORD_MM);
+        assert_eq!(checked_distance_um(near, far), Some(28_284_271_247_462));
+        // 1e16 mm (1e19 um) and the i64 extremes do not fit: None, never a panic.
+        assert_eq!(checked_distance_um(o, PointMm::new(10_000_000_000_000_000, 0)), None);
+        assert_eq!(checked_distance_um(PointMm::new(i64::MIN, 0), PointMm::new(i64::MAX, 0)), None);
+        assert_eq!(checked_distance_um(PointMm::new(i64::MIN, i64::MIN), PointMm::new(i64::MAX, i64::MAX)), None);
+        // The old signature still never panics: it saturates.
+        assert_eq!(distance_um(o, PointMm::new(i64::MAX, i64::MIN)), i64::MAX);
+        assert_eq!(distance_um(PointMm::new(i64::MIN, 0), PointMm::new(i64::MAX, 0)), i64::MAX);
+    }
+
+    #[test]
+    fn the_coordinate_bound_is_ten_thousand_kilometres() {
+        assert_eq!(MAX_COORD_MM, 10_000 * 1_000 * 1_000);
+        assert!(coord_in_range(MAX_COORD_MM) && coord_in_range(-MAX_COORD_MM) && coord_in_range(0));
+        assert!(!coord_in_range(MAX_COORD_MM + 1) && !coord_in_range(-MAX_COORD_MM - 1));
+        assert!(!coord_in_range(i64::MIN) && !coord_in_range(i64::MAX));
     }
 
     #[test]

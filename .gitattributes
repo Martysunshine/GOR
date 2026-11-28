@@ -1,10 +1,3 @@
-# Content hashes are computed over file bytes. Nothing under assets/ or
-# fixtures/ may ever be rewritten by line-ending conversion, on any host.
-assets/**    -text
-fixtures/**  -text
-**/fixtures/** -text
-**/golden/**   -text
-
 # Source and docs: LF in the repository on every platform.
 *.rs    text eol=lf
 *.toml  text eol=lf
@@ -18,3 +11,10 @@ Cargo.lock text eol=lf
 *.png binary
 *.bin binary
 *.zip binary
+
+# Content hashes are computed over file bytes. Nothing under assets/ or
+# fixtures/ may ever be rewritten by line-ending conversion, on any host.
+assets/**    -text
+fixtures/**  -text
+**/fixtures/** -text
+**/golden/**   -text

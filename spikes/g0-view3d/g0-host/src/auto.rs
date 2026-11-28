@@ -187,6 +187,7 @@ impl Script {
             presented: std::mem::take(&mut stats.presented),
             ui_frames: stats.ui_frames,
             focus_lost_events: stats.focus_lost_events,
+            focus_lost_to: stats.focus_lost_to.clone(),
             focused: stats.focused,
             pixels_per_point: stats.pixels_per_point,
             native_pixels_per_point: stats.native_pixels_per_point,
@@ -472,52 +473,65 @@ impl Script {
     }
 
     fn depth_check(&mut self) -> Result<Value, Unavailable> {
-        let Response::Depth { render_ms, eye, grid, samples } = self.call(Request::DepthTopDown { grid: 48, eye_height: 4500.0 })? else {
-            return Err(Unavailable);
-        };
-        // Quadrants in world coordinates: x east, y north.
-        let mut quadrants = [("NE", 0.0, 0usize), ("NW", 0.0, 0), ("SW", 0.0, 0), ("SE", 0.0, 0)];
-        let mut errors = Vec::new();
-        let mut highest: Option<[f32; 3]> = None;
-        let mut lowest: Option<[f32; 3]> = None;
-        let limit = terrain::HALF_TILE_M as f32 - 40.0;
-        for s in samples.iter().filter(|s| s.z.is_finite() && s.x.abs() < limit && s.y.abs() < limit) {
-            let q = match (s.x >= 0.0, s.y >= 0.0) {
-                (true, true) => 0,
-                (false, true) => 1,
-                (false, false) => 2,
-                (true, false) => 3,
+        let mut passes = Map::new();
+        let mut orientation_checked = false;
+        // Pass 1: the model's own near plane (0.3 m). Pass 2: near plane tightened to 2000 m, which
+        // is what a 24-bit depth buffer needs to resolve metres at 4.5 km (raw backend only).
+        for (label, near_m) in [("near_0.3m_model_default", 0.0), ("near_2000m_override", 2000.0)] {
+            let reply = self.call(Request::DepthTopDown { grid: 48, eye_height: 4500.0, near_m })?;
+            let Response::Depth { render_ms, eye, grid, samples } = reply else {
+                passes.insert(label.into(), json!({ "error": format!("{reply:?}") }));
+                continue;
             };
-            quadrants[q].1 += s.z as f64;
-            quadrants[q].2 += 1;
-            errors.push((s.z as f64 - terrain::height(s.x as f64, s.y as f64)).abs());
-            if highest.is_none_or(|h| s.z > h[2]) {
-                highest = Some([s.x, s.y, s.z]);
+            // Quadrants in world coordinates: x east, y north.
+            let mut quadrants = [("NE", 0.0, 0usize), ("NW", 0.0, 0), ("SW", 0.0, 0), ("SE", 0.0, 0)];
+            let mut errors = Vec::new();
+            let mut highest: Option<[f32; 3]> = None;
+            let mut lowest: Option<[f32; 3]> = None;
+            let limit = terrain::HALF_TILE_M as f32 - 40.0;
+            for s in samples.iter().filter(|s| s.z.is_finite() && s.x.abs() < limit && s.y.abs() < limit) {
+                let q = match (s.x >= 0.0, s.y >= 0.0) {
+                    (true, true) => 0,
+                    (false, true) => 1,
+                    (false, false) => 2,
+                    (true, false) => 3,
+                };
+                quadrants[q].1 += s.z as f64;
+                quadrants[q].2 += 1;
+                errors.push((s.z as f64 - terrain::height(s.x as f64, s.y as f64)).abs());
+                if highest.is_none_or(|h| s.z > h[2]) {
+                    highest = Some([s.x, s.y, s.z]);
+                }
+                if lowest.is_none_or(|l| s.z < l[2]) {
+                    lowest = Some([s.x, s.y, s.z]);
+                }
             }
-            if lowest.is_none_or(|l| s.z < l[2]) {
-                lowest = Some([s.x, s.y, s.z]);
+            let means: Vec<(&str, f64)> = quadrants.iter().map(|(name, sum, n)| (*name, sum / (*n).max(1) as f64)).collect();
+            let highest_quadrant = means.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|m| m.0).unwrap_or("?");
+            let lowest_quadrant = means.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|m| m.0).unwrap_or("?");
+            if !orientation_checked && (highest_quadrant != "NE" || lowest_quadrant != "SW") {
+                self.problem(format!("orientation: highest quadrant {highest_quadrant}, lowest {lowest_quadrant} (expected NE / SW)"));
             }
+            orientation_checked = true;
+            passes.insert(
+                label.into(),
+                json!({
+                    "eye": eye,
+                    "grid": grid,
+                    "render_ms": render_ms,
+                    "samples_on_tile": errors.len(),
+                    "quadrant_mean_height_m": means.iter().map(|(n, m)| ((*n).to_owned(), json!((m * 100.0).round() / 100.0))).collect::<Map<_, _>>(),
+                    "highest_quadrant": highest_quadrant,
+                    "lowest_quadrant": lowest_quadrant,
+                    "highest_sample_xyz": highest,
+                    "lowest_sample_xyz": lowest,
+                    "expected_hill_xy": terrain::HILL_CENTRE,
+                    "expected_valley_xy": terrain::VALLEY_CENTRE,
+                    "abs_height_error_vs_generator_m": stats(&errors),
+                }),
+            );
         }
-        let means: Vec<(&str, f64)> = quadrants.iter().map(|(name, sum, n)| (*name, sum / (*n).max(1) as f64)).collect();
-        let highest_quadrant = means.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|m| m.0).unwrap_or("?");
-        let lowest_quadrant = means.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|m| m.0).unwrap_or("?");
-        if highest_quadrant != "NE" || lowest_quadrant != "SW" {
-            self.problem(format!("orientation: highest quadrant {highest_quadrant}, lowest {lowest_quadrant} (expected NE / SW)"));
-        }
-        Ok(json!({
-            "eye": eye,
-            "grid": grid,
-            "render_ms": render_ms,
-            "samples_on_tile": errors.len(),
-            "quadrant_mean_height_m": means.iter().map(|(n, m)| ((*n).to_owned(), json!((m * 100.0).round() / 100.0))).collect::<Map<_, _>>(),
-            "highest_quadrant": highest_quadrant,
-            "lowest_quadrant": lowest_quadrant,
-            "highest_sample_xyz": highest,
-            "lowest_sample_xyz": lowest,
-            "expected_hill_xy": terrain::HILL_CENTRE,
-            "expected_valley_xy": terrain::VALLEY_CENTRE,
-            "abs_height_error_vs_generator_m": stats(&errors),
-        }))
+        Ok(Value::Object(passes))
     }
 
     fn edit_check(&mut self, size: (u32, u32)) -> Result<Value, Unavailable> {
@@ -588,10 +602,11 @@ impl Script {
     fn rebuild_check(&mut self, size: (u32, u32)) -> Result<Value, Unavailable> {
         let pose = fly_view();
         let mut rows = Vec::new();
-        for samples in [129u32, 193, 257] {
+        for samples in [129u32, 193, 257, 513, 1025] {
             let (mut compile, mut fill, mut data, mut upload, mut total, mut first_frame) = (vec![], vec![], vec![], vec![], vec![], vec![]);
             // Alternate with another size so that every rebuild really changes the model.
-            for _ in 0..4 {
+            let repeats = if samples >= 513 { 2 } else { 4 };
+            for _ in 0..repeats {
                 self.call(Request::RebuildScene { samples: if samples == 193 { 161 } else { 193 } })?;
                 let t = Instant::now();
                 let Response::RebuildAck { compile_ms, fill_ms, data_ms, upload_ms, .. } = self.call(Request::RebuildScene { samples })? else {
@@ -605,6 +620,15 @@ impl Script {
                 upload.push(upload_ms as f64);
                 first_frame.push(head.handle_ms as f64);
             }
+            // Edit re-upload cost grows with the whole field, not with the patch.
+            let mut edit_upload = vec![];
+            for i in 0..6 {
+                if let Response::EditAck { upload_ms, .. } =
+                    self.call(Request::EditHfield { row0: 40, col0: 90, rows: 40, cols: 40, delta_m: if i % 2 == 0 { 2.0 } else { -2.0 } })?
+                {
+                    edit_upload.push(upload_ms as f64);
+                }
+            }
             // Same size again: the model layout is unchanged.
             let t = Instant::now();
             let same = self.call(Request::RebuildScene { samples })?;
@@ -617,6 +641,7 @@ impl Script {
                 "gpu_upload_ms": stats(&upload),
                 "request_roundtrip_ms": stats(&total),
                 "first_frame_after_ms": stats(&first_frame),
+                "edit_40x40_reupload_ms": stats(&edit_upload),
                 "same_layout_rebuild": format!("{same:?}"),
                 "same_layout_roundtrip_ms": same_total,
             }));
@@ -792,6 +817,8 @@ impl Script {
                 "window_inner_size_points": ui.window_inner_size_points,
                 "window_focused_at_end": ui.focused,
                 "focus_lost_events": ui.focus_lost_events,
+                "focus_lost_to": ui.focus_lost_to.iter().map(|(pid, what)| json!({ "pid": pid, "is_a_worker": self.link.shared.lock().unwrap().worker_pids.contains(pid), "window": what })).collect::<Vec<_>>(),
+                "worker_pids_started": self.link.shared.lock().unwrap().worker_pids.clone(),
                 "ui_frames_total": ui.ui_frames,
                 "worker_starts": self.link.shared.lock().unwrap().session.spawn_count,
             }),

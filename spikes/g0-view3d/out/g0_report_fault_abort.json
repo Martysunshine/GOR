@@ -1,0 +1,93 @@
+{
+  "app_alive_while_unavailable": {
+    "alive": true,
+    "ui_frames_in_500ms": 40
+  },
+  "command_line": [
+    "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\target\\release\\g0-host.exe",
+    "--auto",
+    "2",
+    "--fault",
+    "abort",
+    "--tag",
+    "fault_abort"
+  ],
+  "configuration": {
+    "auto_seconds": 2.0,
+    "backend": "wrapper",
+    "fault": "abort",
+    "hello_timeout_s": 90.0,
+    "primary_size": [
+      1280,
+      800
+    ],
+    "render_timeout_s": 3.0,
+    "transport": "pipe"
+  },
+  "exit_code": 0,
+  "host": {
+    "focus_lost_events": 0,
+    "native_pixels_per_point": 2.0,
+    "pixels_per_point": 2.0,
+    "ui_frames_total": 192,
+    "wgpu_adapter": "Intel(R) Iris(R) Xe Graphics | backend Vulkan | IntegratedGpu | driver Intel Corporation Intel driver | surface format Bgra8Unorm",
+    "window_focused_at_end": true,
+    "window_inner_size_points": [
+      1180.0,
+      700.0
+    ],
+    "worker_starts": 1
+  },
+  "problems": [],
+  "retry": {
+    "frames_in_1500ms_after_retry": 124,
+    "ready_after_ms": 172.70360000000002,
+    "window_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_window_after_retry_fault_abort.png",
+    "worker": {
+      "backend": "wrapper (mujoco_rs::renderer::MjRenderer)",
+      "gl_profile": "compatibility (profile mask 0x2, context flags 0x0)",
+      "gl_renderer": "Intel(R) Iris(R) Xe Graphics",
+      "gl_vendor": "Intel",
+      "gl_version": "4.6.0 - Build 31.0.101.4255",
+      "glsl_version": "4.60 - Build 31.0.101.4255",
+      "hfield_samples": 193,
+      "mujoco_version": "3.17.0",
+      "notes": "znear=0.300m zfar=15000m; GL_MAX_RENDERBUFFER_SIZE=Some(16384) GL_MAX_SAMPLES=Some(16) GL_MAX_TEXTURE_SIZE=Some(16384); ngeom=12 nhfielddata=37249; windows: top_level_windows=2 visible=0 foreground_window_is_worker=false [class=\"Window Class\" visible=false ws_visible=false toolwindow=false appwindow=true; class=\"IME\" visible=false ws_visible=false toolwindow=false appwindow=false]",
+      "offscreen_buffer": [
+        1280,
+        800
+      ],
+      "offscreen_msaa_samples": 4,
+      "os_process_start_ms": 45.970458984375,
+      "pid": 3952,
+      "renderer_init_ms": 113.74569702148438,
+      "scene_compile_ms": 5.726900100708008,
+      "spawn_to_hello_ms": 166.9269
+    },
+    "worker_ready_again": true
+  },
+  "unavailable": {
+    "detected_after_ms": 349.7806,
+    "exit_code": 3221226505,
+    "exit_code_hex": "0xC0000409",
+    "message_shown": "3D unavailable: worker stopped while handling AttachShm (the worker closed its stdout); worker exit code 0xC0000409 (STATUS_STACK_BUFFER_OVERRUN (fast-fail): the worker aborted); last output: worker: GOR_3D_FAULT=abort, calling std::process::abort()",
+    "reason": "worker stopped while handling AttachShm (the worker closed its stdout); worker exit code 0xC0000409 (STATUS_STACK_BUFFER_OVERRUN (fast-fail): the worker aborted); last output: worker: GOR_3D_FAULT=abort, calling std::process::abort()",
+    "worker_stderr_tail": [
+      "worker: main entered unix_ms=1795886892809",
+      "[mujoco mjLOG_INFO] compile time (ms) |   total:          2.9   (wall clock)",
+      "  assets:         1.7   -",
+      "    load:         0.0     (CPU time)",
+      "    hull:         0.0     -",
+      "    polygon:      0.0     -",
+      "    inertia:      0.0     -",
+      "    bvh:          0.0     -",
+      "    octree:       0.0     -",
+      "    texture:      0.9     -",
+      "  other:          1.2   (wall clock)",
+      "worker: ready unix_ms=1795886892992",
+      "worker: GOR_3D_FAULT=abort, calling std::process::abort()"
+    ]
+  },
+  "window_png": "C:\\Users\\marti\\Documents\\gor\\spikes\\g0-view3d\\g0-host\\..\\out\\g0_window_fault_abort.png",
+  "worker_was_ready_before_failing": false
+}

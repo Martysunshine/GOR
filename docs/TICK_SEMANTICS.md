@@ -160,3 +160,19 @@ The event log, the per-tick snapshots and the observation list are canonical: in
 with `gor_core::canon`, digested with SHA-256. Excluded from every digest: wall-clock timestamps, the
 build ID, camera and view state, screenshots, playback speed. Nothing read back from MuJoCo enters
 canonical state; the 3D view only displays it.
+
+## 9. Clarifications adopted from the engine implementation
+
+These readings fill gaps in §1–§8. The golden tests assert them; changing one bumps `MODEL_VERSION`.
+
+1. **Pause before energy.** Pause and resume are resolved before the interval's energy draw. With an outage `[10, 25)` the intervals ending at ticks 10 … 24 draw idle power and the resume interval (ending at 25) draws active power. A departing vehicle's interval `[k-1, k)` is idle (§3).
+2. **Who can pause.** Only `moving` and `inspecting` vehicles. A vehicle that departs during an outage departs normally and pauses at the next tick. At reset there is no phase 2, so a vehicle under an outage that starts at tick 0 is still `moving` at tick 0 (and captures, queued) and pauses at tick 1.
+3. **Dwell points.** A stop at chainage 0, or a first waypoint with a dwell or stop, is reached in the first moving interval at distance 0. Arriving exactly at the end of a step counts as reached in that tick. An *assigned* stop always halts the vehicle even with dwell 0 (`inspection.started` and `inspection.completed` at the same tick). A waypoint with dwell 0 and no stop is a pass-through. Aerial dwell uses the waypoint's own `dwell_ticks`; its `stop_id` only names what is completed.
+4. **Tie order at one point.** A dwell point wins over a closure entry, which wins over the end of the path. A closure whose entry is exactly the end of the path does not block. A stop at the end of the path is inspected first; `vehicle.finished` follows in the first moving interval after completion.
+5. **Exhaustion.** Exactly enough energy: motion events first, then `energy.exhausted`, and the vehicle ends `exhausted` even if it also finished that tick. Not enough: the interval is skipped (a pause event for that tick still precedes the exhaustion event). Exhausted vehicles still receive the restoration flush.
+6. **Observations** are due for `waiting`, `blocked` and `finished` vehicles too; only `paused_outage` and `exhausted` skip them.
+7. **Reasons not fixed above.** `vehicle.departed`: `scheduled`. `inspection.started` / `.completed`: `none`. `vehicle.arrived`: `waypoint_reached`. `observation.queued`: `service_outage`. `service.unavailable` / `.restored`: `scheduled`, with `source_event_id` the smallest event ID among intervals starting (or ending) at that tick. `delay.assumption` carries the stop if any and follows `inspection.started`.
+8. **Progress** (`VehicleState.progress_um`, `Event.progress_um`) is **distance travelled** from the path start, not chainage: a backward road run counts up from 0 and laps accumulate.
+9. **`outage_ticks`** is the length of the union of `[start, end)` intervals clipped to `[0, final_tick)`. A truncated run clips at its last tick.
+10. **Positions without terrain.** Ground `z` is `Terrain::height_mm_at`; if a point has no loaded terrain the vehicle keeps its previous `z`. Stationary vehicles sit at the origin.
+11. **Validation vs reproduction.** `RunRecord::from_files` checks internal consistency only; a forger who edits an event *and* recomputes the summary passes it. Only `RunRecord::reproduce` (an actual re-run) may be called "reproduced".

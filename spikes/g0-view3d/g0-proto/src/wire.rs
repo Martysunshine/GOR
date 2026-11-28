@@ -94,7 +94,8 @@ pub enum Request {
     RebuildScene { samples: u32 },
     /// Render straight down from `eye_height` metres above the origin (north up) with depth
     /// read-back and return a `grid` x `grid` lattice of world-space surface points.
-    DepthTopDown { grid: u32, eye_height: f64 },
+    /// `near_m > 0` overrides the near clip plane for this pass (0 = the model's own, 0.3 m here).
+    DepthTopDown { grid: u32, eye_height: f64, near_m: f64 },
     Quit,
     /// Vertical rays at the given (x, y) positions.
     ProbeHeights { points: Vec<[f64; 2]> },
@@ -365,9 +366,10 @@ impl Request {
                 w.u32(*samples);
                 K_REBUILD_SCENE
             }
-            Request::DepthTopDown { grid, eye_height } => {
+            Request::DepthTopDown { grid, eye_height, near_m } => {
                 w.u32(*grid);
                 w.f64(*eye_height);
+                w.f64(*near_m);
                 K_DEPTH_TOP_DOWN
             }
             Request::Quit => K_QUIT,
@@ -413,7 +415,7 @@ impl Request {
                 delta_m: r.f32()?,
             },
             K_REBUILD_SCENE => Request::RebuildScene { samples: r.u32()? },
-            K_DEPTH_TOP_DOWN => Request::DepthTopDown { grid: r.u32()?, eye_height: r.f64()? },
+            K_DEPTH_TOP_DOWN => Request::DepthTopDown { grid: r.u32()?, eye_height: r.f64()?, near_m: r.f64()? },
             K_QUIT => Request::Quit,
             K_PROBE_HEIGHTS => {
                 let n = r.u32()? as usize;
@@ -690,7 +692,7 @@ mod tests {
         roundtrip_request(Request::Pick { norm_x: 0.5, norm_y: 0.25 });
         roundtrip_request(Request::EditHfield { row0: 1, col0: 2, rows: 40, cols: 40, delta_m: 25.0 });
         roundtrip_request(Request::RebuildScene { samples: 257 });
-        roundtrip_request(Request::DepthTopDown { grid: 64, eye_height: 4500.0 });
+        roundtrip_request(Request::DepthTopDown { grid: 64, eye_height: 4500.0, near_m: 2000.0 });
         roundtrip_request(Request::Quit);
         roundtrip_request(Request::ProbeHeights { points: vec![[1.0, 2.0], [-3.0, 4.5]] });
         roundtrip_request(Request::AttachShm { size: 1 << 24, name: "Local\\gor-g0-1-1".into() });

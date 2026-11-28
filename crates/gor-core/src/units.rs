@@ -15,6 +15,8 @@
 //! Because the per-tick products are exact, energy and distance fixtures have
 //! **zero** numeric tolerance.
 
+use crate::geom::mul_div_round;
+
 /// Micrometres per millimetre.
 pub const UM_PER_MM: i64 = 1_000;
 /// Micrometres per metre.
@@ -41,6 +43,9 @@ pub fn step_energy_uj(power_mw: i64, tick_ms: u32) -> i64 {
         .checked_mul(i64::from(tick_ms))
         .expect("power x tick duration overflows i64")
 }
+
+/// Most fractional digits [`format_decimal`] writes.
+pub const MAX_DECIMALS: u32 = 38;
 
 /// Why a decimal could not be converted exactly.
 #[derive(Debug, thiserror::Error, PartialEq, Eq, Clone)]
@@ -88,33 +93,45 @@ pub fn parse_decimal(text: &str, decimals: u32) -> Result<i64, DecimalError> {
     if frac_sig.len() as u32 > decimals {
         return Err(DecimalError::TooPrecise { allowed: decimals, found: frac_sig.len() as u32 });
     }
+    // Accumulate in the sign of the result, so `i64::MIN` (whose magnitude does
+    // not fit a positive `i64`) parses.
+    let push = |value: i64, digit: i64| {
+        value
+            .checked_mul(10)
+            .and_then(|v| if neg { v.checked_sub(digit) } else { v.checked_add(digit) })
+            .ok_or(DecimalError::OutOfRange)
+    };
     let mut value: i64 = 0;
     for b in int_part.bytes() {
-        value = value
-            .checked_mul(10)
-            .and_then(|v| v.checked_add(i64::from(b - b'0')))
-            .ok_or(DecimalError::OutOfRange)?;
+        value = push(value, i64::from(b - b'0'))?;
     }
     let mut frac_digits = frac_sig.bytes();
     for _ in 0..decimals {
         let digit = frac_digits.next().map_or(0, |b| i64::from(b - b'0'));
-        value = value
-            .checked_mul(10)
-            .and_then(|v| v.checked_add(digit))
-            .ok_or(DecimalError::OutOfRange)?;
+        value = push(value, digit)?;
     }
-    Ok(if neg { -value } else { value })
+    Ok(value)
 }
 
 /// Format an integer scaled by `10^decimals` as a plain decimal, trimming
 /// trailing zeros but keeping at least `min_decimals`.
 /// `format_decimal(8500, 3, 0) == "8.5"`, `format_decimal(2_000, 3, 1) == "2.0"`.
+///
+/// Exact for every `i64` including `i64::MIN` (so it round-trips through
+/// [`parse_decimal`]) and for any `decimals`; a `decimals` above
+/// [`MAX_DECIMALS`] is treated as [`MAX_DECIMALS`] (an `i64` is below
+/// `10^19`, so it is already a pure fraction there).
 pub fn format_decimal(value: i64, decimals: u32, min_decimals: u32) -> String {
     let neg = value < 0;
     let abs = value.unsigned_abs();
-    let scale = 10u64.pow(decimals);
-    let int_part = abs / scale;
-    let frac = abs % scale;
+    let decimals = decimals.min(MAX_DECIMALS);
+    // 10^19 is the largest power of ten that fits a u64; beyond it every i64 is below one unit.
+    let (int_part, frac) = if decimals > 19 {
+        (0, abs)
+    } else {
+        let scale = 10u64.pow(decimals);
+        (abs / scale, abs % scale)
+    };
     let mut frac_str = if decimals == 0 { String::new() } else { format!("{frac:0width$}", width = decimals as usize) };
     while frac_str.len() > min_decimals as usize && frac_str.ends_with('0') {
         frac_str.pop();
@@ -143,12 +160,13 @@ pub fn mm_as_m(mm: i64) -> String {
     format_decimal(mm, 3, 1)
 }
 
-/// Microjoules as watt-hours, exact to six decimals of a Wh, trimmed.
-/// `7_200_000_000 -> "2.0"`.
+/// Microjoules as watt-hours to six decimals of a Wh (micro-watt-hours),
+/// **rounded to nearest** (ties away from zero), trimmed to at least one
+/// decimal. `7_200_000_000 -> "2.0"`.
 pub fn uj_as_wh(uj: i64) -> String {
-    // 1 Wh = 3.6e9 uJ. Scale to micro-Wh exactly where possible.
-    let micro_wh = (i128::from(uj) * 1_000_000) / i128::from(UJ_PER_WH);
-    format_decimal(micro_wh as i64, 6, 1)
+    // 1 Wh = 3.6e9 uJ, so 1 micro-Wh = 3600 uJ.
+    let micro_wh = mul_div_round(uj, 1_000_000, UJ_PER_WH);
+    format_decimal(micro_wh, 6, 1)
 }
 
 #[cfg(test)]
@@ -199,6 +217,48 @@ mod tests {
         for v in [-1_234_567_i64, -1, 0, 1, 999, 1_000, 80_000_000] {
             assert_eq!(parse_decimal(&format_decimal(v, 3, 0), 3), Ok(v));
         }
+    }
+
+    #[test]
+    fn i64_min_round_trips_through_format_and_parse() {
+        let s = format_decimal(i64::MIN, 3, 0);
+        assert_eq!(s, "-9223372036854775.808");
+        assert_eq!(parse_decimal(&s, 3), Ok(i64::MIN));
+        for decimals in [0, 1, 6, 18, 19] {
+            for v in [i64::MIN, i64::MAX, i64::MIN + 1, 0, -1] {
+                assert_eq!(parse_decimal(&format_decimal(v, decimals, 0), decimals), Ok(v), "{v} / {decimals}");
+            }
+        }
+        // One past either end is out of range, not a wrapped value.
+        assert_eq!(parse_decimal("9223372036854775.808", 3), Err(DecimalError::OutOfRange));
+        assert_eq!(parse_decimal("-9223372036854775.809", 3), Err(DecimalError::OutOfRange));
+        assert_eq!(parse_decimal("9223372036854775.807", 3), Ok(i64::MAX));
+    }
+
+    #[test]
+    fn format_decimal_does_not_panic_for_large_decimals() {
+        assert_eq!(format_decimal(5, 19, 0), "0.0000000000000000005");
+        assert_eq!(format_decimal(5, 25, 0), "0.0000000000000000000000005");
+        assert_eq!(format_decimal(-5, 20, 1), "-0.00000000000000000005");
+        assert_eq!(format_decimal(i64::MIN, 38, 0), format!("-0.{}9223372036854775808", "0".repeat(19)));
+        // Above MAX_DECIMALS the digit count is clamped, never a panic or a huge string.
+        assert_eq!(format_decimal(0, u32::MAX, 0), "0");
+        assert_eq!(format_decimal(5, u32::MAX, 0).len(), 2 + MAX_DECIMALS as usize);
+    }
+
+    #[test]
+    fn watt_hours_round_to_nearest_micro_wh() {
+        assert_eq!(uj_as_wh(2 * UJ_PER_WH), "2.0");
+        assert_eq!(uj_as_wh(0), "0.0");
+        assert_eq!(uj_as_wh(3_600), "0.000001"); // exactly 1 micro-Wh
+        // 1 micro-Wh = 3600 uJ: 1799 rounds down, 1800 up (ties away from zero).
+        assert_eq!(uj_as_wh(1_799), "0.0");
+        assert_eq!(uj_as_wh(1_800), "0.000001");
+        assert_eq!(uj_as_wh(5_399), "0.000001");
+        assert_eq!(uj_as_wh(5_400), "0.000002");
+        assert_eq!(uj_as_wh(-1_800), "-0.000001");
+        assert_eq!(uj_as_wh(-1_799), "0.0");
+        assert_eq!(uj_as_wh(i64::MAX), "2562047788.015216");
     }
 
     #[test]

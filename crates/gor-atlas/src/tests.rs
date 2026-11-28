@@ -589,3 +589,158 @@ fn opening_from_any_pack_source() {
     assert_eq!(pack.root(), Path::new("memory:test"));
     assert_eq!(pack.places().features.len(), 3);
 }
+
+// ---------------------------------------------------------------------------
+// Hardening: pack sources, manifest edits not covered by a hash
+// ---------------------------------------------------------------------------
+
+#[test]
+fn dirsource_cannot_alias_other_files_or_devices() {
+    use gor_core::pack::PackSource;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("world.json"), b"{}").unwrap();
+    std::fs::create_dir(dir.path().join("terrain")).unwrap();
+    std::fs::write(dir.path().join("terrain").join("c+0000_+0000.i16le"), [1u8, 0]).unwrap();
+    let src = DirSource::new(dir.path());
+    assert_eq!(src.read("world.json").unwrap().as_deref(), Some(&b"{}"[..]));
+    assert_eq!(src.read("terrain/c+0000_+0000.i16le").unwrap().as_deref(), Some(&[1u8, 0][..]));
+    assert_eq!(src.read("absent.json").unwrap(), None);
+    // Names the platform would resolve to another file or a device are refused outright ...
+    for unsafe_name in
+        ["world.json.", "world.json ", "nul", "NUL.txt", "con", "aux.json", "a\nb", "world.json:stream", "../world.json"]
+    {
+        assert!(src.read(unsafe_name).is_err(), "{unsafe_name:?} must be refused");
+    }
+    // ... and a different spelling of an existing file (case, on a case-insensitive file system)
+    // is "not in the pack", never that file's bytes.
+    for alias in ["WORLD.JSON", "World.Json", "TERRAIN/c+0000_+0000.i16le", "terrain/C+0000_+0000.I16LE"] {
+        assert!(matches!(src.read(alias), Ok(None)), "{alias:?} aliased to an existing file");
+    }
+    // The pack root itself may be spelled any way the caller likes (relative, with `..`).
+    let roundabout = dir.path().join("terrain").join("..");
+    assert_eq!(DirSource::new(roundabout).read("world.json").unwrap().as_deref(), Some(&b"{}"[..]));
+}
+
+#[test]
+fn verify_assets_rejects_entries_for_files_that_are_not_in_the_pack() {
+    use gor_core::pack::{AssetEntry, PackLabel, content_hash, verify_assets};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("world.json"), b"{}").unwrap();
+    let src = DirSource::new(dir.path());
+    let label = PackLabel { pack_type: "exercise".into(), pack_id: "x".into(), root: "r".into() };
+    let entry =
+        |path: &str, data: &[u8]| AssetEntry { path: path.into(), bytes: data.len() as u64, sha256: sha256_hex(data) };
+    let check = |assets: Vec<AssetEntry>| {
+        let h = content_hash(&assets);
+        verify_assets(&src, &label, &assets, &h, "reinstall")
+    };
+    check(vec![entry("world.json", b"{}")]).unwrap();
+    // The reviewer's two entries: neither file exists under that exact name.
+    let err = check(vec![entry("nul", b""), entry("world.json.", b"{}")]).unwrap_err();
+    assert!(matches!(&err, PackError::UnsafePath { asset, .. } if asset == "nul"), "{err:?}");
+    let err = check(vec![entry("world.json.", b"{}")]).unwrap_err();
+    assert!(matches!(&err, PackError::UnsafePath { asset, .. } if asset == "world.json."), "{err:?}");
+    // A differently-cased entry is a missing asset, not a pass.
+    let err = check(vec![entry("WORLD.JSON", b"{}")]).unwrap_err();
+    assert!(matches!(&err, PackError::MissingAsset { asset, .. } if asset == "WORLD.JSON"), "{err:?}");
+    // The same file listed under two spellings is refused before any file is read.
+    let err = check(vec![entry("world.json", b"{}"), entry("WORLD.JSON", b"{}")]).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("differ only by letter case")),
+        "{err:?}"
+    );
+}
+
+/// A fixture copy whose manifest is edited by `edit` (hashes untouched; `manifest.json` has none).
+fn open_edited_fixture(edit: fn(&mut serde_json::Value)) -> Result<AtlasPack, PackError> {
+    let (_o, copy, _) = altered_copy(move |d| {
+        let mut m = fixture::read_manifest(d).unwrap();
+        edit(&mut m);
+        fixture::write_manifest(d, &m).unwrap();
+    });
+    AtlasPack::open(copy.path())
+}
+
+#[test]
+fn a_known_packs_extent_is_checked_against_its_constants() {
+    // The fixture grid (12 x 6 cells of 3600 arc-seconds) exactly covers its bounds, so it is
+    // self-consistent. Claiming to be `ukraine-region` makes the table check apply.
+    let err = open_edited_fixture(|m| m["pack_id"] = "ukraine-region".into()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. }
+            if detail.contains("bounds W 20 E 32 S 44 N 50") && detail.contains("W 13 E 45 S 43 N 57")),
+        "{err:?}"
+    );
+    // An unknown pack id skips the table but keeps the consistency check.
+    open_edited_fixture(|m| m["pack_id"] = "some-future-pack".into()).unwrap();
+    let err = open_edited_fixture(|m| m["bounds"]["east_deg"] = 33.into()).unwrap_err();
+    assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("does not cover the bounds")), "{err:?}");
+}
+
+#[test]
+fn a_pack_in_a_known_packs_directory_cannot_rename_itself_out_of_the_check() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("ukraine-region");
+    fixture::write_fixture_pack(&dir).unwrap();
+    let mut m = fixture::read_manifest(&dir).unwrap();
+    m["pack_id"] = "renamed".into();
+    fixture::write_manifest(&dir, &m).unwrap();
+    let err = AtlasPack::open(&dir).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("pack_id") && detail.contains("ukraine-region")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn required_attribution_is_enforced_on_open() {
+    let err = open_edited_fixture(|m| {
+        m["sources"][1].as_object_mut().unwrap().remove("credit");
+        m["sources"][1].as_object_mut().unwrap().remove("notice");
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("copernicus-dem-glo90") && detail.contains("credit")),
+        "{err:?}"
+    );
+    let err = open_edited_fixture(|m| {
+        m["sources"][1].as_object_mut().unwrap().remove("notice");
+    })
+    .unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("copernicus-dem-glo90") && detail.contains("notice")),
+        "{err:?}"
+    );
+    let err = open_edited_fixture(|m| m["sources"][0]["credit"] = "".into()).unwrap_err();
+    assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("natural-earth")), "{err:?}");
+    let err = open_edited_fixture(|m| {
+        m["sources"].as_array_mut().unwrap().remove(0);
+    })
+    .unwrap_err();
+    assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("natural-earth")), "{err:?}");
+    // A source that does not require attribution may omit it.
+    open_edited_fixture(|m| {
+        m["sources"].as_array_mut().unwrap().push(serde_json::json!({
+            "id": "other", "title": "Other", "version": "1", "date": "2026-01-01",
+            "url": "https://example.invalid/o", "licence": "CC0"
+        }));
+    })
+    .unwrap();
+}
+
+#[test]
+fn unsafe_and_case_colliding_manifest_asset_paths_are_refused() {
+    let err = open_edited_fixture(|m| {
+        m["assets"].as_array_mut().unwrap().push(serde_json::json!({ "path": "nul", "bytes": 0, "sha256": "" }));
+    })
+    .unwrap_err();
+    assert!(matches!(&err, PackError::UnsafePath { asset, .. } if asset == "nul"), "{err:?}");
+    let err = open_edited_fixture(|m| {
+        let path = m["assets"][0]["path"].as_str().unwrap().to_uppercase();
+        let mut copy = m["assets"][0].clone();
+        copy["path"] = path.into();
+        m["assets"].as_array_mut().unwrap().push(copy);
+    })
+    .unwrap_err();
+    assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("differ only by letter case")), "{err:?}");
+}

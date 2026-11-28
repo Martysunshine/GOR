@@ -1,0 +1,424 @@
+//! The MJCF text of a scene.
+//!
+//! It is a **pure function** of the validated input: bodies are written in ID order, every length
+//! is an integer number of micrometres printed as decimal metres, and no floating-point value is
+//! ever formatted (the few ratios MuJoCo wants are integer fractions printed to nine places). Two
+//! builds from the same neighbourhood, in any input order, give byte-identical text.
+//!
+//! The height samples are **not** in the text. MuJoCo normalises an `elevation` attribute to the
+//! data's own minimum and maximum, which would rescale the whole scene on every edit; instead the
+//! samples are written into the compiled model with the pack-wide fixed normalisation. A comment
+//! carries the SHA-256 of the samples so that different terrain still gives different text.
+//!
+//! Collision groups used below: group 0 = solid geometry (terrain, obstacles, vehicle bodies),
+//! group 1 = visual only (open barriers, route overlays, rotors), group 2 = findability markers.
+
+use crate::error::PhysicsError;
+use crate::layout::{EntityPlacement, Layout, LocalGeom, RoutePiece, Spec, Um3, VehiclePlacement};
+use gor_core::canon::sha256_hex;
+use gor_core::snapshot::MotionKind;
+use std::fmt::Write;
+
+/// Rendering-related model settings. The defaults are what the 3D worker expects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneOptions {
+    /// Whether the sun casts shadows (an extra shadow-map pass over the whole scene).
+    pub shadows: bool,
+    /// Offscreen multisampling (`visual/quality offsamples`), 0..=16.
+    pub msaa_samples: u32,
+    /// Offscreen framebuffer size (`visual/global offwidth/offheight`). A frame can be at most this big.
+    pub offscreen_width: u32,
+    pub offscreen_height: u32,
+}
+
+impl Default for SceneOptions {
+    fn default() -> Self {
+        Self {
+            shadows: false,
+            msaa_samples: 4,
+            offscreen_width: 1920,
+            offscreen_height: 1080,
+        }
+    }
+}
+
+impl SceneOptions {
+    pub(crate) fn validate(&self) -> Result<(), PhysicsError> {
+        if self.msaa_samples > 16 {
+            return Err(PhysicsError::invalid(
+                "msaa_samples",
+                format!("{} must be 0..=16", self.msaa_samples),
+            ));
+        }
+        for (field, v) in [
+            ("offscreen_width", self.offscreen_width),
+            ("offscreen_height", self.offscreen_height),
+        ] {
+            if !(16..=8192).contains(&v) {
+                return Err(PhysicsError::invalid(
+                    field,
+                    format!("{v} must be 16..=8192"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Distance of the near clip plane, micrometres (0.2 m: a 1.2 m drone fills the view from ~2 m).
+const ZNEAR_UM: i64 = 200_000;
+/// Smallest far clip plane, micrometres (3 km).
+const ZFAR_MIN_UM: i64 = 3_000_000_000;
+/// Smallest extent, micrometres (10 m).
+const EXTENT_MIN_UM: i64 = 10_000_000;
+/// Height of a vehicle's findability pole, metres.
+const MARKER_POLE_M: &str = "80";
+
+/// `value / 10^decimals` as text: no exponent, no trailing zeros, `-0` never printed.
+pub(crate) fn fmt_fixed(value: i64, decimals: u32) -> String {
+    let scale = 10i128.pow(decimals);
+    let v = i128::from(value);
+    let (ip, fp) = (v.abs() / scale, v.abs() % scale);
+    let mut s = String::new();
+    if v < 0 {
+        s.push('-');
+    }
+    let _ = write!(s, "{ip}");
+    if fp != 0 {
+        let frac = format!("{fp:0width$}", width = decimals as usize);
+        s.push('.');
+        s.push_str(frac.trim_end_matches('0'));
+    }
+    s
+}
+
+/// Micrometres as metres.
+fn m(um: i64) -> String {
+    fmt_fixed(um, 6)
+}
+
+fn v3(p: Um3) -> String {
+    format!("{} {} {}", m(p[0]), m(p[1]), m(p[2]))
+}
+
+/// `numerator / denominator` to nine decimals (both positive).
+fn ratio(numerator: i64, denominator: i64) -> String {
+    let scaled = crate::grid::div_round(
+        i128::from(numerator) * 1_000_000_000,
+        i128::from(denominator),
+    );
+    fmt_fixed(scaled as i64, 9)
+}
+
+/// View parameters derived from the patch alone.
+pub(crate) struct View {
+    pub extent_um: i64,
+    pub zfar_um: i64,
+}
+
+pub(crate) fn view_of(spec: &Spec) -> View {
+    let g = &spec.grid;
+    let side_um = i64::from((g.cols - 1).max(g.rows - 1)) * g.cell_mm * 1000;
+    let extent_um = side_um.max(EXTENT_MIN_UM);
+    View {
+        extent_um,
+        zfar_um: (4 * extent_um).max(ZFAR_MIN_UM),
+    }
+}
+
+pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> String {
+    let g = &spec.grid;
+    let view = view_of(spec);
+    let t = &layout.terrain;
+    let mut out =
+        String::with_capacity(8 * 1024 + 400 * (layout.entities.len() + layout.routes.len()));
+
+    let mut bytes = Vec::with_capacity(g.heights_q.len() * 2);
+    for q in &g.heights_q {
+        bytes.extend_from_slice(&q.to_le_bytes());
+    }
+    let centre_ground = g.ground_mm(
+        (g.west_mm() + g.east_mm()) / 2,
+        (g.south_mm() + g.north_mm()) / 2,
+    );
+
+    let _ = writeln!(out, "<mujoco model=\"gor-scene\">");
+    let _ = writeln!(
+        out,
+        "  <!-- gor-physics scene; the height samples are written after compile, not listed here -->"
+    );
+    let _ = writeln!(
+        out,
+        "  <!-- terrain: {} x {} samples, cell {} mm, range {}..{} mm, sha256 {} -->",
+        g.cols,
+        g.rows,
+        g.cell_mm,
+        g.z_min_mm,
+        g.z_max_mm,
+        sha256_hex(&bytes)
+    );
+    let _ = writeln!(out, "  <compiler angle=\"degree\" eulerseq=\"xyz\"/>");
+    let _ = writeln!(
+        out,
+        "  <!-- extent fixes the length scale MuJoCo multiplies znear/zfar by: near {} m, far {} m -->",
+        m(ZNEAR_UM),
+        m(view.zfar_um)
+    );
+    let _ = writeln!(
+        out,
+        "  <statistic center=\"{} {} {}\" extent=\"{}\" meansize=\"1\"/>",
+        m(t.centre_um[0]),
+        m(t.centre_um[1]),
+        m(centre_ground * 1000),
+        m(view.extent_um)
+    );
+    let _ = writeln!(out, "  <visual>");
+    let _ = writeln!(
+        out,
+        "    <global fovy=\"45\" offwidth=\"{}\" offheight=\"{}\"/>",
+        opts.offscreen_width, opts.offscreen_height
+    );
+    let _ = writeln!(
+        out,
+        "    <quality offsamples=\"{}\" shadowsize=\"2048\"/>",
+        opts.msaa_samples
+    );
+    let _ = writeln!(
+        out,
+        "    <map znear=\"{}\" zfar=\"{}\" shadowclip=\"0.1\"/>",
+        ratio(ZNEAR_UM, view.extent_um),
+        ratio(view.zfar_um, view.extent_um)
+    );
+    let _ = writeln!(
+        out,
+        "    <headlight ambient=\"0.38 0.38 0.38\" diffuse=\"0.15 0.15 0.15\" specular=\"0 0 0\"/>"
+    );
+    let _ = writeln!(out, "  </visual>");
+
+    // One texture tile every 20 m (one checker square 10 m), at most 256 repeats across the patch.
+    let side_m = view.extent_um / 1_000_000;
+    let repeat = (side_m / 20).clamp(1, 256);
+    let _ = writeln!(out, "  <asset>");
+    let _ = writeln!(
+        out,
+        "    <texture name=\"sky\" type=\"skybox\" builtin=\"gradient\" rgb1=\"0.42 0.60 0.85\" rgb2=\"0.80 0.87 0.95\" width=\"128\" height=\"768\"/>"
+    );
+    let _ = writeln!(
+        out,
+        "    <hfield name=\"terrain\" nrow=\"{}\" ncol=\"{}\" size=\"{} {} {} 2\"/>",
+        g.rows,
+        g.cols,
+        m(t.half_um[0]),
+        m(t.half_um[1]),
+        m(t.z_range_um)
+    );
+    let _ = writeln!(
+        out,
+        "    <texture name=\"terrain_tex\" type=\"2d\" builtin=\"checker\" rgb1=\"0.40 0.53 0.29\" rgb2=\"0.33 0.46 0.25\" mark=\"edge\" markrgb=\"0.24 0.34 0.19\" width=\"256\" height=\"256\"/>"
+    );
+    let _ = writeln!(
+        out,
+        "    <material name=\"terrain_mat\" texture=\"terrain_tex\" texrepeat=\"{repeat} {repeat}\" texuniform=\"false\" specular=\"0\" shininess=\"0\"/>"
+    );
+    for line in [
+        "<material name=\"marker\" rgba=\"1 0.35 0.05 1\" emission=\"1\" specular=\"0\" shininess=\"0\"/>",
+        "<material name=\"drone_dark\" rgba=\"0.13 0.13 0.15 1\" specular=\"0.3\" shininess=\"0.5\"/>",
+        "<material name=\"rotor\" rgba=\"0.20 0.55 0.90 0.75\" specular=\"0.2\" shininess=\"0.3\"/>",
+        "<material name=\"rover_body\" rgba=\"0.95 0.85 0.15 1\" specular=\"0.2\" shininess=\"0.3\"/>",
+        "<material name=\"rover_wheel\" rgba=\"0.10 0.10 0.10 1\" specular=\"0\" shininess=\"0\"/>",
+    ] {
+        let _ = writeln!(out, "    {line}");
+    }
+    let _ = writeln!(out, "  </asset>");
+
+    let _ = writeln!(out, "  <worldbody>");
+    let _ = writeln!(
+        out,
+        "    <light name=\"sun\" mode=\"fixed\" directional=\"true\" pos=\"0 0 1000\" dir=\"-0.62 -0.42 -0.66\" diffuse=\"0.95 0.92 0.85\" ambient=\"0.05 0.05 0.05\" specular=\"0.05 0.05 0.05\" castshadow=\"{}\"/>",
+        opts.shadows
+    );
+    let _ = writeln!(
+        out,
+        "    <geom name=\"terrain\" type=\"hfield\" hfield=\"terrain\" pos=\"{} {} {}\" material=\"terrain_mat\" contype=\"1\" conaffinity=\"1\" group=\"0\"/>",
+        m(t.centre_um[0]),
+        m(t.centre_um[1]),
+        m(t.z_min_um)
+    );
+    for e in &layout.entities {
+        entity(&mut out, e);
+    }
+    for r in &layout.routes {
+        route_piece(&mut out, r);
+    }
+    for v in &layout.vehicles {
+        vehicle(&mut out, v);
+    }
+    let _ = writeln!(out, "  </worldbody>");
+    let _ = writeln!(out, "</mujoco>");
+    out
+}
+
+fn entity(out: &mut String, e: &EntityPlacement) {
+    let (contact, group) = if e.solid {
+        ("contype=\"1\" conaffinity=\"1\"", 0)
+    } else {
+        ("contype=\"0\" conaffinity=\"0\"", 1)
+    };
+    let _ = writeln!(
+        out,
+        "    <body name=\"entity:{id}\" pos=\"{pos}\" euler=\"0 0 {yaw}\">",
+        id = e.id,
+        pos = v3(e.body_pos_um),
+        yaw = fmt_fixed(i64::from(e.yaw_mdeg), 3)
+    );
+    let shape = match &e.geom {
+        LocalGeom::Box { centre, half } => format!(
+            "type=\"box\" size=\"{}\" pos=\"{}\"",
+            v3(*half),
+            v3(*centre)
+        ),
+        LocalGeom::Cylinder { from, to, radius } => {
+            format!(
+                "type=\"cylinder\" fromto=\"{} {}\" size=\"{}\"",
+                v3(*from),
+                v3(*to),
+                m(*radius)
+            )
+        }
+        LocalGeom::Ellipsoid { half } => format!("type=\"ellipsoid\" size=\"{}\"", v3(*half)),
+    };
+    let _ = writeln!(
+        out,
+        "      <geom name=\"entity:{}\" {shape} rgba=\"{}\" {contact} group=\"{group}\"/>",
+        e.id, e.rgba
+    );
+    let _ = writeln!(out, "    </body>");
+}
+
+fn route_piece(out: &mut String, r: &RoutePiece) {
+    let rgba = if r.closed {
+        "0.90 0.10 0.10 1"
+    } else {
+        "0.93 0.93 0.88 1"
+    };
+    let _ = writeln!(
+        out,
+        "    <geom name=\"{}\" type=\"capsule\" fromto=\"{} {}\" size=\"{}\" rgba=\"{rgba}\" contype=\"0\" conaffinity=\"0\" group=\"1\"/>",
+        r.name,
+        v3(r.from),
+        v3(r.to),
+        m(r.radius_um)
+    );
+}
+
+fn vehicle(out: &mut String, v: &VehiclePlacement) {
+    let id = &v.id;
+    let _ = writeln!(
+        out,
+        "    <body name=\"vehicle:{id}\" mocap=\"true\" pos=\"{}\">",
+        v3(v.pos_um)
+    );
+    let solid = "contype=\"2\" conaffinity=\"1\" group=\"0\"";
+    let visual = "contype=\"0\" conaffinity=\"0\" group=\"1\"";
+    let marker = "contype=\"0\" conaffinity=\"0\" group=\"2\"";
+    let mut geom = |line: String| {
+        let _ = writeln!(out, "      {line}");
+    };
+    match v.motion {
+        MotionKind::AerialWaypoints => {
+            // A small quadrotor, about 1.2 m across rotor tip to rotor tip.
+            geom(format!(
+                "<geom name=\"vehicle:{id}:hub\" type=\"box\" size=\"0.14 0.14 0.045\" material=\"drone_dark\" {solid}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:arm_a\" type=\"capsule\" fromto=\"-0.42 -0.42 0 0.42 0.42 0\" size=\"0.022\" material=\"drone_dark\" {visual}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:arm_b\" type=\"capsule\" fromto=\"-0.42 0.42 0 0.42 -0.42 0\" size=\"0.022\" material=\"drone_dark\" {visual}/>"
+            ));
+            for (name, x, y) in [
+                ("ne", "0.42", "0.42"),
+                ("nw", "-0.42", "0.42"),
+                ("sw", "-0.42", "-0.42"),
+                ("se", "0.42", "-0.42"),
+            ] {
+                geom(format!(
+                    "<geom name=\"vehicle:{id}:rotor_{name}\" type=\"cylinder\" pos=\"{x} {y} 0.05\" size=\"0.18 0.006\" material=\"rotor\" {visual}/>"
+                ));
+            }
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_pole\" type=\"capsule\" fromto=\"0 0 0.8 0 0 {MARKER_POLE_M}\" size=\"0.1\" material=\"marker\" {marker}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_beacon\" type=\"sphere\" pos=\"0 0 {MARKER_POLE_M}\" size=\"5\" material=\"marker\" {marker}/>"
+            ));
+        }
+        MotionKind::GroundRoad => {
+            // The body origin is the point on the ground between the wheels.
+            geom(format!(
+                "<geom name=\"vehicle:{id}:chassis\" type=\"box\" pos=\"0 0 0.32\" size=\"0.6 0.35 0.14\" material=\"rover_body\" {solid}/>"
+            ));
+            for (name, x, y) in [
+                ("fl", "0.38", "0.42"),
+                ("fr", "0.38", "-0.42"),
+                ("rl", "-0.38", "0.42"),
+                ("rr", "-0.38", "-0.42"),
+            ] {
+                geom(format!(
+                    "<geom name=\"vehicle:{id}:wheel_{name}\" type=\"cylinder\" pos=\"{x} {y} 0.16\" euler=\"90 0 0\" size=\"0.16 0.06\" material=\"rover_wheel\" {visual}/>"
+                ));
+            }
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_pole\" type=\"capsule\" fromto=\"0 0 0.6 0 0 40\" size=\"0.1\" material=\"marker\" {marker}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_beacon\" type=\"sphere\" pos=\"0 0 40\" size=\"3\" material=\"marker\" {marker}/>"
+            ));
+        }
+    }
+    let _ = writeln!(out, "    </body>");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_point_text_is_exact_and_trimmed() {
+        assert_eq!(fmt_fixed(0, 6), "0");
+        assert_eq!(fmt_fixed(1_000_000, 6), "1");
+        assert_eq!(fmt_fixed(1_500_000, 6), "1.5");
+        assert_eq!(fmt_fixed(-250, 6), "-0.00025");
+        assert_eq!(fmt_fixed(-12_345_678, 6), "-12.345678");
+        assert_eq!(fmt_fixed(90_000, 3), "90");
+        assert_eq!(fmt_fixed(359_999, 3), "359.999");
+        assert_eq!(fmt_fixed(7, 9), "0.000000007");
+    }
+
+    #[test]
+    fn ratios_are_integer_fractions() {
+        assert_eq!(ratio(200_000, 1_024_000_000), "0.000195313");
+        assert_eq!(ratio(4_096_000_000, 1_024_000_000), "4");
+    }
+
+    #[test]
+    fn options_are_checked() {
+        assert!(SceneOptions::default().validate().is_ok());
+        assert!(
+            SceneOptions {
+                msaa_samples: 99,
+                ..SceneOptions::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            SceneOptions {
+                offscreen_width: 0,
+                ..SceneOptions::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+}

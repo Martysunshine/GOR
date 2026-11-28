@@ -27,7 +27,7 @@ pub fn position_lines(pos: PosMm) -> [String; 3] {
 pub fn increment_decimals(z_quantum_mm: i64) -> u32 {
     let mut q = z_quantum_mm.unsigned_abs().max(1);
     let mut d = 3;
-    while d > 0 && q % 10 == 0 {
+    while d > 0 && q.is_multiple_of(10) {
         q /= 10;
         d -= 1;
     }

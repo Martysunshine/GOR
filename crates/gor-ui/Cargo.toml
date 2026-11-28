@@ -7,10 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 # Deliberately narrow while other crates are being built in parallel: the UI
-# depends only on the frozen gor-core contract and egui. Adapters to gor-sim,
-# gor-exercise and gor-atlas are added at integration.
+# depends on the frozen gor-core contract, egui and the finished gor-atlas
+# (the atlas screen draws an opened `AtlasPack`). Adapters to gor-sim and
+# gor-exercise are added at integration.
 [dependencies]
 gor-core.workspace = true
+gor-atlas.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -18,6 +20,14 @@ thiserror.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
+# The synthetic atlas pack (`gor_atlas::fixture`) is a feature of an existing
+# dependency, only for test builds; no package is added.
+gor-atlas = { workspace = true, features = ["fixture"] }
+# egui 0.37 ships no fonts by default and egui_kittest panics on a glyph no
+# font can draw. The tests lay out real text, so they use the same bundled
+# fonts a host gets from eframe. This is a feature of an existing dependency,
+# only for test builds; no package is added and the lock file is unchanged.
+egui = { workspace = true, features = ["default_fonts"] }
 
 [lints]
 workspace = true

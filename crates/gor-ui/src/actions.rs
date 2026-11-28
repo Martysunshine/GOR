@@ -6,11 +6,13 @@
 //! engine's run controller, the 3D worker or the screen router.
 //!
 //! The enum is deliberately exhaustive (no `#[non_exhaustive]`): when a later
-//! stage adds a variant (planned: `OpenExercise`, `Edit(..)`, `Undo`, `Redo`,
-//! `SaveRevision`, `OpenRevision`, `JumpToChainage`), the host's `match` stops
-//! compiling until it handles it, so no action is silently dropped.
+//! stage adds a variant (planned: `Edit(..)`, `Undo`, `Redo`, `SaveRevision`,
+//! `OpenRevision`, `JumpToChainage`), the host's `match` stops compiling until
+//! it handles it, so no action is silently dropped.
 
+use crate::atlas_state::AtlasSelection;
 use crate::view::ViewMode;
+use gor_core::ids::ExerciseId;
 use gor_core::snapshot::Selection;
 
 /// One request from the UI to the host.
@@ -40,12 +42,21 @@ pub enum UiAction {
     OpenAtlas,
     /// Return to the start screen.
     BackToStart,
+    /// Open the exercise with this id (start screen only; the atlas never
+    /// emits it: clicking the map only explores the atlas).
+    OpenExercise(ExerciseId),
+    /// Quit the application (start screen).
+    Exit,
+    /// The atlas selection changed (a country or a place, or cleared). The
+    /// atlas screen has already applied it to its [`AtlasState`](crate::atlas_state::AtlasState);
+    /// the host only needs to observe it. Never opens an exercise.
+    AtlasSelect(Option<AtlasSelection>),
 }
 
 impl UiAction {
     /// Whether this action only changes view state (the host may still observe it,
     /// e.g. to forward a selection to the 3D worker).
     pub fn is_view_only(&self) -> bool {
-        matches!(self, UiAction::Select(_) | UiAction::SetView(_))
+        matches!(self, UiAction::Select(_) | UiAction::SetView(_) | UiAction::AtlasSelect(_))
     }
 }

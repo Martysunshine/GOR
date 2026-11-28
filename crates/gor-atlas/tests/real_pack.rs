@@ -207,3 +207,110 @@ fn a_copy_missing_one_asset_names_it_and_the_installed_pack_is_untouched() {
     println!("{err}");
     assert_eq!(snapshot(&dir), before, "the installed pack was not modified");
 }
+
+/// A temp copy of the real pack with `edit` applied to its parsed manifest (hashes untouched:
+/// `manifest.json` itself is not covered by the content hash, which is the point of these tests).
+fn copy_with_edited_manifest(edit: impl FnOnce(&mut serde_json::Value)) -> Option<tempfile::TempDir> {
+    let dir = pack_dir();
+    if !dir.join("manifest.json").is_file() {
+        println!("SKIPPED: real atlas pack not present yet ({})", dir.display());
+        return None;
+    }
+    let copy = tempfile::tempdir().unwrap();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), copy.path().join(entry.file_name())).unwrap();
+    }
+    let path = copy.path().join("manifest.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut manifest);
+    std::fs::write(&path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    Some(copy)
+}
+
+#[test]
+fn a_manifest_edit_that_mis_georeferences_the_relief_is_refused() {
+    // Shift the whole grid one degree east: the 1920 x 840 grid at 60 arc-seconds still exactly
+    // covers the (edited) bounds, so only the known-extent check can notice.
+    let Some(copy) = copy_with_edited_manifest(|m| {
+        m["bounds"]["west_deg"] = 14.into();
+        m["bounds"]["east_deg"] = 46.into();
+    }) else {
+        return;
+    };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. }
+            if detail.contains("bounds") && detail.contains("ukraine-region") && detail.contains("mis-georeferenced")),
+        "{err:?}"
+    );
+    assert_eq!(err.remedy(), reinstall_remedy(DEFAULT_PACK_DIR));
+
+    // Each edge on its own, and a grid that no longer covers the bounds.
+    for (edge, value) in [("west_deg", 12), ("east_deg", 44), ("south_deg", 44), ("north_deg", 58)] {
+        let Some(copy) = copy_with_edited_manifest(|m| m["bounds"][edge] = value.into()) else { return };
+        let err = AtlasPack::open(copy.path()).unwrap_err();
+        assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("bounds")), "{edge}: {err:?}");
+    }
+    let Some(copy) = copy_with_edited_manifest(|m| m["relief"]["cell_arcsec"] = 30.into()) else { return };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("does not cover the bounds")), "{err:?}");
+
+    // The unedited copy opens (the harness itself is sound).
+    let Some(copy) = copy_with_edited_manifest(|_| {}) else { return };
+    AtlasPack::open(copy.path()).unwrap();
+}
+
+#[test]
+fn required_credit_and_notice_cannot_be_dropped_from_the_manifest() {
+    let strip = |source: &'static str, keys: &'static [&'static str]| {
+        copy_with_edited_manifest(move |m| {
+            for s in m["sources"].as_array_mut().unwrap() {
+                if s["id"] == source {
+                    for k in keys {
+                        s.as_object_mut().unwrap().remove(*k);
+                    }
+                }
+            }
+        })
+    };
+    // The reviewer's case: Copernicus credit and notice both removed.
+    let Some(copy) = strip("copernicus-dem-glo90", &["credit", "notice"]) else { return };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("copernicus-dem-glo90") && detail.contains("credit")),
+        "{err:?}"
+    );
+    // The notice alone.
+    let Some(copy) = strip("copernicus-dem-glo90", &["notice"]) else { return };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("copernicus-dem-glo90") && detail.contains("notice")),
+        "{err:?}"
+    );
+    // Natural Earth credit.
+    let Some(copy) = strip("natural-earth", &["credit"]) else { return };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(
+        matches!(&err, PackError::Invalid { detail, .. } if detail.contains("natural-earth") && detail.contains("credit")),
+        "{err:?}"
+    );
+    // A blank credit is no credit; a whole source dropped is refused too.
+    let Some(copy) = copy_with_edited_manifest(|m| {
+        for s in m["sources"].as_array_mut().unwrap() {
+            if s["id"] == "natural-earth" {
+                s["credit"] = "   ".into();
+            }
+        }
+    }) else {
+        return;
+    };
+    assert!(matches!(AtlasPack::open(copy.path()).unwrap_err(), PackError::Invalid { .. }));
+    let Some(copy) =
+        copy_with_edited_manifest(|m| m["sources"].as_array_mut().unwrap().retain(|s| s["id"] != "copernicus-dem-glo90"))
+    else {
+        return;
+    };
+    let err = AtlasPack::open(copy.path()).unwrap_err();
+    assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("copernicus-dem-glo90")), "{err:?}");
+}

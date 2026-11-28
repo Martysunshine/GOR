@@ -60,6 +60,7 @@ mod imp {
         fn IsHungAppWindow(hwnd: Hwnd) -> i32;
         fn GetForegroundWindow() -> Hwnd;
         fn GetClassNameW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
+        fn GetWindowTextW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
         fn SendMessageTimeoutW(
             hwnd: Hwnd,
             msg: u32,
@@ -148,6 +149,20 @@ mod imp {
         1
     }
 
+    /// Who owns the foreground window right now: `(pid, "class 'x' title 'y'")`.
+    pub fn foreground() -> (u32, String) {
+        // SAFETY: plain queries with valid, correctly sized buffers.
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            let (mut class, mut title) = ([0u16; 128], [0u16; 128]);
+            let nc = GetClassNameW(hwnd, class.as_mut_ptr(), 128).max(0) as usize;
+            let nt = GetWindowTextW(hwnd, title.as_mut_ptr(), 128).max(0) as usize;
+            (pid, format!("class '{}' title '{}'", String::from_utf16_lossy(&class[..nc]), String::from_utf16_lossy(&title[..nt])))
+        }
+    }
+
     /// Inspects the top-level windows of another process from the outside.
     pub fn probe_windows(pid: u32) -> serde_json::Value {
         let mut probe = Probe { pid, lines: Vec::new(), total: 0, visible: 0, answering: 0, hung: 0 };
@@ -179,6 +194,9 @@ mod imp {
     }
     pub fn child_memory(_: &std::process::Child) -> Option<(u64, u64, u64)> {
         None
+    }
+    pub fn foreground() -> (u32, String) {
+        (0, String::new())
     }
     pub fn probe_windows(_: u32) -> serde_json::Value {
         serde_json::Value::Null

@@ -23,6 +23,15 @@ use std::collections::BTreeMap;
 /// Never a legal stored height (see [`ChunkSpec::mm_to_q`]).
 pub const MISSING_Q: i16 = i16::MIN;
 
+/// Largest horizontal sample spacing a spec may declare (1 km).
+pub const MAX_CELL_MM: i64 = 1_000_000;
+/// Largest stored height increment a spec may declare (1 km).
+pub const MAX_Z_QUANTUM_MM: i64 = 1_000_000;
+/// Heights in a spec stay within +-this many millimetres.
+pub const MAX_Z_MM: i64 = 1_000_000_000_000;
+/// Most samples [`Terrain::extract_patch`] will copy out in one block.
+pub const MAX_PATCH_SAMPLES: usize = 4_194_304;
+
 /// A lattice sample index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
 pub struct SampleIx {
@@ -47,7 +56,10 @@ impl ChunkIx {
     pub const fn new(cx: i32, cy: i32) -> Self {
         Self { cx, cy }
     }
-    /// File stem used inside packs, e.g. `c+0012_-0003`.
+    /// File stem used inside packs, e.g. `c+0012_-0003`. Stems are stable and
+    /// unique per chunk, but their lexical order is **not** index order (`+`
+    /// sorts before `-`, and negative numbers carry a sign): sort by
+    /// [`ChunkIx`] (`Ord`) when index order matters.
     pub fn file_stem(&self) -> String {
         format!("c{:+05}_{:+05}", self.cx, self.cy)
     }
@@ -70,6 +82,8 @@ pub enum TerrainError {
     SeamMismatch { i: i64, j: i64, a: ChunkIx, a_q: i16, b: ChunkIx, b_q: i16 },
     #[error("chunk {chunk:?} contains the reserved missing-height sentinel")]
     ReservedValue { chunk: ChunkIx },
+    #[error("patch of {cols} x {rows} samples is larger than the limit of {max} samples")]
+    PatchTooLarge { cols: u32, rows: u32, max: usize },
 }
 
 /// Pack-wide description of the lattice. Fixed for the life of a pack so that
@@ -98,11 +112,23 @@ impl ChunkSpec {
         if self.cell_mm <= 0 {
             return bad("cell_mm must be positive");
         }
+        if self.cell_mm > MAX_CELL_MM {
+            return bad("cell_mm must be at most 1000000 (1 km)");
+        }
+        if self.cell_mm.checked_mul(i64::from(self.cells_per_side)).is_none() {
+            return bad("cell_mm * cells_per_side overflows 64-bit millimetres");
+        }
         if self.z_quantum_mm <= 0 {
             return bad("z_quantum_mm must be positive");
         }
+        if self.z_quantum_mm > MAX_Z_QUANTUM_MM {
+            return bad("z_quantum_mm must be at most 1000000 (1 km)");
+        }
         if self.z_min_mm >= self.z_max_mm {
             return bad("z_min_mm must be below z_max_mm");
+        }
+        if self.z_min_mm < -MAX_Z_MM || self.z_max_mm > MAX_Z_MM {
+            return bad("z_min_mm and z_max_mm must be within +-1000000000000 mm");
         }
         if self.z_min_mm % self.z_quantum_mm != 0 || self.z_max_mm % self.z_quantum_mm != 0 {
             return bad("z_min_mm and z_max_mm must be multiples of z_quantum_mm");
@@ -124,12 +150,20 @@ impl ChunkSpec {
         self.samples_per_side() * self.samples_per_side()
     }
     /// Side length of a chunk.
+    ///
+    /// Saturates for a spec that fails [`ChunkSpec::validate`] (which rejects
+    /// any spec whose chunk size overflows).
     pub fn chunk_size_mm(&self) -> i64 {
-        i64::from(self.cells_per_side) * self.cell_mm
+        i64::from(self.cells_per_side).saturating_mul(self.cell_mm)
     }
-    /// Position of a sample.
+    /// Position of a sample; `None` if it does not fit 64-bit millimetres.
+    pub fn checked_sample_pos(&self, s: SampleIx) -> Option<PointMm> {
+        Some(PointMm::new(s.i.checked_mul(self.cell_mm)?, s.j.checked_mul(self.cell_mm)?))
+    }
+    /// Position of a sample. Saturates instead of overflowing for a sample
+    /// index outside any real terrain; see [`ChunkSpec::checked_sample_pos`].
     pub fn sample_pos(&self, s: SampleIx) -> PointMm {
-        PointMm::new(s.i * self.cell_mm, s.j * self.cell_mm)
+        PointMm::new(s.i.saturating_mul(self.cell_mm), s.j.saturating_mul(self.cell_mm))
     }
     /// The sample at or immediately south-west of `p`.
     pub fn sample_floor(&self, p: PointMm) -> SampleIx {
@@ -138,12 +172,29 @@ impl ChunkSpec {
     /// The sample nearest to `p` (ties go east/north).
     pub fn sample_nearest(&self, p: PointMm) -> SampleIx {
         let half = self.cell_mm / 2;
-        SampleIx::new(div_floor(p.x_mm + half, self.cell_mm), div_floor(p.y_mm + half, self.cell_mm))
+        SampleIx::new(
+            div_floor(p.x_mm.saturating_add(half), self.cell_mm),
+            div_floor(p.y_mm.saturating_add(half), self.cell_mm),
+        )
     }
-    /// The chunk whose half-open area contains `p`.
+    /// The chunk whose half-open area contains `p`, or `None` if its index
+    /// does not fit a [`ChunkIx`] (a point about `2^31` chunks or more from
+    /// the origin). Never wraps onto a different chunk.
+    pub fn chunk_of_point_checked(&self, p: PointMm) -> Option<ChunkIx> {
+        let size = i64::from(self.cells_per_side).checked_mul(self.cell_mm).filter(|s| *s > 0)?;
+        Some(ChunkIx::new(
+            i32::try_from(div_floor(p.x_mm, size)).ok()?,
+            i32::try_from(div_floor(p.y_mm, size)).ok()?,
+        ))
+    }
+    /// The chunk whose half-open area contains `p`. For a point whose chunk
+    /// index does not fit a [`ChunkIx`] the index **saturates** to
+    /// `i32::MIN` / `i32::MAX` (it never wraps onto a loaded chunk); use
+    /// [`ChunkSpec::chunk_of_point_checked`] to detect that case.
     pub fn chunk_of_point(&self, p: PointMm) -> ChunkIx {
         let size = self.chunk_size_mm();
-        ChunkIx::new(div_floor(p.x_mm, size) as i32, div_floor(p.y_mm, size) as i32)
+        let sat = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
+        ChunkIx::new(sat(div_floor(p.x_mm, size)), sat(div_floor(p.y_mm, size)))
     }
     /// South-west sample of a chunk.
     pub fn chunk_origin_sample(&self, c: ChunkIx) -> SampleIx {
@@ -157,8 +208,15 @@ impl ChunkSpec {
         RectMm { min, max: PointMm::new(min.x_mm + size, min.y_mm + size) }
     }
     /// Every chunk that stores sample `s`: one, two (edge) or four (corner).
+    ///
+    /// A chunk whose index does not fit a [`ChunkIx`] cannot exist, so it is
+    /// never listed: a sample far outside the representable lattice has no
+    /// owners (never a wrapped, aliased one).
     pub fn owners(&self, s: SampleIx) -> Vec<ChunkIx> {
         let n = i64::from(self.cells_per_side);
+        if n == 0 {
+            return Vec::new();
+        }
         let axis = |v: i64| -> (i64, Option<i64>) {
             let hi = div_floor(v, n);
             if rem_floor(v, n) == 0 { (hi, Some(hi - 1)) } else { (hi, None) }
@@ -167,8 +225,10 @@ impl ChunkSpec {
         let (cy, cy2) = axis(s.j);
         let mut out = Vec::with_capacity(4);
         for x in [Some(cx), cx2].into_iter().flatten() {
+            let Ok(x) = i32::try_from(x) else { continue };
             for y in [Some(cy), cy2].into_iter().flatten() {
-                out.push(ChunkIx::new(x as i32, y as i32));
+                let Ok(y) = i32::try_from(y) else { continue };
+                out.push(ChunkIx::new(x, y));
             }
         }
         out.sort();
@@ -179,7 +239,7 @@ impl ChunkSpec {
     pub fn local_index(&self, c: ChunkIx, s: SampleIx) -> Option<usize> {
         let o = self.chunk_origin_sample(c);
         let n = i64::from(self.cells_per_side);
-        let (li, lj) = (s.i - o.i, s.j - o.j);
+        let (li, lj) = (s.i.checked_sub(o.i)?, s.j.checked_sub(o.j)?);
         if (0..=n).contains(&li) && (0..=n).contains(&lj) {
             Some(lj as usize * self.samples_per_side() + li as usize)
         } else {
@@ -250,7 +310,10 @@ impl Chunk {
 
 /// A rectangular block of samples copied out of the terrain, e.g. the bounded
 /// neighbourhood handed to the physics scene.
+///
+/// Deserialising checks `heights_q.len() == cols * rows`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "HeightPatchRaw")]
 pub struct HeightPatch {
     /// South-west sample of the patch.
     pub origin: SampleIx,
@@ -262,11 +325,37 @@ pub struct HeightPatch {
     pub heights_q: Vec<i16>,
 }
 
+/// The wire shape of a [`HeightPatch`], before its length is checked.
+#[derive(Deserialize)]
+struct HeightPatchRaw {
+    origin: SampleIx,
+    cols: u32,
+    rows: u32,
+    heights_q: Vec<i16>,
+}
+
+impl TryFrom<HeightPatchRaw> for HeightPatch {
+    type Error = String;
+    fn try_from(raw: HeightPatchRaw) -> Result<Self, String> {
+        let expected = u64::from(raw.cols) * u64::from(raw.rows);
+        if raw.heights_q.len() as u64 != expected {
+            return Err(format!(
+                "height patch heights_q has {} samples, but cols {} x rows {} need {expected}",
+                raw.heights_q.len(),
+                raw.cols,
+                raw.rows
+            ));
+        }
+        Ok(HeightPatch { origin: raw.origin, cols: raw.cols, rows: raw.rows, heights_q: raw.heights_q })
+    }
+}
+
 impl HeightPatch {
-    /// Height at local `(col, row)`.
+    /// Height at local `(col, row)`. `None` outside the patch, where no chunk
+    /// was loaded, or if `heights_q` is shorter than `cols * rows`.
     pub fn get(&self, col: u32, row: u32) -> Option<i16> {
         if col < self.cols && row < self.rows {
-            let q = self.heights_q[row as usize * self.cols as usize + col as usize];
+            let q = *self.heights_q.get(row as usize * self.cols as usize + col as usize)?;
             (q != MISSING_Q).then_some(q)
         } else {
             None
@@ -335,8 +424,8 @@ impl Terrain {
     pub fn height_q(&self, s: SampleIx) -> Option<i16> {
         for c in self.spec.owners(s) {
             if let Some(chunk) = self.chunks.get(&c) {
-                let idx = self.spec.local_index(c, s).expect("owner stores the sample");
-                return Some(chunk.heights_q[idx]);
+                let idx = self.spec.local_index(c, s)?;
+                return chunk.heights_q.get(idx).copied();
             }
         }
         None
@@ -359,10 +448,12 @@ impl Terrain {
         self.spec.check_range(self.spec.q_to_mm(q))?;
         let mut old = None;
         for c in self.spec.owners(s) {
-            if let Some(chunk) = self.chunks.get_mut(&c) {
-                let idx = self.spec.local_index(c, s).expect("owner stores the sample");
-                old.get_or_insert(chunk.heights_q[idx]);
-                chunk.heights_q[idx] = q;
+            if let Some(chunk) = self.chunks.get_mut(&c)
+                && let Some(idx) = self.spec.local_index(c, s)
+                && let Some(slot) = chunk.heights_q.get_mut(idx)
+            {
+                old.get_or_insert(*slot);
+                *slot = q;
             }
         }
         old.ok_or(TerrainError::SampleNotLoaded { i: s.i, j: s.j })
@@ -375,7 +466,8 @@ impl Terrain {
 
     /// Bilinear height at any point, millimetres, computed in exact integer
     /// arithmetic and rounded to nearest. Equals the stored height on sample
-    /// nodes. `None` if a needed sample is not loaded.
+    /// nodes. `None` if a needed sample is not loaded (including a point so
+    /// far out that its samples cannot exist); never panics.
     pub fn height_mm_at(&self, p: PointMm) -> Option<i64> {
         let cell = self.spec.cell_mm;
         let s0 = self.spec.sample_floor(p);
@@ -388,7 +480,7 @@ impl Terrain {
             if w == 0 {
                 continue; // a zero-weight neighbour need not be loaded
             }
-            let h = self.height_mm(SampleIx::new(s0.i + di, s0.j + dj))?;
+            let h = self.height_mm(SampleIx::new(s0.i.checked_add(di)?, s0.j.checked_add(dj)?))?;
             acc += i128::from(h) * w;
         }
         let denom = i128::from(cell) * i128::from(cell);
@@ -397,15 +489,35 @@ impl Terrain {
     }
 
     /// Copy a rectangular block of samples (`cols` west→east, `rows` south→north).
-    pub fn extract_patch(&self, origin: SampleIx, cols: u32, rows: u32) -> HeightPatch {
-        let mut heights_q = Vec::with_capacity(cols as usize * rows as usize);
+    ///
+    /// Fails with [`TerrainError::PatchTooLarge`] above [`MAX_PATCH_SAMPLES`]
+    /// samples. Samples that are not loaded (or whose index would overflow)
+    /// are [`MISSING_Q`].
+    pub fn try_extract_patch(&self, origin: SampleIx, cols: u32, rows: u32) -> Result<HeightPatch, TerrainError> {
+        let total = u64::from(cols) * u64::from(rows);
+        if total > MAX_PATCH_SAMPLES as u64 {
+            return Err(TerrainError::PatchTooLarge { cols, rows, max: MAX_PATCH_SAMPLES });
+        }
+        let mut heights_q = Vec::with_capacity(total as usize);
         for r in 0..rows {
             for c in 0..cols {
-                let s = SampleIx::new(origin.i + i64::from(c), origin.j + i64::from(r));
-                heights_q.push(self.height_q(s).unwrap_or(MISSING_Q));
+                let s = origin
+                    .i
+                    .checked_add(i64::from(c))
+                    .zip(origin.j.checked_add(i64::from(r)))
+                    .map(|(i, j)| SampleIx::new(i, j));
+                heights_q.push(s.and_then(|s| self.height_q(s)).unwrap_or(MISSING_Q));
             }
         }
-        HeightPatch { origin, cols, rows, heights_q }
+        Ok(HeightPatch { origin, cols, rows, heights_q })
+    }
+
+    /// Like [`Terrain::try_extract_patch`], but a request above
+    /// [`MAX_PATCH_SAMPLES`] samples yields an **empty** patch (`cols == 0`,
+    /// `rows == 0`, no samples) instead of attempting the allocation.
+    pub fn extract_patch(&self, origin: SampleIx, cols: u32, rows: u32) -> HeightPatch {
+        self.try_extract_patch(origin, cols, rows)
+            .unwrap_or(HeightPatch { origin, cols: 0, rows: 0, heights_q: Vec::new() })
     }
 
     /// Check every shared sample has the same value in all loaded owners.
@@ -425,7 +537,10 @@ impl Terrain {
                             continue;
                         }
                         if let Some(oc) = self.chunks.get(&other) {
-                            let there = oc.heights_q[self.spec.local_index(other, s).unwrap()];
+                            let Some(there) = self.spec.local_index(other, s).and_then(|i| oc.heights_q.get(i)).copied()
+                            else {
+                                continue;
+                            };
                             if there != here {
                                 return Err(TerrainError::SeamMismatch {
                                     i: s.i,
@@ -643,8 +758,150 @@ mod tests {
     }
 
     #[test]
-    fn file_stems_are_stable_and_sortable() {
+    fn file_stems_are_stable_and_unique() {
         assert_eq!(ChunkIx::new(12, -3).file_stem(), "c+0012_-0003");
         assert_eq!(ChunkIx::new(0, 0).file_stem(), "c+0000_+0000");
+        let mut stems = std::collections::BTreeSet::new();
+        for cx in -12..=12 {
+            for cy in -12..=12 {
+                assert!(stems.insert(ChunkIx::new(cx, cy).file_stem()), "stem collision at ({cx}, {cy})");
+            }
+        }
+        // Lexical order of stems is NOT index order ('+' sorts before '-'):
+        // sort by ChunkIx when order matters.
+        assert!(ChunkIx::new(1, 0).file_stem() < ChunkIx::new(-1, 0).file_stem());
+        assert!(ChunkIx::new(-1, 0) < ChunkIx::new(1, 0));
+    }
+
+    /// x such that the chunk index is exactly 2^32 (wraps to 0 under `as i32`).
+    fn wrapping_x(sp: &ChunkSpec) -> i64 {
+        (1i64 << 32) * sp.chunk_size_mm() + 1_000
+    }
+
+    #[test]
+    fn far_away_points_never_alias_a_loaded_chunk_or_panic() {
+        let sp = spec();
+        let mut t = Terrain::new(sp).unwrap();
+        t.insert_chunk(ChunkIx::new(0, 0), Chunk::flat(&sp, 10)).unwrap();
+        let x = wrapping_x(&sp);
+        assert_eq!(t.height_mm_at(PointMm::new(x, 1_000)), None);
+        assert_ne!(sp.chunk_of_point(PointMm::new(x, 0)), ChunkIx::new(0, 0));
+        assert_eq!(sp.chunk_of_point_checked(PointMm::new(x, 0)), None);
+        assert_eq!(sp.chunk_of_point_checked(PointMm::new(1_000, -1)), Some(ChunkIx::new(0, -1)));
+        // Saturation, not wrap, at both ends.
+        assert_eq!(sp.chunk_of_point(PointMm::new(i64::MAX, i64::MIN)), ChunkIx::new(i32::MAX, i32::MIN));
+        // The matching sample indices have no owners, so reads and writes fail cleanly.
+        let s = SampleIx::new(1i64 << 34, 0);
+        assert!(sp.owners(s).is_empty());
+        assert_eq!(t.height_q(s), None);
+        assert_eq!(t.height_mm(s), None);
+        assert_eq!(t.set_height_q(s, 5), Err(TerrainError::SampleNotLoaded { i: s.i, j: s.j }));
+        assert!(t.loaded_owners(s).is_empty());
+        for s in [SampleIx::new(i64::MAX, i64::MAX), SampleIx::new(i64::MIN, i64::MIN)] {
+            assert!(sp.owners(s).is_empty());
+            assert_eq!(t.height_q(s), None);
+        }
+        for p in [PointMm::new(i64::MAX, i64::MAX), PointMm::new(i64::MIN, i64::MIN), PointMm::new(i64::MAX, 0)] {
+            assert_eq!(t.height_mm_at(p), None);
+        }
+        // A sample at the very edge of the representable lattice keeps its one real owner.
+        let edge = SampleIx::new((i64::from(i32::MAX) + 1) * 4, 1);
+        assert_eq!(sp.owners(edge), vec![ChunkIx::new(i32::MAX, 0)]);
+    }
+
+    #[test]
+    fn spec_validation_rejects_overflowing_and_absurd_values() {
+        let ok = spec();
+        let bad = |f: &dyn Fn(&mut ChunkSpec), needle: &str| {
+            let mut s = ok;
+            f(&mut s);
+            assert!(matches!(s.validate(), Err(TerrainError::InvalidSpec(m)) if m.contains(needle)), "{needle}: {s:?}");
+        };
+        bad(&|s| s.cell_mm = i64::MAX / 2, "cell_mm");
+        bad(&|s| s.cell_mm = MAX_CELL_MM + 1, "cell_mm");
+        bad(
+            &|s| {
+                s.cell_mm = i64::MAX;
+                s.cells_per_side = 1024;
+            },
+            "cell_mm",
+        );
+        bad(&|s| s.z_quantum_mm = MAX_Z_QUANTUM_MM + 1, "z_quantum_mm");
+        bad(
+            &|s| {
+                s.z_quantum_mm = 1 << 62;
+                s.z_min_mm = -(1 << 62);
+                s.z_max_mm = 0;
+            },
+            "z_quantum_mm",
+        );
+        bad(&|s| s.z_min_mm = -MAX_Z_MM - 100, "z_min_mm");
+        // The limits themselves are accepted.
+        let mut s = ok;
+        s.cell_mm = MAX_CELL_MM;
+        s.z_quantum_mm = MAX_Z_QUANTUM_MM;
+        s.z_min_mm = -MAX_Z_QUANTUM_MM * 32_000;
+        s.z_max_mm = MAX_Z_QUANTUM_MM * 32_000;
+        s.validate().unwrap();
+        assert!(Terrain::new(s).is_ok());
+        // A huge quantum can no longer make q_to_mm wrap: every stored height is range-checked.
+        let q = MAX_Z_QUANTUM_MM;
+        let sp = ChunkSpec { cells_per_side: 1, cell_mm: 1000, z_quantum_mm: q, z_min_mm: -q, z_max_mm: 0 };
+        let mut t = Terrain::new(sp).unwrap();
+        assert!(matches!(
+            t.insert_chunk(ChunkIx::new(0, 0), Chunk { heights_q: vec![4; 4] }),
+            Err(TerrainError::HeightOutOfRange { .. })
+        ));
+    }
+
+    #[test]
+    fn height_patch_deserialisation_checks_its_shape() {
+        let good = r#"{"origin":{"i":0,"j":0},"cols":2,"rows":2,"heights_q":[1,2,3,4]}"#;
+        let p: HeightPatch = serde_json::from_str(good).unwrap();
+        assert_eq!(p.get(1, 1), Some(4));
+        assert_eq!(serde_json::from_str::<HeightPatch>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
+        for bad in [
+            r#"{"origin":{"i":0,"j":0},"cols":4,"rows":4,"heights_q":[1,2,3]}"#,
+            r#"{"origin":{"i":0,"j":0},"cols":1,"rows":1,"heights_q":[1,2]}"#,
+            r#"{"origin":{"i":0,"j":0},"cols":4294967295,"rows":4294967295,"heights_q":[]}"#,
+        ] {
+            let err = serde_json::from_str::<HeightPatch>(bad).unwrap_err().to_string();
+            assert!(err.contains("heights_q"), "{err}");
+        }
+        // A hand-built inconsistent patch cannot panic `get` either.
+        let short = HeightPatch { origin: SampleIx::new(0, 0), cols: 4, rows: 4, heights_q: vec![1, 2, 3] };
+        assert_eq!(short.get(3, 3), None);
+        assert_eq!(short.get(0, 0), Some(1));
+    }
+
+    #[test]
+    fn oversized_patches_are_refused_without_allocating() {
+        let t = Terrain::new(spec()).unwrap();
+        let o = SampleIx::new(0, 0);
+        assert_eq!(
+            t.try_extract_patch(o, u32::MAX, u32::MAX),
+            Err(TerrainError::PatchTooLarge { cols: u32::MAX, rows: u32::MAX, max: MAX_PATCH_SAMPLES })
+        );
+        assert!(t.try_extract_patch(o, 2049, 2049).is_err()); // 4_198_401 > 4_194_304
+        let empty = t.extract_patch(o, u32::MAX, u32::MAX);
+        assert_eq!((empty.cols, empty.rows, empty.heights_q.len()), (0, 0, 0));
+        assert_eq!(empty.get(0, 0), None);
+        // The limit itself is allowed (all samples missing here: nothing is loaded).
+        let max = t.try_extract_patch(o, 2048, 2048).unwrap();
+        assert_eq!(max.heights_q.len(), MAX_PATCH_SAMPLES);
+        assert_eq!(max.present_count(), 0);
+        // Origins at the i64 limits give missing samples, not an overflow.
+        let edge = t.extract_patch(SampleIx::new(i64::MAX - 1, i64::MAX - 1), 4, 4);
+        assert_eq!(edge.present_count(), 0);
+    }
+
+    #[test]
+    fn extreme_samples_do_not_overflow_helpers() {
+        let sp = spec();
+        assert_eq!(sp.checked_sample_pos(SampleIx::new(i64::MAX, 0)), None);
+        assert_eq!(sp.checked_sample_pos(SampleIx::new(3, -2)), Some(PointMm::new(48_000, -32_000)));
+        assert_eq!(sp.sample_pos(SampleIx::new(i64::MAX, i64::MIN)), PointMm::new(i64::MAX, i64::MIN));
+        let _ = sp.sample_nearest(PointMm::new(i64::MAX, i64::MAX));
+        assert_eq!(sp.local_index(ChunkIx::new(0, 0), SampleIx::new(i64::MIN, i64::MAX)), None);
     }
 }

@@ -5,7 +5,7 @@
 //! terrain height at that point, so reshaping terrain never leaves an object
 //! floating or buried.
 
-use crate::geom::PointMm;
+use crate::geom::{PointMm, coord_in_range};
 use crate::ids::EntityId;
 use serde::{Deserialize, Serialize};
 
@@ -147,6 +147,9 @@ impl EntityError {
     }
 }
 
+/// Longest entity name, in characters (Unicode scalar values, not bytes).
+pub const MAX_NAME_CHARS: usize = 120;
+
 /// Largest dimension accepted for any shape (2 km).
 pub const MAX_DIMENSION_MM: i64 = 2_000_000;
 
@@ -246,8 +249,14 @@ impl Entity {
                 ),
             ));
         }
-        if self.name.len() > 120 {
+        if self.name.chars().count() > MAX_NAME_CHARS {
             return Err(EntityError::field("name", "is longer than 120 characters"));
+        }
+        if !coord_in_range(self.pos.x_mm) {
+            return Err(EntityError::field("pos.x_mm", "is outside +-10000 km (+-10000000000 mm)"));
+        }
+        if !coord_in_range(self.pos.y_mm) {
+            return Err(EntityError::field("pos.y_mm", "is outside +-10000 km (+-10000000000 mm)"));
         }
         self.shape.validate()
     }
@@ -319,6 +328,33 @@ mod tests {
         let mut e = tower(EntityStatus::Standing);
         e.yaw_mdeg = 360_000;
         assert_eq!(e.validate().unwrap_err().field_name(), "yaw_mdeg");
+    }
+
+    #[test]
+    fn the_name_limit_counts_characters_not_bytes() {
+        let mut e = tower(EntityStatus::Standing);
+        e.name = "Ж".repeat(70); // 70 characters, 140 bytes
+        e.validate().unwrap();
+        e.name = "Ж".repeat(120);
+        e.validate().unwrap();
+        e.name = "Ж".repeat(121);
+        assert_eq!(e.validate().unwrap_err().field_name(), "name");
+        // ASCII behaves as before.
+        e.name = "a".repeat(120);
+        e.validate().unwrap();
+        e.name = "a".repeat(121);
+        assert_eq!(e.validate().unwrap_err().field_name(), "name");
+    }
+
+    #[test]
+    fn positions_beyond_ten_thousand_kilometres_are_rejected() {
+        let mut e = tower(EntityStatus::Standing);
+        e.pos = PointMm::new(crate::geom::MAX_COORD_MM, -crate::geom::MAX_COORD_MM);
+        e.validate().unwrap();
+        e.pos = PointMm::new(crate::geom::MAX_COORD_MM + 1, 0);
+        assert_eq!(e.validate().unwrap_err().field_name(), "pos.x_mm");
+        e.pos = PointMm::new(0, i64::MIN);
+        assert_eq!(e.validate().unwrap_err().field_name(), "pos.y_mm");
     }
 
     #[test]
