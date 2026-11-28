@@ -5,13 +5,14 @@
 //! texture is declared empty (`builtin="none"`) and filled after compile, exactly like the height
 //! samples. It is a **pure function of the grid** (integer hashing, `+ - * /` and `sqrt` only, no
 //! transcendental functions), so equal terrain gives byte-identical texels; an edit re-bakes it.
-//! The colours use the pack-wide fixed height range, so an edit never recolours distant ground.
+//! Fine detail lives at one to three texels (the 30 m cells of a surface model are 5 m per texel
+//! here), field-sized tints on flat ground break up the large blobs. The colours use the pack-wide fixed height range, so an edit never recolours distant ground.
 //! The texture covers the whole height field once: texel (0, 0) is its south-west corner.
 
 use crate::grid::Grid;
 
 /// Texels per grid cell along each axis (the texture is capped at [`MAX_SIDE`]).
-const TEXELS_PER_CELL: u32 = 4;
+const TEXELS_PER_CELL: u32 = 6;
 const MAX_SIDE: u32 = 1024;
 const MIN_SIDE: u32 = 16;
 
@@ -145,7 +146,36 @@ pub(crate) fn bake(g: &Grid) -> (u32, u32, Vec<u8>) {
             let mut rgb = ramp(t);
             // Steep ground is bare rock.
             rgb = mix(rgb, [0.47, 0.44, 0.40], smooth(0.35, 0.80, slope));
-            let tone = 1.0 + (patch - 0.5) * 0.34 + grain * 0.12;
+            // Fine-scale detail at 1-3 texels, and a field pattern on flat lowland: brick-offset
+            // rectangles of a slightly different crop colour with a dark hedge line between them.
+            let detail = (value_noise(fx, fy, 2.0, 4) - 0.5) * 0.16
+                + (value_noise(fx, fy, 3.0, 5) - 0.5) * 0.12;
+            let flat_ground = 1.0 - smooth(0.03, 0.12, slope);
+            let lowland = 1.0 - smooth(0.55, 0.80, t);
+            let mut hedge = 1.0;
+            if flat_ground * lowland > 0.0 {
+                let (row_h, col_w) = (26i64, 44i64);
+                let r = ty as i64 / row_h;
+                let shift = (hash(r, 0, 11) * 60.0) as i64;
+                let c = (tx as i64 + shift) / col_w;
+                let id = hash(c, r, 12);
+                let crop = if id < 0.28 {
+                    [0.30, 0.46, 0.19] // lush crop
+                } else if id > 0.72 {
+                    [0.66, 0.58, 0.33] // stubble / dry grass
+                } else if id > 0.60 {
+                    [0.40, 0.33, 0.24] // ploughed
+                } else {
+                    rgb
+                };
+                let w = flat_ground * lowland * 0.45;
+                rgb = mix(rgb, crop, w);
+                rgb = [rgb[0] * (1.0 + (id - 0.5) * 0.12 * w), rgb[1] * (1.0 + (id - 0.5) * 0.12 * w), rgb[2]];
+                if (tx as i64 + shift) % col_w == 0 || ty as i64 % row_h == 0 {
+                    hedge = 1.0 - 0.14 * flat_ground * lowland;
+                }
+            }
+            let tone = (1.0 + (patch - 0.5) * 0.34 + grain * 0.12 + detail) * hedge;
 
             // Baked Lambert shading against the scene's own sun, exaggerated a little.
             let inv = 1.0 / (dx * dx + dy * dy + 1.0).sqrt();
@@ -184,7 +214,7 @@ mod tests {
     fn the_bake_is_deterministic_and_sized_from_the_grid() {
         let g = grid(17, 9);
         let (w, h, a) = bake(&g);
-        assert_eq!((w, h), (64, 32));
+        assert_eq!((w, h), (96, 48));
         assert_eq!(a.len(), (w * h * 3) as usize);
         assert_eq!(a, bake(&g).2);
         assert_eq!(size_of(&grid(2000, 2)), (MAX_SIDE, MIN_SIDE));

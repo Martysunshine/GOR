@@ -94,13 +94,13 @@ fn scene_cost_scales_with_the_neighbourhood_not_the_world() {
         (small.hfield_rows, small.hfield_cols, small.hfield_samples),
         (65, 65, 4_225)
     );
-    assert!(small.n_geoms <= 200, "geoms {}", small.n_geoms);
+    assert!(small.n_geoms <= 260, "geoms {}", small.n_geoms);
     assert!(small.n_bodies <= 40, "bodies {}", small.n_bodies);
     assert!(small.entity_count <= 30, "entities {}", small.entity_count);
     assert_eq!(small.vehicle_count, 2);
-    // About 490 KB of every model is the two textures (sky and the baked ground colours); the rest grows with the scene. Entities carry decorative geoms (pylon lattices, roofs, rubble).
+    // About 750 KB of every model is the two textures (sky and the baked ground colours, now six texels per cell instead of four); the rest grows with the scene. Entities carry decorative geoms (pylon lattices, roofs, rubble).
     assert!(
-        small.mjmodel_bytes <= 650_000,
+        small.mjmodel_bytes <= 1_000_000,
         "bytes {}",
         small.mjmodel_bytes
     );
@@ -209,7 +209,7 @@ fn an_eighty_kilometre_road_never_becomes_one_scene() {
     println!("jump to 0, 40 and 80 km: {:?}", stats);
     for s in &stats {
         assert_eq!(s.hfield_samples, 65 * 65);
-        assert!(s.n_geoms <= 200 && s.mjmodel_bytes <= 650_000, "{s:?}");
+        assert!(s.n_geoms <= 260 && s.mjmodel_bytes <= 1_000_000, "{s:?}");
     }
 
     // The closure at 40 km is drawn red, the open road is not.
@@ -684,8 +684,10 @@ fn bad_entities_vehicles_and_routes_are_named() {
         polyline("s", &[], vec![]),
     ];
     let scene = PhysicsScene::build(&n).unwrap();
-    // The terrain, the house's collision box, its stone skirt and two roof slabs.
-    assert_eq!(scene.stats().n_geoms, 1 + 1 + 3, "terrain and the dressed house");
+    // The terrain, the house's collision box (or the lower wall that replaces it), its stone skirt,
+    // a closed gable roof and, for some houses, extra wall height and a chimney.
+    let n = scene.stats().n_geoms;
+    assert!((1 + 3..=1 + 6).contains(&n), "terrain and the dressed house: {n}");
 
     // Options.
     let bad = SceneOptions {

@@ -145,7 +145,7 @@ fn exercise_row(ui: &mut Ui, entry: &ExerciseListEntry) -> Vec<UiAction> {
                         ui.label(RichText::new(FICTIONAL_LOCATION_LABEL).small().color(theme::BANNER_TEXT));
                     }
                     ExerciseKind::RealTerrain => {
-                        ui.label(RichText::new("Real terrain from an elevation dataset.").small().color(theme::TEXT_WEAK));
+                        ui.label(RichText::new("Real Copernicus terrain with real OpenStreetMap power towers and buildings").small().color(theme::TEXT_WEAK));
                     }
                 }
                 if !entry.description.trim().is_empty() {

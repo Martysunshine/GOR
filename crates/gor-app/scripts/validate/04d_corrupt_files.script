@@ -1,0 +1,24 @@
+# Validation 4d: a corrupted saved run and an unknown future-schema revision in the profile folder.
+wait 0.5
+click-label-contains "Open Fastiv power line"
+wait-text "Tick 0 /" 60
+wait 1
+capture 04d-edit.png
+dump-state 04d-edit.json
+click-label "Mode: Run"
+wait 1
+capture 04d-run-mode.png
+click-label "Open saved run"
+capture 04d-run-list.png
+dump-state 04d-run-list.json
+click-label-contains "final tick"
+wait 1.5
+capture 04d-run-open-attempt.png
+dump-state 04d-run-open-attempt.json
+click-label "Mode: Edit"
+wait 0.5
+click-label-contains "Open revision"
+wait 1
+capture 04d-rev-attempt.png
+dump-state 04d-rev-attempt.json
+exit

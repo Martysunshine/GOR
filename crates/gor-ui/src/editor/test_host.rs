@@ -23,6 +23,10 @@ pub struct Host {
     pub redo_history: Vec<HistoryEntry>,
     pub changes: ChangeSet,
     pub parent_changes: Option<ChangeSet>,
+    /// The "Unsaved changes" section (tests set it; `CompareWithParent` leaves it `None`).
+    pub unsaved_changes: Option<ChangeSet>,
+    /// What `parent_changes` is relative to.
+    pub parent_label: String,
     /// Every editor action received, in order.
     pub log: Vec<EditorAction>,
     /// Revisions saved through `SaveRevision`.
@@ -46,6 +50,8 @@ impl Host {
             redo_history: Vec::new(),
             changes: ChangeSet::default(),
             parent_changes: None,
+            unsaved_changes: None,
+            parent_label: "Baseline".to_string(),
             log: Vec::new(),
             saves: 0,
             jumps: Vec::new(),
@@ -96,7 +102,8 @@ impl Host {
             dirty: self.dirty(),
             changes: &self.changes,
             parent_changes: self.parent_changes.as_ref(),
-            parent_label: "Baseline",
+            unsaved_changes: self.unsaved_changes.as_ref(),
+            parent_label: self.parent_label.as_str(),
             next_entity_id: &next_entity,
             next_command_id: &next_command,
         };

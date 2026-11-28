@@ -190,6 +190,9 @@ pub struct EditorView<'a> {
     /// What differs between the open (parent) revision and the draft, for the
     /// compare panel. `None`: the panel compares with the baseline.
     pub parent_changes: Option<&'a ChangeSet>,
+    /// The unsaved edits on top of the open revision (open revision against the draft), listed
+    /// as their own "Unsaved changes" section of the compare panel. `None`: no section.
+    pub unsaved_changes: Option<&'a ChangeSet>,
     /// Label of what `parent_changes` is relative to.
     pub parent_label: &'a str,
     /// The next free entity ID of a kind (`Draft::new_entity_id`).
@@ -221,6 +224,7 @@ impl<'a> EditorView<'a> {
             dirty: false,
             changes: &NO_CHANGES,
             parent_changes: None,
+            unsaved_changes: None,
             parent_label: "Baseline",
             next_entity_id,
             next_command_id,

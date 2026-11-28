@@ -296,7 +296,7 @@ fn draw_segment(painter: &Painter, cam: &Camera2d, rect: Rect, world: &World, id
 /// Draw one change entry on the map.
 fn draw_change(painter: &Painter, cam: &Camera2d, rect: Rect, ev: &EditorView, r: &ChangeRef, stroke: Stroke) {
     let changes = ev.compare_changes();
-    let both = [ev.changes, changes];
+    let both = [ev.changes, changes, ev.unsaved_changes.unwrap_or(&super::NO_CHANGES)];
     match r {
         ChangeRef::Entity(id) => {
             for set in both {

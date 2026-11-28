@@ -14,16 +14,17 @@ evidence.
 
 ## Status
 
-Under active construction, in four stages (`docs/briefs/01…04`). The live state of every acceptance
-condition is in [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md); stage reports, verified platforms and
-the next unfinished acceptance test are in `docs/STATUS.md` (written at each stage gate).
+All four stages (`docs/briefs/01…04`) are implemented and validated on one Windows 11 laptop; a
+release candidate is not tagged until the open items in `docs/STATUS.md` are closed. The live state of
+every acceptance condition is in [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) (rows are `pass` only with
+evidence); verified platforms, open defects and the manual checklist are in `docs/STATUS.md`.
 
 | Stage | Brief | State |
 | --- | --- | --- |
-| 1 | Regional atlas and 3D foundation | in progress |
-| 2 | Corridor and scenario editor | not started |
-| 3 | Vehicle profiles and repeatable runs | not started |
-| 4 | Comparison, testing and release | not started |
+| 1 | Regional atlas and 3D foundation | implemented, first milestone verified on the demo laptop |
+| 2 | Corridor and scenario editor | implemented; "After storm" authored through the UI |
+| 3 | Vehicle profiles and repeatable runs | implemented; golden traces and UI/CLI parity verified |
+| 4 | Comparison, testing and release | implemented; container verified; release candidate pending |
 
 ## Repository layout
 

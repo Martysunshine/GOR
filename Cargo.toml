@@ -41,6 +41,10 @@ png        = "0.17"
 zip        = { version = "2", default-features = false, features = ["deflate"] }
 tempfile   = "3"
 
+# --- area tool (only gor-area; the one place with network code, a separate executable) ---
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
+tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
+
 # --- MuJoCo (only gor-physics and gor-view3d) ---
 mujoco-rs = { version = "=7.1.0", default-features = false }
 

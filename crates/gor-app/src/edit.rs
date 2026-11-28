@@ -58,7 +58,17 @@ pub struct EditSession {
     pub history: Vec<HistoryEntry>,
     pub redo_history: Vec<HistoryEntry>,
     pub changes: ChangeSet,
+    /// "Compare with parent" on: what the open revision changed relative to its **recorded parent**
+    /// (the revision it was saved from, else the baseline); `None` while the baseline is open or
+    /// the comparison is off.
     pub parent_changes: Option<ChangeSet>,
+    /// "Compare with parent" on and unsaved edits exist: the open revision against the draft.
+    pub unsaved_changes: Option<ChangeSet>,
+    /// The recorded parent of the open revision (`Revision::parent`).
+    pub open_parent: Option<RevisionId>,
+    /// The parent's world (the baseline when the revision has no parent) and its label; `None`
+    /// while the baseline is open or when the parent revision cannot be read.
+    pub parent_world: Option<(Arc<World>, String)>,
     pub dirty: bool,
     pub journal: Option<DraftJournal>,
     pub recover: Option<RecoverOffer>,
@@ -84,6 +94,9 @@ impl EditSession {
             redo_history: Vec::new(),
             changes: ChangeSet::default(),
             parent_changes: None,
+            unsaved_changes: None,
+            open_parent: None,
+            parent_world: None,
             dirty: false,
             journal: None,
             recover: None,
@@ -95,12 +108,42 @@ impl EditSession {
 
     /// Rebuild the read-only mirror the editor shows.
     pub fn refresh(&mut self) {
+        let commands = self.draft.commands();
         self.history = self.draft.history();
+        translate_yaw_summaries(self.draft.base(), &commands, &mut self.history);
         self.redo_history = self.draft.redo_history();
         self.changes = self.draft.changes();
-        self.dirty = self.draft.commands() != self.open_commands;
-        self.parent_changes = self.st.compare.then(|| diff(&self.open_world, self.draft.current()));
+        self.dirty = commands != self.open_commands;
+        self.refresh_compare();
         self.generation += 1;
+    }
+
+    /// The compare panel's two lists. With a parent: the open revision against it, then the
+    /// unsaved edits on top. Without one (the baseline is open): the draft against the baseline.
+    fn refresh_compare(&mut self) {
+        self.parent_changes = None;
+        self.unsaved_changes = None;
+        if !self.st.compare {
+            return;
+        }
+        match &self.parent_world {
+            Some((parent, _)) => {
+                self.parent_changes = Some(diff(parent, &self.open_world));
+                if self.dirty {
+                    self.unsaved_changes = Some(diff(&self.open_world, self.draft.current()));
+                }
+            }
+            None => self.parent_changes = Some(diff(&self.open_world, self.draft.current())),
+        }
+    }
+
+    /// The label of what "Compare with parent" compares against.
+    pub fn compare_parent_label(&self) -> &str {
+        match (&self.parent_world, &self.open_id) {
+            (Some((_, label)), _) => label,
+            (None, None) => "Baseline",
+            (None, Some(_)) => "Baseline (the parent revision cannot be read)",
+        }
     }
 
     /// The canonical state hash of the draft's world (cached per generation).
@@ -177,8 +220,7 @@ pub fn refresh_rows(s: &mut ExerciseSession, store: StoreRef<'_>) {
                 .collect();
             if let Some(u) = list.unreadable.first() {
                 s.notice = Some(Notice::error(format!(
-                    "{} cannot be read: {}. The file was left as it is; the other revisions are listed.",
-                    u.path.display(),
+                    "A saved revision cannot be read: {}. The other revisions are listed.",
                     u.error
                 )));
             }
@@ -225,10 +267,53 @@ fn s_hash(text: &str) -> String {
     gor_core::canon::sha256_hex(text.as_bytes()).chars().take(12).collect()
 }
 
+/// The history line of a yaw-only edit reads "Rotate <kind> <id> to <deg> degrees":
+/// `describe` in `gor-scenario` words every `MoveEntity` as a move, so a `MoveEntity` that keeps
+/// the entity where it already was (position unchanged, heading set) is rewritten here. `history`
+/// has one row per applied command, in the order of `commands`.
+pub fn translate_yaw_summaries(base: &World, commands: &[EditCommand], history: &mut [HistoryEntry]) {
+    if commands.len() != history.len() {
+        return;
+    }
+    let mut pos: std::collections::HashMap<gor_core::ids::EntityId, gor_core::geom::PointMm> =
+        base.entities.iter().map(|(id, e)| (id.clone(), e.pos)).collect();
+    for (command, row) in commands.iter().zip(history.iter_mut()) {
+        match command {
+            EditCommand::AddEntity { entity, .. } => {
+                pos.insert(entity.id.clone(), entity.pos);
+            }
+            EditCommand::RemoveEntity { entity_id, .. } => {
+                pos.remove(entity_id);
+            }
+            EditCommand::MoveEntity { entity_id, pos: to, yaw_mdeg, .. } => {
+                if let (Some(yaw), Some(from)) = (yaw_mdeg, pos.get(entity_id))
+                    && from == to
+                    && let Some(rest) = row.summary.strip_prefix("Move ")
+                    && let Some(ix) = rest.rfind(" to (")
+                {
+                    row.summary = format!("Rotate {} to {} degrees", &rest[..ix], gor_core::units::format_decimal(i64::from(*yaw), 3, 0));
+                }
+                pos.insert(entity_id.clone(), *to);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Make `rev` (or the baseline) the open revision: a clean draft continuing from it. On failure
 /// nothing changes.
-fn install(s: &mut ExerciseSession, rev: Option<&Revision>) -> Result<(), String> {
+fn install(s: &mut ExerciseSession, store: StoreRef<'_>, rev: Option<&Revision>) -> Result<(), String> {
     let baseline = s.baseline.clone();
+    // The recorded parent of the revision: replay it from the store (the baseline when there is none).
+    let parent_world = rev.and_then(|r| match &r.parent {
+        None => Some((baseline.clone(), "Baseline".to_string())),
+        Some(pid) => {
+            let loaded = gor_cli::worlds::open_stored_revision(store.ok()?, s.id.as_str(), pid.as_str()).ok()?;
+            let world = loaded.revision.replay(&baseline).ok()?;
+            Some((Arc::new(world), loaded.revision.label))
+        }
+    });
+    let open_parent = rev.and_then(|r| r.parent.clone());
     let (open_world, commands, parent, label) = match rev {
         None => (baseline.clone(), Vec::new(), None, None),
         Some(r) => {
@@ -250,6 +335,8 @@ fn install(s: &mut ExerciseSession, rev: Option<&Revision>) -> Result<(), String
     e.open_id = parent;
     e.open_label = label;
     e.open_commands = commands;
+    e.open_parent = open_parent;
+    e.parent_world = parent_world;
     e.refresh();
     Ok(())
 }
@@ -363,7 +450,7 @@ fn save(s: &mut ExerciseSession, store: StoreRef<'_>, label: &str) {
     match store.save_revision(s.id.as_str(), &rev) {
         Ok(saved) => {
             // Reopen what was saved: a clean draft that continues from it.
-            let notice = match install(s, Some(&rev)) {
+            let notice = match install(s, Ok(store), Some(&rev)) {
                 Ok(()) => {
                     drop_journal(s);
                     s.edit.st.saved();
@@ -426,7 +513,7 @@ fn open_revision(s: &mut ExerciseSession, store: StoreRef<'_>, id: &RevisionId) 
             return;
         }
     };
-    match install(s, Some(&loaded.revision)) {
+    match install(s, Ok(store), Some(&loaded.revision)) {
         Ok(()) => {
             drop_journal(s);
             reset_editor_view(s);
@@ -442,7 +529,7 @@ fn open_revision(s: &mut ExerciseSession, store: StoreRef<'_>, id: &RevisionId) 
 }
 
 fn open_baseline(s: &mut ExerciseSession) {
-    if install(s, None).is_ok() {
+    if install(s, Err("no store needed"), None).is_ok() {
         drop_journal(s);
         reset_editor_view(s);
         s.edit.branch = None;
@@ -450,17 +537,17 @@ fn open_baseline(s: &mut ExerciseSession) {
     }
 }
 
-fn discard(s: &mut ExerciseSession) {
+fn discard(s: &mut ExerciseSession, store: StoreRef<'_>) {
     // Back to what was open: its commands again.
     let rev = s.edit.open_id.clone().map(|id| Revision {
         schema_version: gor_scenario::REVISION_SCHEMA_VERSION,
         revision_id: id,
-        parent: None,
+        parent: s.edit.open_parent.clone(),
         base_hash: s.baseline.exercise.base_hash.clone(),
         label: s.edit.open_label.clone().unwrap_or_default(),
         commands: s.edit.open_commands.clone(),
     });
-    if install(s, rev.as_ref()).is_ok() {
+    if install(s, store, rev.as_ref()).is_ok() {
         drop_journal(s);
         s.edit.st.errors.clear();
         s.relief.clear();
@@ -509,7 +596,7 @@ pub fn handle(s: &mut ExerciseSession, store: StoreRef<'_>, action: EditorAction
             s.edit.st.compare = on;
             s.edit.refresh();
         }
-        EditorAction::DiscardDraft => discard(s),
+        EditorAction::DiscardDraft => discard(s, store),
         EditorAction::SelectChange(c) => select_change(s, c),
         EditorAction::JumpToKm(metres) => {
             if let Some(route) = s.edit.draft.current().routes.values().next() {
@@ -541,7 +628,7 @@ pub fn recover_draft(s: &mut ExerciseSession, store: StoreRef<'_>) {
             }
         },
     };
-    if let Err(e) = install(s, parent_rev.as_ref()) {
+    if let Err(e) = install(s, Ok(store), parent_rev.as_ref()) {
         s.notice = Some(Notice::error(e));
         return;
     }

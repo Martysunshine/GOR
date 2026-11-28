@@ -82,6 +82,16 @@ pub fn vehicle_heading(world: &World, v: &VehicleState) -> Option<[f64; 2]> {
     (len > 0.0).then(|| [dx / len, dy / len])
 }
 
+/// Where the followed vehicle is, metres: the selected vehicle, else the first one in the snapshot.
+pub fn followed_position_m(snapshot: &WorldSnapshot, selection: Option<&Selection>) -> Option<[f64; 2]> {
+    let chosen = match selection {
+        Some(Selection::Vehicle(id)) => snapshot.vehicles.iter().find(|v| v.id == *id),
+        _ => None,
+    };
+    let v = chosen.or_else(|| snapshot.vehicles.first())?;
+    Some([m(v.pos.x_mm), m(v.pos.y_mm)])
+}
+
 /// Painting context for one frame.
 struct Draw<'a> {
     painter: &'a Painter,
@@ -162,6 +172,16 @@ pub fn canvas_2d(
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.make_persistent_id("gor.canvas2d");
     let response = ui.interact(rect, id, Sense::click_and_drag()).accessible_name(CANVAS_LABEL);
+    // Following: a manual pan (or a double-click centring) hands the camera back to the user.
+    if view.follow_vehicle && (response.dragged() || response.double_clicked()) {
+        view.follow_vehicle = false;
+    }
+    let followed = if view.follow_vehicle { followed_position_m(snapshot, view.selection.as_ref()) } else { None };
+    if followed.is_some() {
+        // The follow camera replaces the fit-to-world camera.
+        view.fit_pending = false;
+        view.fit_settle_frames = 0;
+    }
     // The first frames of a screen are laid out before the side panels and the 3D pane settle
     // (Split mode most of all). Fit once the canvas has had the same rectangle two frames in a
     // row, then keep following the rectangle while it settles (a bounded number of frames), until
@@ -182,6 +202,10 @@ pub fn canvas_2d(
             fit_world(view, world);
             view.fit_camera = Some((view.camera.centre_m, view.camera.m_per_pt));
         }
+    }
+
+    if let Some([x, y]) = followed {
+        view.camera.centre_on(x, y);
     }
 
     // --- input (camera changes are view state only) ---
@@ -218,6 +242,8 @@ pub fn canvas_2d(
         HoverReadout { x_m: w[0], y_m: w[1], ground_mm: world.ground_z_mm(p) }
     });
 
+    record_trails(&mut view.trails, snapshot);
+
     // --- drawing ---
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::CANVAS_BG);
@@ -226,6 +252,7 @@ pub fn canvas_2d(
     let layers = view.layers;
     let sel = view.selection.as_ref();
 
+    let mut stats = EntityDrawStats::default();
     let mut notes: Vec<&str> = Vec::new();
     if layers.relief && draw_relief(&d, ui.ctx(), world, relief) {
         notes.push("Relief hidden at this zoom");
@@ -237,6 +264,9 @@ pub fn canvas_2d(
     if layers.air_paths {
         draw_air_paths(&d, world);
     }
+    if layers.vehicles {
+        draw_trails(&d, &view.trails, snapshot);
+    }
     if layers.route {
         draw_routes(&d, world, sel);
     }
@@ -244,7 +274,7 @@ pub fn canvas_2d(
         draw_km_markers(&d, world);
     }
     if layers.entities {
-        draw_entities(&d, world, sel, layers.labels);
+        stats = draw_entities(&d, world, sel, layers.labels);
     }
     if layers.stops {
         draw_stops(&d, world, sel, layers.labels);
@@ -256,6 +286,7 @@ pub fn canvas_2d(
         draw_vehicles(&d, world, snapshot, sel, layers.labels);
     }
     d.flush_labels();
+    view.entity_stats = stats;
     draw_scale_bar(&d);
     draw_north_arrow(&d);
     if let Some(h) = view.hover {
@@ -351,15 +382,17 @@ fn draw_routes(d: &Draw<'_>, world: &World, sel: Option<&Selection>) {
             let closed = world.is_segment_closed(&seg.id);
             let selected = matches!(sel, Some(Selection::Segment(id)) if *id == seg.id);
             let slice = &v[seg.first_vertex as usize..=seg.last_vertex as usize];
+            // A real road is about 7 m wide: it widens with the zoom, between a hairline and a band.
+            let fill_w = ((7.0 / d.cam.m_per_pt) as f32).clamp(3.0, 11.0);
             for run in visible_runs(d, slice) {
                 if selected {
-                    d.painter.line(run.clone(), Stroke::new(11.0, Color32::from_white_alpha(150)));
+                    d.painter.line(run.clone(), Stroke::new(fill_w + 7.0, Color32::from_white_alpha(150)));
                 }
-                d.painter.line(run.clone(), Stroke::new(6.0, theme::ROAD_CASING));
+                d.painter.line(run.clone(), Stroke::new(fill_w + 3.0, theme::ROAD_CASING));
                 if closed {
-                    Shape::dashed_line_many(&run, Stroke::new(4.0, theme::ROAD_CLOSED), 10.0, 6.0, &mut dashes);
+                    Shape::dashed_line_many(&run, Stroke::new(fill_w, theme::ROAD_CLOSED), 10.0, 6.0, &mut dashes);
                 } else {
-                    d.painter.line(run, Stroke::new(3.5, theme::ROAD));
+                    d.painter.line(run, Stroke::new(fill_w, theme::ROAD));
                 }
             }
         }
@@ -385,7 +418,8 @@ fn draw_km_markers(d: &Draw<'_>, world: &World) {
             let dir = vec2(dx as f32, -(dy as f32)).normalized();
             let normal = vec2(-dir.y, dir.x);
             let s = d.pt_mm(p);
-            d.painter.line_segment([s - normal * 6.0, s + normal * 6.0], Stroke::new(1.5, theme::KM_MARKER));
+            d.painter.line_segment([s - normal * 8.0, s + normal * 8.0], Stroke::new(4.0, theme::MARKER_OUTLINE));
+            d.painter.line_segment([s - normal * 8.0, s + normal * 8.0], Stroke::new(2.0, theme::KM_MARKER));
             if let Some(step) = label_step
                 && k % step == 0
             {
@@ -396,7 +430,9 @@ fn draw_km_markers(d: &Draw<'_>, world: &World) {
 }
 
 fn draw_air_paths(d: &Draw<'_>, world: &World) {
+    let mut halo = Vec::new();
     let mut dashes = Vec::new();
+    let mut marks = Vec::new();
     for path in world.air_paths.values() {
         let mut pts: Vec<Pos2> = path.waypoints().iter().map(|w| d.pt_mm(w.pos.xy())).collect();
         if path.is_closed()
@@ -404,40 +440,160 @@ fn draw_air_paths(d: &Draw<'_>, world: &World) {
         {
             pts.push(first);
         }
-        Shape::dashed_line_many(&pts, Stroke::new(1.5, theme::AIR_PATH), 7.0, 5.0, &mut dashes);
-        for w in path.waypoints() {
+        // A dark halo under a bright dashed line, so the path reads on any relief.
+        Shape::dashed_line_many(&pts, Stroke::new(4.0, theme::MARKER_OUTLINE.gamma_multiply(0.6)), 9.0, 6.0, &mut halo);
+        Shape::dashed_line_many(&pts, Stroke::new(2.0, theme::AIR_PATH), 9.0, 6.0, &mut dashes);
+        for (i, w) in path.waypoints().iter().enumerate() {
             let p = d.pt_mm(w.pos.xy());
-            if d.rect.expand(10.0).contains(p) {
-                dashes.push(Shape::circle_filled(p, 2.5, theme::AIR_PATH));
+            if !d.rect.expand(10.0).contains(p) {
+                continue;
+            }
+            if w.stop_id.is_some() {
+                // An inspection stop: a ringed marker with its number along the path.
+                marks.push(Shape::circle_filled(p, 6.5, theme::AIR_PATH));
+                marks.push(Shape::circle_stroke(p, 6.5, Stroke::new(1.5, theme::MARKER_OUTLINE)));
+                d.label(6, p + vec2(0.0, -9.0), Align2::CENTER_BOTTOM, &format!("{}", i + 1), 10.0, theme::AIR_PATH);
+            } else {
+                marks.push(Shape::circle_filled(p, 2.5, theme::AIR_PATH));
             }
         }
     }
+    d.painter.extend(halo);
     d.painter.extend(dashes);
+    d.painter.extend(marks);
 }
 
-/// Towers closer than this (metres) to the next one (in ID order) are joined by a conductor line.
-const TOWER_LINE_MAX_M: f64 = 600.0;
-
-/// Thin decorative lines between consecutive utility towers (a power line).
-fn draw_tower_lines(d: &Draw<'_>, world: &World) {
-    let towers: Vec<_> = world.entities.values().filter(|e| e.kind == EntityKind::UtilityTower).collect();
-    for pair in towers.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let (ax, ay, bx, by) = (m(a.pos.x_mm), m(a.pos.y_mm), m(b.pos.x_mm), m(b.pos.y_mm));
-        if (bx - ax).hypot(by - ay) > TOWER_LINE_MAX_M {
-            continue;
+/// Keep each vehicle's track so far: one point per tick (thinned to one per 2 m), cut back to the
+/// current tick when time goes backwards (a replay scrub or a reset).
+pub fn record_trails(trails: &mut std::collections::BTreeMap<gor_core::ids::VehicleId, Vec<(u64, PointMm)>>, snapshot: &WorldSnapshot) {
+    for v in &snapshot.vehicles {
+        let t = trails.entry(v.id.clone()).or_default();
+        while t.last().is_some_and(|(tick, _)| *tick > snapshot.tick) {
+            t.pop();
         }
-        let (x0, x1, y0, y1) = (ax.min(bx), ax.max(bx), ay.min(by), ay.max(by));
-        if x1 < d.vmin[0] || x0 > d.vmax[0] || y1 < d.vmin[1] || y0 > d.vmax[1] {
-            continue;
+        let p = v.pos.xy();
+        let moved = t.last().is_none_or(|(tick, last)| {
+            *tick < snapshot.tick && ((p.x_mm - last.x_mm).abs() > 2_000 || (p.y_mm - last.y_mm).abs() > 2_000)
+        });
+        if moved {
+            t.push((snapshot.tick, p));
         }
-        d.painter.line_segment([d.pt(ax, ay), d.pt(bx, by)], Stroke::new(1.2, theme::POWER_LINE));
     }
 }
 
-/// A pylon symbol of fixed screen size: an A-frame with two cross-arms; a fallen one is a bar
-/// lying along its yaw.
-fn draw_tower_symbol(d: &Draw<'_>, e: &gor_core::entity::Entity, centre: Pos2, selected: bool) {
+fn draw_trails(d: &Draw<'_>, trails: &std::collections::BTreeMap<gor_core::ids::VehicleId, Vec<(u64, PointMm)>>, snapshot: &WorldSnapshot) {
+    for (id, t) in trails {
+        if t.len() < 2 {
+            continue;
+        }
+        let pts: Vec<Pos2> = t.iter().map(|(_, p)| d.pt_mm(*p)).collect();
+        let (mut lo, mut hi) = (pts[0], pts[0]);
+        for p in &pts {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        if !d.rect.expand(20.0).intersects(Rect::from_min_max(lo, hi)) {
+            continue;
+        }
+        let color = snapshot.vehicle(id).map_or(theme::DRONE, |v| theme::vehicle_color(v.motion));
+        // Decimate to about one point per 2 pt so a long run stays cheap.
+        let mut run: Vec<Pos2> = vec![pts[0]];
+        for p in &pts[1..pts.len() - 1] {
+            if (*p - run[run.len() - 1]).length() >= 2.0 {
+                run.push(*p);
+            }
+        }
+        run.push(pts[pts.len() - 1]);
+        d.painter.line(run.clone(), Stroke::new(4.5, theme::MARKER_OUTLINE.gamma_multiply(0.7)));
+        d.painter.line(run, Stroke::new(2.5, color));
+    }
+}
+
+/// Towers further apart than this (metres) are not joined by a conductor.
+const TOWER_LINE_MAX_M: f64 = 700.0;
+/// Poles further apart than this (metres) are not joined.
+const POLE_LINE_MAX_M: f64 = 220.0;
+/// A building is drawn as its own footprint once its half-diagonal is at least this many points.
+const FOOTPRINT_MIN_PT: f32 = 3.0;
+/// Edge (points) of a cell of the density grid that stands in for buildings too small to draw.
+const DENSITY_CELL_PT: f32 = 14.0;
+/// A density cell with at most this many objects shows them as small markers, not as a heat cell.
+const SPARSE_CELL_MAX: u32 = 3;
+
+/// A pole: a utility "tower" with a thin mast (the OpenStreetMap power pole), smaller than a pylon.
+pub fn is_pole(e: &gor_core::entity::Entity) -> bool {
+    e.kind == EntityKind::UtilityTower && matches!(e.shape, EntityShape::Mast { radius_mm, .. } if radius_mm < 300)
+}
+
+/// The conductor segments of a set of supports `pts` (metres): greedy chains, shortest links first,
+/// each support joined to at most two neighbours no further than `max_m` and never closing a loop.
+/// This follows the line along its length instead of zig-zagging in ID order.
+pub fn chain_links(pts: &[[f64; 2]], max_m: f64) -> Vec<(usize, usize)> {
+    let mut edges: Vec<(f64, usize, usize)> = Vec::new();
+    for i in 0..pts.len() {
+        for j in i + 1..pts.len() {
+            let dx = (pts[i][0] - pts[j][0]).abs();
+            if dx > max_m {
+                continue;
+            }
+            let dist = dx.hypot(pts[i][1] - pts[j][1]);
+            if dist <= max_m {
+                edges.push((dist, i, j));
+            }
+        }
+    }
+    edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut parent: Vec<usize> = (0..pts.len()).collect();
+    fn root(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let mut degree = vec![0u8; pts.len()];
+    let mut links = Vec::new();
+    for (_, i, j) in edges {
+        if degree[i] >= 2 || degree[j] >= 2 {
+            continue;
+        }
+        let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+        if ri == rj {
+            continue;
+        }
+        parent[ri] = rj;
+        degree[i] += 1;
+        degree[j] += 1;
+        links.push((i, j));
+    }
+    links
+}
+
+/// Conductor lines between the towers and between the poles: a dark core on a light halo, so the
+/// line reads on green relief at every zoom.
+fn draw_power_lines(d: &Draw<'_>, world: &World) {
+    for (pole, max_m, width) in [(false, TOWER_LINE_MAX_M, 2.2f32), (true, POLE_LINE_MAX_M, 1.3)] {
+        let supports: Vec<[f64; 2]> = world
+            .entities
+            .values()
+            .filter(|e| e.kind == EntityKind::UtilityTower && is_pole(e) == pole)
+            .map(|e| [m(e.pos.x_mm), m(e.pos.y_mm)])
+            .collect();
+        for (i, j) in chain_links(&supports, max_m) {
+            let (a, b) = (supports[i], supports[j]);
+            if a[0].max(b[0]) < d.vmin[0] || a[0].min(b[0]) > d.vmax[0] || a[1].max(b[1]) < d.vmin[1] || a[1].min(b[1]) > d.vmax[1] {
+                continue;
+            }
+            let seg = [d.pt(a[0], a[1]), d.pt(b[0], b[1])];
+            d.painter.line_segment(seg, Stroke::new(width + 2.2, Color32::from_white_alpha(110)));
+            d.painter.line_segment(seg, Stroke::new(width, theme::POWER_LINE_CORE));
+        }
+    }
+}
+
+/// A pylon symbol: an A-frame with two cross-arms, `k` times the size of the 7-point reference; a
+/// fallen one is a bar lying along its yaw.
+fn draw_tower_symbol(d: &Draw<'_>, e: &gor_core::entity::Entity, centre: Pos2, k: f32, selected: bool) {
     if e.status == EntityStatus::Fallen {
         let yaw = (f64::from(e.yaw_mdeg) / 1_000.0).to_radians();
         let len = (m(e.shape.local_footprint_mm(e.status).2) / d.cam.m_per_pt) as f32;
@@ -446,81 +602,165 @@ fn draw_tower_symbol(d: &Draw<'_>, e: &gor_core::entity::Entity, centre: Pos2, s
         d.painter.line_segment([centre, centre + dir], Stroke::new(2.5, theme::WARN));
         d.painter.circle_filled(centre, 2.5, theme::WARN);
     } else {
-        let apex = centre + vec2(0.0, -7.0);
-        let (l, r) = (centre + vec2(-5.0, 5.0), centre + vec2(5.0, 5.0));
-        let dark = Stroke::new(3.6, theme::MARKER_OUTLINE);
-        let light = Stroke::new(1.6, theme::entity_color(EntityKind::UtilityTower));
+        let apex = centre + vec2(0.0, -7.0) * k;
+        let (l, r) = (centre + vec2(-5.0, 5.0) * k, centre + vec2(5.0, 5.0) * k);
+        let dark = Stroke::new(1.0 + 2.6 * k.min(1.0), theme::MARKER_OUTLINE);
+        let light = Stroke::new(0.6 + 1.0 * k.min(1.0), theme::entity_color(EntityKind::UtilityTower));
         for stroke in [dark, light] {
             d.painter.line_segment([apex, l], stroke);
             d.painter.line_segment([apex, r], stroke);
-            d.painter.line_segment([centre + vec2(-3.6, 1.8), centre + vec2(3.6, 1.8)], stroke);
-            d.painter.line_segment([centre + vec2(-6.0, -3.0), centre + vec2(6.0, -3.0)], stroke);
+            d.painter.line_segment([centre + vec2(-3.6, 1.8) * k, centre + vec2(3.6, 1.8) * k], stroke);
+            d.painter.line_segment([centre + vec2(-6.0, -3.0) * k, centre + vec2(6.0, -3.0) * k], stroke);
         }
     }
     if selected {
-        d.painter.circle_stroke(centre, 11.0, Stroke::new(2.0, theme::SELECTION));
+        d.painter.circle_stroke(centre, 11.0 * k.max(0.8), Stroke::new(2.0, theme::SELECTION));
     }
 }
 
-fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool) {
-    draw_tower_lines(d, world);
+/// Footprint fill of a building-like object by kind (houses terracotta, depots slate).
+fn footprint_fill(kind: EntityKind) -> Color32 {
+    match kind {
+        EntityKind::Building => theme::HOUSE_FILL,
+        EntityKind::Depot => theme::DEPOT_FILL,
+        other => theme::entity_color(other),
+    }
+}
+
+/// What [`draw_entities`] did, for tests and the performance note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EntityDrawStats {
+    /// Objects drawn as their own oriented footprint.
+    pub footprints: usize,
+    /// Objects drawn as a small marker (sparse, too small for a footprint).
+    pub markers: usize,
+    /// Objects folded into the density grid.
+    pub clustered: usize,
+    /// Density cells drawn.
+    pub cells: usize,
+    /// Pylons and poles drawn as symbols.
+    pub supports: usize,
+}
+
+fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool) -> EntityDrawStats {
+    let mut stats = EntityDrawStats::default();
+    draw_power_lines(d, world);
+    let mpp = d.cam.m_per_pt;
+    // Pass 1: supports and big footprints now; the small ones are collected for the density grid.
+    let mut small: Vec<(&gor_core::entity::Entity, bool)> = Vec::new();
     for e in world.entities.values() {
         let (ex, ey) = (m(e.pos.x_mm), m(e.pos.y_mm));
         let r_m = m(e.bounding_radius_mm());
-        if !d.visible(ex, ey, r_m + d.margin(6.0)) {
+        if !d.visible(ex, ey, r_m + d.margin(14.0)) {
             continue;
         }
-        let fill = theme::entity_color(e.kind);
-        let outline = Stroke::new(1.5, theme::entity_outline(e.status));
         let selected = matches!(sel, Some(Selection::Entity(id)) if *id == e.id);
-        let corners: Vec<Pos2> = entity_footprint_m(e).iter().map(|c| d.pt(c[0], c[1])).collect();
         let centre = d.pt(ex, ey);
-        let size_pt = (r_m / d.cam.m_per_pt) as f32;
         if e.kind == EntityKind::UtilityTower {
-            let selected = matches!(sel, Some(Selection::Entity(id)) if *id == e.id);
-            draw_tower_symbol(d, e, centre, selected);
-            if labels && d.cam.m_per_pt < 1.5 && !e.name.is_empty() {
-                d.label(3, centre + vec2(0.0, 12.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+            if is_pole(e) {
+                // Poles: a small dot, only when the map is zoomed in far enough to tell them apart.
+                if mpp <= 12.0 || selected {
+                    let rad = (1.4 + 2.0 / (mpp as f32).max(0.5)).clamp(1.4, 3.0);
+                    d.painter.circle(centre, rad, theme::entity_color(EntityKind::UtilityTower), Stroke::new(1.0, theme::MARKER_OUTLINE));
+                    stats.supports += 1;
+                }
+                if selected {
+                    d.painter.circle_stroke(centre, 7.0, Stroke::new(2.0, theme::SELECTION));
+                }
+            } else {
+                // Pylons scale with zoom, between a legible small glyph and the full symbol.
+                let k = ((20.0 / mpp) as f32 / 7.0).clamp(0.55, 1.0);
+                draw_tower_symbol(d, e, centre, k, selected);
+                stats.supports += 1;
+                if labels && mpp < 6.0 && !e.name.is_empty() {
+                    d.label(3, centre + vec2(0.0, 12.0 * k), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+                }
             }
             continue;
         }
-        let round = matches!(e.shape, EntityShape::Pile { .. })
-            || (matches!(e.shape, EntityShape::Mast { .. }) && e.status != EntityStatus::Fallen);
-        if size_pt < 3.0 {
-            // Too small to show its footprint: a diamond marker at its origin.
-            let k = 4.5;
-            let diamond = vec![centre + vec2(0.0, -k), centre + vec2(k, 0.0), centre + vec2(0.0, k), centre + vec2(-k, 0.0)];
-            d.painter.add(Shape::convex_polygon(diamond, fill, outline));
-        } else if round {
-            d.painter.circle(centre, size_pt / std::f32::consts::SQRT_2, fill, outline);
-        } else if e.status == EntityStatus::Open {
-            d.painter.add(Shape::closed_line(corners.clone(), Stroke::new(1.5, fill)));
+        let size_pt = (r_m / mpp) as f32;
+        if size_pt >= FOOTPRINT_MIN_PT {
+            draw_footprint(d, e, size_pt, selected, centre);
+            stats.footprints += 1;
+            if labels && mpp < 0.6 && !e.name.is_empty() {
+                d.label(4, centre + vec2(0.0, size_pt.max(5.0) + 4.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+            }
         } else {
-            d.painter.add(Shape::convex_polygon(corners.clone(), fill, outline));
-            if size_pt >= 6.0 && matches!(e.kind, EntityKind::Building | EntityKind::Depot) {
-                // Roof ridge along the longer axis.
-                let mid = |a: Pos2, b: Pos2| a + (b - a) * 0.5;
-                let ridge = if (corners[1] - corners[0]).length() >= (corners[3] - corners[0]).length() {
-                    [mid(corners[0], corners[3]), mid(corners[1], corners[2])]
-                } else {
-                    [mid(corners[0], corners[1]), mid(corners[3], corners[2])]
-                };
-                d.painter.line_segment(ridge, Stroke::new(1.0, theme::MARKER_OUTLINE.gamma_multiply(0.6)));
-            }
-            if e.status == EntityStatus::Damaged {
-                d.painter.line_segment([corners[0], corners[2]], outline);
-                d.painter.line_segment([corners[1], corners[3]], outline);
-            }
+            small.push((e, selected));
         }
-        if selected {
-            if size_pt < 3.0 || round {
-                d.painter.circle_stroke(centre, (size_pt / std::f32::consts::SQRT_2).max(4.5) + 5.0, Stroke::new(2.0, theme::SELECTION));
+    }
+    // Pass 2: the small ones go to a cheap cell grid; sparse cells keep a marker, dense cells become a heat cell.
+    let cell_m = f64::from(DENSITY_CELL_PT) * mpp;
+    let key_of = |e: &gor_core::entity::Entity| ((m(e.pos.x_mm) / cell_m).floor() as i64, (m(e.pos.y_mm) / cell_m).floor() as i64);
+    let mut grid: std::collections::HashMap<(i64, i64), u32> = std::collections::HashMap::new();
+    for (e, _) in &small {
+        *grid.entry(key_of(e)).or_insert(0) += 1;
+    }
+    for ((cx, cy), n) in &grid {
+        if *n <= SPARSE_CELL_MAX {
+            continue;
+        }
+        let min = d.pt(*cx as f64 * cell_m, *cy as f64 * cell_m);
+        let max = d.pt((*cx + 1) as f64 * cell_m, (*cy + 1) as f64 * cell_m);
+        let r = Rect::from_two_pos(min, max);
+        let heat = (*n as f32 / 24.0).min(1.0);
+        d.painter.rect_filled(r.shrink(0.5), 1.5, theme::HOUSE_FILL.gamma_multiply((60.0 + 150.0 * heat) / 255.0));
+        if *n >= 8 {
+            // Hatching marks the dense built-up cells.
+            d.painter.line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.0, theme::MARKER_OUTLINE.gamma_multiply(0.45)));
+        }
+        stats.cells += 1;
+        stats.clustered += *n as usize;
+    }
+    for (e, selected) in &small {
+        let n = grid.get(&key_of(e)).copied().unwrap_or(0);
+        let centre = d.pt(m(e.pos.x_mm), m(e.pos.y_mm));
+        if n <= SPARSE_CELL_MAX {
+            let k = 3.4;
+            let diamond = vec![centre + vec2(0.0, -k), centre + vec2(k, 0.0), centre + vec2(0.0, k), centre + vec2(-k, 0.0)];
+            d.painter.add(Shape::convex_polygon(diamond, footprint_fill(e.kind), Stroke::new(1.0, theme::entity_outline(e.status))));
+            stats.markers += 1;
+        }
+        if *selected {
+            d.painter.circle_stroke(centre, 8.0, Stroke::new(2.0, theme::SELECTION));
+        }
+    }
+    stats
+}
+
+/// One object as its real oriented footprint: a filled quadrilateral with a thin outline.
+fn draw_footprint(d: &Draw<'_>, e: &gor_core::entity::Entity, size_pt: f32, selected: bool, centre: Pos2) {
+    let fill = footprint_fill(e.kind);
+    let outline = Stroke::new(if e.status == EntityStatus::Damaged { 1.5 } else { 1.0 }, theme::entity_outline(e.status));
+    let corners: Vec<Pos2> = entity_footprint_m(e).iter().map(|c| d.pt(c[0], c[1])).collect();
+    let round = matches!(e.shape, EntityShape::Pile { .. })
+        || (matches!(e.shape, EntityShape::Mast { .. }) && e.status != EntityStatus::Fallen);
+    if round {
+        d.painter.circle(centre, size_pt / std::f32::consts::SQRT_2, fill, outline);
+    } else if e.status == EntityStatus::Open {
+        d.painter.add(Shape::closed_line(corners.clone(), Stroke::new(1.5, fill)));
+    } else {
+        d.painter.add(Shape::convex_polygon(corners.clone(), fill, outline));
+        if size_pt >= 6.0 && matches!(e.kind, EntityKind::Building | EntityKind::Depot) {
+            // Roof ridge along the longer axis.
+            let mid = |a: Pos2, b: Pos2| a + (b - a) * 0.5;
+            let ridge = if (corners[1] - corners[0]).length() >= (corners[3] - corners[0]).length() {
+                [mid(corners[0], corners[3]), mid(corners[1], corners[2])]
             } else {
-                d.painter.add(Shape::closed_line(corners, Stroke::new(2.5, theme::SELECTION)));
-            }
+                [mid(corners[0], corners[1]), mid(corners[3], corners[2])]
+            };
+            d.painter.line_segment(ridge, Stroke::new(1.0, theme::MARKER_OUTLINE.gamma_multiply(0.6)));
         }
-        if labels && d.cam.m_per_pt < 1.5 && !e.name.is_empty() {
-            d.label(3, centre + vec2(0.0, size_pt.max(5.0) + 4.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+        if e.status == EntityStatus::Damaged {
+            d.painter.line_segment([corners[0], corners[2]], outline);
+            d.painter.line_segment([corners[1], corners[3]], outline);
+        }
+    }
+    if selected {
+        if round {
+            d.painter.circle_stroke(centre, (size_pt / std::f32::consts::SQRT_2).max(4.5) + 5.0, Stroke::new(2.0, theme::SELECTION));
+        } else {
+            d.painter.add(Shape::closed_line(corners, Stroke::new(2.5, theme::SELECTION)));
         }
     }
 }
@@ -543,7 +783,7 @@ fn draw_stops(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool
         if matches!(sel, Some(Selection::Stop(id)) if *id == s.id) {
             selection_ring(d, c);
         }
-        if labels {
+        if labels && d.cam.m_per_pt < 12.0 {
             d.label(1, c + vec2(9.0, 7.0), Align2::LEFT_TOP, &s.name, 12.0, theme::STOP);
         }
     }
@@ -868,5 +1108,152 @@ mod tests {
         let still = after.to_world(rect, cursor);
         assert!((still[0] - anchor[0]).abs() < 1e-3 && (still[1] - anchor[1]).abs() < 1e-3);
         assert!(h.state().actions.is_empty());
+    }
+
+    #[test]
+    fn chains_follow_the_line_not_the_id_order() {
+        // Four supports on a line, given in a scrambled order, plus one far away.
+        let pts = [[0.0, 0.0], [300.0, 0.0], [100.0, 0.0], [200.0, 0.0], [5_000.0, 0.0]];
+        let mut links: Vec<(usize, usize)> = chain_links(&pts, 700.0).into_iter().map(|(a, b)| (a.min(b), a.max(b))).collect();
+        links.sort();
+        assert_eq!(links, vec![(0, 2), (1, 3), (2, 3)], "neighbours along the line, nothing to the far one");
+        // No support has more than two links and a ring is never closed.
+        let ring: Vec<[f64; 2]> = (0..6).map(|i| [f64::from(i).cos() * 100.0, f64::from(i).sin() * 100.0]).collect();
+        assert_eq!(chain_links(&ring, 1_000.0).len(), 5);
+    }
+
+    /// A world of `n` small houses on a grid plus a few pylons and poles.
+    fn built_up_world(n: i64) -> World {
+        use gor_core::entity::{Entity, Shape as S};
+        use gor_core::ids::EntityId;
+        use gor_core::world::WorldData;
+        let base = fixture_world();
+        let mut entities = Vec::new();
+        for i in 0..n {
+            entities.push(Entity {
+                id: EntityId::new(format!("house-{i}")).unwrap(),
+                kind: EntityKind::Building,
+                name: String::new(),
+                pos: PointMm::from_m(20 + (i % 30) * 14, 20 + (i / 30) * 14),
+                yaw_mdeg: ((i * 37) % 90) as i32 * 1_000,
+                shape: S::Box { length_mm: 11_000, width_mm: 9_000, height_mm: 6_000 },
+                status: EntityStatus::Intact,
+            });
+        }
+        for i in 0..4 {
+            entities.push(Entity {
+                id: EntityId::new(format!("tower-{i}")).unwrap(),
+                kind: EntityKind::UtilityTower,
+                name: String::new(),
+                pos: PointMm::from_m(30 + i * 120, 700),
+                yaw_mdeg: 0,
+                shape: S::Mast { height_mm: 30_000, radius_mm: 400 },
+                status: EntityStatus::Standing,
+            });
+            entities.push(Entity {
+                id: EntityId::new(format!("pole-{i}")).unwrap(),
+                kind: EntityKind::UtilityTower,
+                name: String::new(),
+                pos: PointMm::from_m(30 + i * 40, 600),
+                yaw_mdeg: 0,
+                shape: S::Mast { height_mm: 9_000, radius_mm: 150 },
+                status: EntityStatus::Standing,
+            });
+        }
+        let data = WorldData { entities, ..WorldData::default() };
+        World::from_parts(base.exercise.clone(), "Built up".into(), base.kind, base.terrain.clone(), data).unwrap()
+    }
+
+    fn draw_once(world: World, camera: Camera2d) -> (EntityDrawStats, f64) {
+        let snapshot = WorldSnapshot { vehicles: Vec::new(), ..fixture_snapshot(&fixture_world()) };
+        let view = ViewState { camera, fit_pending: false, ..ViewState::default() };
+        let mut h = Harness::builder().with_size(egui::vec2(800.0, 800.0)).build_ui_state(
+            |ui, s: &mut State| {
+                egui::CentralPanel::no_frame().show(ui, |ui| {
+                    let a = canvas_2d(ui, &s.world, &s.snapshot, &mut s.view, &mut s.relief);
+                    s.actions.extend(a);
+                });
+            },
+            State { world, snapshot, view, relief: ReliefCache::default(), actions: Vec::new() },
+        );
+        h.run_steps(2);
+        (h.state().view.entity_stats, 0.0)
+    }
+
+    #[test]
+    fn houses_are_footprints_when_zoomed_in_and_a_density_grid_when_zoomed_out() {
+        // Close: 0.5 m per point, 11 x 9 m houses are about 12 points across.
+        let (close, _) = draw_once(built_up_world(300), Camera2d::new([100.0, 100.0], 0.5));
+        assert!(close.footprints > 10, "{close:?}");
+        assert_eq!(close.cells, 0, "no density cells while footprints are drawn: {close:?}");
+        // Far: 5 m per point, a house is 1 to 2 points: folded into cells, hardly any glyphs.
+        let (far, _) = draw_once(built_up_world(300), Camera2d::new([200.0, 200.0], 5.0));
+        assert_eq!(far.footprints, 0, "{far:?}");
+        assert!(far.cells > 0 && far.clustered >= 250, "dense houses become heat cells: {far:?}");
+        assert!(far.markers <= 20, "and not 300 identical glyphs: {far:?}");
+        assert_eq!(far.supports, 4 + 4, "pylons and poles stay as symbols at this zoom");
+        // Very far: poles are left to the line, pylons remain.
+        let (whole, _) = draw_once(built_up_world(300), Camera2d::new([200.0, 200.0], 40.0));
+        assert_eq!(whole.supports, 4, "{whole:?}");
+    }
+
+    #[test]
+    fn a_tower_pole_is_a_thin_mast() {
+        let w = built_up_world(1);
+        assert!(w.entities.values().any(|e| is_pole(e)));
+        assert!(w.entities.values().filter(|e| e.kind == EntityKind::UtilityTower).any(|e| !is_pole(e)));
+    }
+
+    #[test]
+    fn following_keeps_the_vehicle_centred_and_a_drag_turns_it_off() {
+        let mut view = ViewState { camera: Camera2d::new([0.0, 0.0], 9.0), ..ViewState::default() };
+        view.start_following();
+        assert!(view.camera.m_per_pt <= 2.0 + 1e-9, "zoomed in far enough to see the vehicle");
+        let mut h = harness(view);
+        h.run_steps(3);
+        let drone = h.state().snapshot.vehicles[0].pos;
+        let c = h.state().view.camera.centre_m;
+        assert!((c[0] - m(drone.x_mm)).abs() < 1e-6 && (c[1] - m(drone.y_mm)).abs() < 1e-6, "centred on the drone: {c:?}");
+        assert!(h.state().view.follow_vehicle);
+        // The vehicle moves: the camera goes with it.
+        h.state_mut().snapshot.vehicles[0].pos.x_mm += 25_000;
+        h.run_steps(2);
+        let c2 = h.state().view.camera.centre_m;
+        assert!((c2[0] - c[0] - 25.0).abs() < 1e-6, "{c:?} -> {c2:?}");
+        // A manual drag hands the camera back.
+        let rect = h.state().view.canvas_rect.unwrap();
+        let start = rect.center() + vec2(-250.0, 200.0);
+        h.event(egui::Event::PointerMoved(start));
+        press(&h, start, true);
+        for i in 1..=6 {
+            h.event(egui::Event::PointerMoved(start + vec2(10.0 * i as f32, 0.0)));
+        }
+        press(&h, start + vec2(60.0, 0.0), false);
+        h.run();
+        assert!(!h.state().view.follow_vehicle, "panning turns following off");
+        let panned = h.state().view.camera.centre_m;
+        h.state_mut().snapshot.vehicles[0].pos.x_mm += 25_000;
+        h.run_steps(2);
+        assert_eq!(h.state().view.camera.centre_m, panned, "and the camera stays where the user put it");
+    }
+
+    #[test]
+    fn trails_grow_with_time_and_are_cut_back_on_a_rewind() {
+        let world = fixture_world();
+        let mut snap = fixture_snapshot(&world);
+        let mut trails = std::collections::BTreeMap::new();
+        let x0 = snap.vehicles[0].pos.x_mm;
+        for tick in 1..=5u64 {
+            snap.tick = tick;
+            snap.vehicles[0].pos.x_mm = x0 + tick as i64 * 8_000;
+            record_trails(&mut trails, &snap);
+        }
+        let id = snap.vehicles[0].id.clone();
+        assert_eq!(trails[&id].len(), 5);
+        snap.tick = 3;
+        snap.vehicles[0].pos.x_mm = x0 + 24_000;
+        record_trails(&mut trails, &snap);
+        assert_eq!(trails[&id].last().unwrap().0, 3, "the future part of the track is dropped");
+        assert_eq!(trails[&id].len(), 3);
     }
 }

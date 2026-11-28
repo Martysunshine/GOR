@@ -330,9 +330,14 @@ fn text_that_is_not_a_number_is_refused_beside_its_field() {
     let err = h.state().st.errors[0].clone();
     assert_eq!(err.field, "yaw_mdeg", "360 degrees or more is named at yaw_mdeg: {err:?}");
     assert_beside(&h, "Yaw (deg)", &err.message);
+    assert!(err.message.starts_with("yaw must be 0 to 360 degrees"), "degrees, not millidegrees: {err:?}");
+    assert!(!err.message.contains("millidegrees"));
     assert!(commands(&h).is_empty());
+    // The stale error goes as soon as the text is valid again (before Apply is pressed).
     h.get_by_label("Yaw (deg)").set_text_value_accesskit("45.5");
     h.run();
+    assert!(h.state().st.errors.is_empty(), "{:?}", h.state().st.errors);
+    assert!(h.query_by_label_contains("yaw must be 0 to 360 degrees").is_none());
     button(&mut h, "Apply heading");
     assert_eq!(world(&h).entities[&eid("tower-1")].yaw_mdeg, 45_500);
 }
@@ -731,6 +736,24 @@ fn compare_checkboxes_toggle_highlights_and_clicking_selects_the_change() {
     h.run();
     h.get_by_label("Changed (1)");
     assert!(h.query_by_label("Added (2)").is_none());
+}
+
+#[test]
+fn unsaved_edits_are_their_own_section_under_the_changes_since_the_parent() {
+    let mut host = edited_host();
+    host.parent_changes = Some(host.changes.clone());
+    host.parent_label = "Rev A".to_string();
+    // Pretend the draft has since moved the tower: one unsaved change on top of the listed ones.
+    let mut unsaved = gor_scenario::ChangeSet::default();
+    unsaved.entities.push(host.changes.entities[0].clone());
+    host.unsaved_changes = Some(unsaved);
+    let st = EditorState { compare: true, ..EditorState::default() };
+    let mut h = panel_harness(host, st, compare_panel);
+    h.run_steps(2);
+    h.get_by_label("Parent: Rev A");
+    h.get_by_label("Added (2)");
+    h.get_by_label("Unsaved changes (1)");
+    assert!(h.query_by_label_contains("Unsaved Added (1)").is_some() || h.query_by_label_contains("Unsaved Changed (1)").is_some());
 }
 
 #[test]

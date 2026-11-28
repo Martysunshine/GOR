@@ -1,0 +1,82 @@
+# Validation 2a: editor tools that were only unit-tested, on Ridge Road, through the real UI.
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+set-view 2d
+dump-state 02a-baseline.json
+# remember the baseline: edit.state_hash in 02a-baseline.json
+expect-json edit.entity_count 86
+
+# --- Add object, every kind --------------------------------------------------------------------------
+click-label "Add object"
+click-map 29560 17840
+expect-json edit.entity_count 87
+capture 02a-add-debris.png
+click-label "Debris"
+click-label "Building"
+click-map 29760 17900
+expect-json edit.entity_count 88
+click-label "Building"
+click-label "Utility tower"
+click-map 29800 17900
+expect-json edit.entity_count 89
+click-label "Utility tower"
+click-label "Depot"
+click-map 29560 17900
+expect-json edit.entity_count 90
+click-label "Depot"
+click-label "Barrier"
+click-map 29520 17840
+expect-json edit.entity_count 91
+dump-state 02a-after-add.json
+capture 02a-added-all.png
+
+# --- Move (real drag) ----------------------------------------------------------------------------------
+click-label "Move"
+click-map-entity vy-vacant-house
+expect-json selection entity:vy-vacant-house
+drag-map-entity vy-vacant-house 20 -12
+dump-state 02a-after-move.json
+expect-text "Moved"
+capture 02a-moved.png
+
+# --- Set status ------------------------------------------------------------------------------------------
+click-label "Set status"
+click-map-entity vy-vacant-house
+click-label "Intact"
+click-label "Damaged"
+dump-state 02a-after-status.json
+capture 02a-status.png
+
+# --- Delete --------------------------------------------------------------------------------------------------
+click-label "Delete"
+click-map-entity vy-barrier
+expect-json edit.entity_count 90
+dump-state 02a-after-delete.json
+
+# --- Close then reopen seg-041 ---------------------------------------------------------------------------------
+click-label "Close segment"
+click-map-km 41.5
+expect-json-has edit.closed_segments seg-041
+capture 02a-closed.png
+click-label "Reopen segment"
+click-map-km 41.5
+expect-json edit.closed_segments "[]"
+dump-state 02a-after-reopen.json
+
+# --- Lower terrain across a chunk seam, undo/redo ---------------------------------------------------------------
+dump-state 02a-before-terrain.json
+click-label "Lower terrain"
+type-label "Brush radius (m)" 96
+click-map-landmark yard-gate
+expect-json edit.terrain_changed true
+dump-state 02a-after-lower.json
+capture 02a-lowered.png
+click-label "Undo"
+dump-state 02a-after-undo.json
+click-label "Redo"
+dump-state 02a-after-redo.json
+click-label "Undo"
+click-label "Undo"
+dump-state 02a-after-undo2.json
+exit

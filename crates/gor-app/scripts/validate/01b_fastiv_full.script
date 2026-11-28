@@ -1,0 +1,97 @@
+# Validation 1b: the real Ukraine pack: selection, 3D, drone on the authored air path, rover on the route,
+# save a run, Edit mode (topple a tower, remove a building, close a segment), save a revision, reopen it.
+wait 0.5
+click-label-contains "Open Fastiv power line"
+wait-text "Tick 0 /" 60
+set-view 2d
+click-map-entity tower-2180172351
+expect-json selection entity:tower-2180172351
+capture 01b-tower-selected.png
+click-map-entity bldg-1003556234
+expect-json selection entity:bldg-1003556234
+capture 01b-building-selected.png
+dump-state 01b-selected.json
+set-view split
+wait-3d 90
+expect-3d ready
+capture 01b-split.png
+dump-state 01b-split.json
+set-view 3d
+wait-3d 60
+capture 01b-3d.png
+select vehicle:drone-1
+wait 1
+capture 01b-3d-drone.png
+set-view 2d
+
+# --- Run setup: drone on the authored air path, rover on the route -------------------------------
+click-label "Mode: Run setup"
+type-label "Run ID" fastiv-run
+type-label "Title" "Fastiv inspection"
+type-label "New vehicle ID" drone-1
+type-label "New vehicle name" "Line inspector"
+click-label "Add vehicle"
+click-label "(assign a profile version)"
+click-label-contains "ridge-camera-v1 v1"
+click-label "Vehicle 1: authored air path"
+click-label "(choose an air path)"
+click-label-contains "power-line-flight"
+click-label-contains "Aerial"
+click-label-contains "Ground"
+type-label "New vehicle ID" rover-1
+type-label "New vehicle name" "Route rover"
+click-label "Add vehicle"
+click-label "(assign a profile version)"
+click-label-contains "valley-rover-v1 v1"
+type-label "Vehicle 2 start (km)" 2
+type-label "Vehicle 2 end (km)" 7
+click-label "Vehicle 2 stop stop-01"
+click-label "Vehicle 2 stop stop-03"
+click-label "Vehicle 2 stop stop-05"
+type-label "Duration (ticks)" 2400
+capture 01b-setup.png
+dump-state 01b-setup.json
+click-label "Run"
+wait-text "Tick 0 / 2400" 30
+dump-state 01b-run0.json
+click-label "30 ticks per frame"
+click-label "Resume"
+wait-json run.finished true 180
+capture 01b-run-done.png
+dump-state 01b-run-done.json
+set-view split
+wait-3d 90
+capture 01b-run-split.png
+set-view 2d
+click-label "Save run"
+wait-text "Run saved as" 10
+dump-state 01b-run-saved.json
+
+# --- Edit mode on the real pack ----------------------------------------------------------------------
+click-label "Mode: Edit"
+click-map-entity tower-2180172351
+click-label "Topple"
+expect-json edit.fallen "[\"tower-2180172351\"]"
+click-map-entity bldg-1003556234
+click-label "Remove"
+click-label "Close segment"
+click-map-km 5.0
+expect-json-has edit.closed_segments seg-
+dump-state 01b-edited.json
+capture 01b-edited.png
+click-label "Save as revision..."
+type-label "Revision label" "Fastiv storm"
+click-label "Save"
+expect-json edit.dirty false
+expect-json edit.revisions.0.id fastiv-storm
+click-label "Open baseline"
+expect-json edit.revision_label Baseline
+click-label "Open revision Fastiv storm"
+expect-json edit.revision_label "Fastiv storm"
+expect-json edit.fallen "[\"tower-2180172351\"]"
+dump-state 01b-reopened.json
+capture 01b-reopened.png
+set-view split
+wait-3d 60
+capture 01b-reopened-split.png
+exit

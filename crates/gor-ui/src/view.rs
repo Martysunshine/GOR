@@ -295,6 +295,15 @@ pub struct ViewState {
     /// The camera (centre, metres per point) the last fit produced: a settling re-fit happens only
     /// while the camera still equals it, so a selection that moved the camera is never undone.
     pub fit_camera: Option<([f64; 2], f64)>,
+    /// The 2D map keeps the selected (else first) vehicle in the centre. On by default in Run and
+    /// Replay (the host calls [`ViewState::start_following`]); any manual pan or double-click
+    /// centring turns it off, the "Follow vehicle" checkbox turns it back on.
+    pub follow_vehicle: bool,
+    /// Where each vehicle has been, as `(tick, position)`, kept by the canvas from the snapshots it
+    /// draws: a rewind drops the part of the track in the future, a new run clears it.
+    pub trails: std::collections::BTreeMap<gor_core::ids::VehicleId, Vec<(u64, PointMm)>>,
+    /// What the canvas drew for objects last frame (footprints, markers, density cells).
+    pub entity_stats: crate::canvas2d::EntityDrawStats,
 }
 
 impl Default for ViewState {
@@ -315,9 +324,18 @@ impl Default for ViewState {
             fit_pending: true,
             fit_settle_frames: 0,
             fit_camera: None,
+            follow_vehicle: false,
+            trails: std::collections::BTreeMap::new(),
+            entity_stats: crate::canvas2d::EntityDrawStats::default(),
         }
     }
 }
+
+/// Zoom (metres per point) a vehicle is followed at when the map was zoomed out further than
+/// [`FOLLOW_ZOOM_ABOVE`].
+pub const FOLLOW_M_PER_PT: f64 = 2.0;
+/// Coarser than this (metres per point) the map is zoomed in when following starts.
+pub const FOLLOW_ZOOM_ABOVE: f64 = 4.0;
 
 /// Viewport assumed for camera operations before the canvas has been drawn once.
 const FALLBACK_VIEWPORT: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 800.0, y: 600.0 } };
@@ -338,6 +356,17 @@ impl ViewState {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Follow the vehicle from now on, zoomed in far enough to see it (a whole-pack zoom shows a
+    /// vehicle as a dot): coarser than [`FOLLOW_ZOOM_ABOVE`] metres per point becomes [`FOLLOW_M_PER_PT`].
+    pub fn start_following(&mut self) {
+        self.follow_vehicle = true;
+        self.fit_pending = false;
+        self.fit_settle_frames = 0;
+        if self.camera.m_per_pt > FOLLOW_ZOOM_ABOVE {
+            self.camera.m_per_pt = FOLLOW_M_PER_PT;
         }
     }
 
@@ -380,6 +409,18 @@ impl ViewState {
         let s = r.size() * pixels_per_point;
         (s.x >= 1.0 && s.y >= 1.0).then(|| [s.x.round() as u32, s.y.round() as u32])
     }
+}
+
+/// Default width of a side panel: the preferred width, but never more than `frac` of `total`, so
+/// the map keeps room on a narrow window (900 px wide still leaves the 2D map readable).
+pub fn side_width(total: f32, preferred: f32, frac: f32) -> f32 {
+    preferred.min(total * frac).max(150.0)
+}
+
+/// Default width of the 3D pane in Split mode, given the width the central area has: 55% of it,
+/// never less than half, leaving the 2D map at least 250 points where that still leaves half.
+pub fn split_3d_width(central: f32) -> f32 {
+    (central * 0.55).min(central - 250.0).max(central * 0.5)
 }
 
 /// A rect of the given size at the origin (handy for tests and fallbacks).
@@ -476,6 +517,17 @@ mod tests {
         assert!(v.apply(&UiAction::Select(Some(sel.clone()))));
         assert_eq!(v.selection, Some(sel));
         assert!(!v.apply(&UiAction::Step));
+    }
+
+    #[test]
+    fn the_split_gives_the_3d_pane_at_least_half_and_side_panels_shrink_on_narrow_windows() {
+        for central in [500.0f32, 800.0, 1200.0, 2000.0] {
+            let w = split_3d_width(central);
+            assert!(w >= central * 0.5 - 1e-3, "{central}: {w}");
+            assert!(central - w >= (central * 0.45).min(250.0) - 1e-3, "{central}: the map keeps room, got {w}");
+        }
+        assert_eq!(side_width(1600.0, 270.0, 0.2), 270.0);
+        assert!(side_width(900.0, 270.0, 0.2) < 200.0);
     }
 
     #[test]

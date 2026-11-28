@@ -46,6 +46,10 @@ use limits::*;
 const ROUTE_LIFT_MM: i64 = 100;
 const ROUTE_RADIUS_MM: i64 = 350;
 const ROUTE_CLOSED_RADIUS_MM: i64 = 500;
+/// The asphalt strip is the top of a fat capsule sunk into the ground: radius, and how far its top
+/// stands above the ground, millimetres. It is about 4.8 m wide where it meets the ground.
+const RIBBON_RADIUS_MM: i64 = 12_000;
+const RIBBON_TOP_MM: i64 = 250;
 
 /// A scene-frame point in micrometres.
 pub(crate) type Um3 = [i64; 3];
@@ -90,6 +94,9 @@ pub(crate) struct EntityPlacement {
     /// What the entity is, so the scene can dress it (roof, lattice, rubble); never read for physics.
     pub kind: EntityKind,
     pub status: EntityStatus,
+    /// Turn of a pylon's or pole's cross-arms about the vertical, (cos, sin) in millionths, so
+    /// that the arms lie across the line of towers they belong to. Decorative only.
+    pub arm_rot: [i64; 2],
 }
 
 /// One thin capsule of a drawn route, ends already on the ground.
@@ -115,6 +122,10 @@ pub(crate) struct Layout {
     pub terrain: TerrainPlacement,
     pub entities: Vec<EntityPlacement>,
     pub routes: Vec<RoutePiece>,
+    /// The wide asphalt strip under each route piece (parallel to `routes`), decorative.
+    pub ribbons: Vec<RoutePiece>,
+    /// Conductors between towers, decorative; their number depends on the entities only.
+    pub wires: Vec<RoutePiece>,
     pub vehicles: Vec<VehiclePlacement>,
 }
 
@@ -419,7 +430,14 @@ fn um(mm: i64) -> i64 {
     mm * 1000
 }
 
-fn entity_rgba(kind: EntityKind, status: EntityStatus) -> &'static str {
+fn entity_rgba(e: &Entity) -> &'static str {
+    let (kind, status) = (e.kind, e.status);
+    // Houses and sheds are drawn in a colour that is a pure function of their ID and footprint.
+    if let LocalGeom::Box { half, .. } = local_geom(e)
+        && let Some(wall) = crate::models::wall_rgba(kind, status, e.id.as_str(), half, 2 * half[2])
+    {
+        return wall;
+    }
     match (kind, status) {
         (EntityKind::Building, EntityStatus::Damaged) => "0.62 0.52 0.45 1",
         (EntityKind::Building, _) => "0.82 0.80 0.72 1",
@@ -619,7 +637,7 @@ impl Layout {
             z_range_um: um(g.z_max_mm - g.z_min_mm),
         };
 
-        let entities = spec
+        let mut entities: Vec<EntityPlacement> = spec
             .entities
             .iter()
             .map(|e| EntityPlacement {
@@ -632,13 +650,33 @@ impl Layout {
                 yaw_mdeg: e.yaw_mdeg,
                 solid: e.is_obstacle(),
                 geom: local_geom(e),
-                rgba: entity_rgba(e.kind, e.status),
+                rgba: entity_rgba(e),
                 kind: e.kind,
                 status: e.status,
+                arm_rot: crate::models::NO_ROT,
             })
             .collect();
+        let wires = crate::lines::power_lines(&mut entities);
 
         let routes = route_pieces(spec)?;
+        let ribbons = routes
+            .iter()
+            .map(|r| {
+                // The piece's nodes are ROUTE_LIFT_MM above the ground.
+                let sink = um(RIBBON_RADIUS_MM + ROUTE_LIFT_MM - RIBBON_TOP_MM);
+                let name = match r.name.rsplit_once(':') {
+                    Some((head, k)) => format!("{head}:r{k}"),
+                    None => format!("{}:r", r.name),
+                };
+                RoutePiece {
+                    name,
+                    from: [r.from[0], r.from[1], r.from[2] - sink],
+                    to: [r.to[0], r.to[1], r.to[2] - sink],
+                    radius_um: um(RIBBON_RADIUS_MM),
+                    closed: false,
+                }
+            })
+            .collect();
 
         // Parked under the middle of the patch, 200 m below the lowest ground the pack allows and
         // so out of sight, until something poses them. Independent of the terrain on purpose: a
@@ -666,6 +704,8 @@ impl Layout {
             terrain,
             entities,
             routes,
+            ribbons,
+            wires,
             vehicles,
         })
     }

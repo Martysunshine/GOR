@@ -343,6 +343,8 @@ fn compile_plan(s: &mut ExerciseSession, store: Result<&Store, &str>, plan: &Run
     s.run = Some(run);
     s.set_mode(Mode::Run);
     s.view.selection = None;
+    s.view.trails.clear();
+    s.view.start_following();
 }
 
 fn save_run(s: &mut ExerciseSession, store: Result<&Store, &str>) {
@@ -402,6 +404,8 @@ fn open_run(s: &mut ExerciseSession, store: Result<&Store, &str>, assets: AppAss
     let label = opened.revision.as_ref().map_or_else(|| "Baseline".to_string(), |l| l.revision.label.clone());
     s.run = Some(RunSession::opened(opened.world, label, record, id.clone()));
     s.set_mode(Mode::Run);
+    s.view.trails.clear();
+    s.view.start_following();
     s.notice = Some(Notice::info(format!("Opened run {id} for replay")));
 }
 

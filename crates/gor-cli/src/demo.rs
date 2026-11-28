@@ -49,6 +49,19 @@ pub fn preview_air_path(world: &World) -> Option<AirPathId> {
     world.air_paths.keys().next().cloned()
 }
 
+/// Display name of the preview vehicle. Ridge Road keeps its authored "Ridge camera inspector";
+/// any other exercise gets the generic [`GENERIC_PREVIEW_VEHICLE_NAME`], so a Ukraine pack never
+/// shows a Ridge Road name. (Names are not part of any event, so digests are unaffected.)
+pub fn preview_vehicle_name(world: &World) -> String {
+    let ridge = AirPathId::new(ridge_road::VALLEY_YARD_AIR_PATH).ok().is_some_and(|id| world.air_paths.contains_key(&id));
+    if ridge { RIDGE_PREVIEW_VEHICLE_NAME } else { GENERIC_PREVIEW_VEHICLE_NAME }.to_string()
+}
+
+/// The preview vehicle's name on Ridge Road.
+pub const RIDGE_PREVIEW_VEHICLE_NAME: &str = "Ridge camera inspector";
+/// The preview vehicle's name on every other exercise.
+pub const GENERIC_PREVIEW_VEHICLE_NAME: &str = "Inspection drone";
+
 /// The Stage 1 plan for `world`: one aerial inspector flying the exercise's
 /// own air path (Ridge Road: the Valley Yard loop). An exercise with no air
 /// path gets the same vehicle parked (a stationary preview), so opening an
@@ -64,6 +77,7 @@ pub fn stage1_plan(world: &World, registry: &ProfileRegistry) -> Result<RunPlan,
     };
     let profile_id = ProfileId::new("ridge-camera-v1")?;
     let version = registry.latest(&profile_id).ok_or(DemoError::MissingProfile("ridge-camera-v1"))?;
+    let vehicle_name = preview_vehicle_name(world);
     Ok(RunPlan {
         schema_version: 1,
         plan_id: PlanId::new("stage1-demo")?,
@@ -75,7 +89,7 @@ pub fn stage1_plan(world: &World, registry: &ProfileRegistry) -> Result<RunPlan,
         weather: Weather::Clear,
         vehicles: vec![VehicleAssignment {
             vehicle_id: VehicleId::new(DEMO_DRONE_ID)?,
-            name: "Ridge camera inspector".into(),
+            name: vehicle_name,
             profile_id,
             profile_hash: version.hash.clone(),
             depart_tick: Some(0),
@@ -266,6 +280,19 @@ pub fn stage3_engine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_preview_vehicle_is_named_for_the_exercise_not_for_ridge_road() {
+        let assets = crate::AssetRoot::discover(None).expect("repository assets");
+        let registry = builtin_registry();
+        let ridge = crate::worlds::load_baseline(&assets, "ridge-road").expect("ridge road");
+        let plan = stage1_plan(&ridge, &registry).unwrap();
+        assert_eq!(plan.vehicles[0].name, RIDGE_PREVIEW_VEHICLE_NAME);
+        let fastiv = crate::worlds::load_baseline(&assets, "ukraine-fastiv-power").expect("fastiv pack");
+        let plan = stage1_plan(&fastiv, &registry).unwrap();
+        assert_eq!(plan.vehicles[0].name, GENERIC_PREVIEW_VEHICLE_NAME);
+        assert!(!plan.vehicles[0].name.contains("Ridge"));
+    }
 
     #[test]
     fn variants_have_stable_keys_and_revisions() {

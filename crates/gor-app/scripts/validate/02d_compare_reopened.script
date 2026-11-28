@@ -1,0 +1,34 @@
+# Validation 2d: Compare with parent on a reopened revision that has a parent (Rev A -> Rev A2).
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+set-view 2d
+click-map-entity vy-tower
+click-label "Topple"
+wait 0.7
+click-label "Save as revision..."
+wait 1
+type-label "Revision label" "Rev A"
+click-label "Save"
+wait 1
+click-label "Select"
+click-map-entity vy-barrier
+click-label "Remove"
+wait 0.7
+click-label "Save as revision..."
+wait 1
+type-label "Revision label" "Rev A2"
+click-label "Save"
+wait 1
+click-label "Open baseline"
+wait 0.7
+click-label "Open revision Rev A2"
+wait 1
+dump-state 02d-reopened.json
+click-label "Compare with parent"
+wait 0.7
+click-label "Show changed objects"
+wait 0.7
+capture 02d-compare-reopened.png
+dump-state 02d-compare-reopened.json
+exit

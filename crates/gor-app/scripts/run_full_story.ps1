@@ -13,19 +13,20 @@ param(
     [string]$OutDir = "out/full-story",
     [switch]$NoBuild,
     [int]$TimeoutSecs = 400,
-    [string]$Worker = ""
+    [string]$Worker = "",
+    [string]$TargetDir = "target-app"
 )
 
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
 Set-Location $repo
-$env:CARGO_TARGET_DIR = "target-app"
+$env:CARGO_TARGET_DIR = $TargetDir
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = "2" }
 if (-not $NoBuild) {
     & cargo build -p gor-app -p gor-cli --offline
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
-$bin = Join-Path $repo "target-app/debug"
+$bin = Join-Path $repo "$TargetDir/debug"
 $gor = Join-Path $bin "gor.exe"
 $headless = Join-Path $bin "gor-headless.exe"
 $out = Join-Path $repo $OutDir

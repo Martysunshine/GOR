@@ -20,6 +20,9 @@ use gor_core::canon::sha256_hex;
 use gor_core::snapshot::MotionKind;
 use std::fmt::Write;
 
+/// Name of the static body that holds the conductors between towers.
+pub(crate) const WIRES_BODY: &str = "wires";
+
 /// Rendering-related model settings. The defaults are what the 3D worker expects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneOptions {
@@ -72,8 +75,9 @@ const ZNEAR_UM: i64 = 200_000;
 const ZFAR_MIN_UM: i64 = 3_000_000_000;
 /// Smallest extent, micrometres (10 m).
 const EXTENT_MIN_UM: i64 = 10_000_000;
-/// Height of a vehicle's findability pole, metres.
-const MARKER_POLE_M: &str = "80";
+/// Height of a vehicle's findability pole, metres. Short on purpose: a tall pole over the vehicle
+/// shows up as a vertical line through the sky when the camera looks along it.
+pub(crate) const MARKER_POLE_M: &str = "8";
 
 /// `value / 10^decimals` as text: no exponent, no trailing zeros, `-0` never printed.
 pub(crate) fn fmt_fixed(value: i64, decimals: u32) -> String {
@@ -234,8 +238,17 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
         "<material name=\"rotor\" rgba=\"0.20 0.55 0.90 0.75\" specular=\"0.2\" shininess=\"0.3\"/>",
         "<material name=\"rover_body\" rgba=\"0.95 0.85 0.15 1\" specular=\"0.2\" shininess=\"0.3\"/>",
         "<material name=\"rover_wheel\" rgba=\"0.10 0.10 0.10 1\" specular=\"0\" shininess=\"0\"/>",
+        "<material name=\"rover_cab\" rgba=\"0.16 0.18 0.22 1\" specular=\"0.3\" shininess=\"0.4\"/>",
+        "<material name=\"rover_light\" rgba=\"1 0.80 0.20 1\" emission=\"1\" specular=\"0\" shininess=\"0\"/>",
+        "<material name=\"drone_lens\" rgba=\"0.10 0.20 0.45 1\" specular=\"0.6\" shininess=\"0.8\"/>",
+        "<material name=\"drone_front\" rgba=\"0.90 0.20 0.10 1\" specular=\"0\" shininess=\"0\"/>",
     ] {
         let _ = writeln!(out, "    {line}");
+    }
+    for e in &layout.entities {
+        for line in models::assets(e) {
+            let _ = writeln!(out, "    {line}");
+        }
     }
     let _ = writeln!(out, "  </asset>");
 
@@ -255,8 +268,26 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
     for e in &layout.entities {
         entity(&mut out, e);
     }
+    for r in &layout.ribbons {
+        ribbon_piece(&mut out, r);
+    }
     for r in &layout.routes {
         route_piece(&mut out, r);
+    }
+    if !layout.wires.is_empty() {
+        // One static body holds every conductor, so that a ray can leave the whole bundle out.
+        let _ = writeln!(out, "    <body name=\"{WIRES_BODY}\">");
+        for w in &layout.wires {
+            let _ = writeln!(
+                out,
+                "      <geom name=\"{}\" type=\"capsule\" fromto=\"{} {}\" size=\"{}\" rgba=\"0.14 0.14 0.16 1\" contype=\"0\" conaffinity=\"0\" group=\"1\"/>",
+                w.name,
+                v3(w.from),
+                v3(w.to),
+                m(w.radius_um)
+            );
+        }
+        let _ = writeln!(out, "    </body>");
     }
     for v in &layout.vehicles {
         vehicle(&mut out, v);
@@ -314,14 +345,27 @@ fn entity(out: &mut String, e: &EntityPlacement) {
 }
 
 fn route_piece(out: &mut String, r: &RoutePiece) {
+    // The open road's thin capsule is its centre line, lighter than the asphalt under it.
     let rgba = if r.closed {
         "0.90 0.10 0.10 1"
     } else {
-        "0.24 0.24 0.26 1"
+        "0.62 0.62 0.58 1"
     };
     let _ = writeln!(
         out,
         "    <geom name=\"{}\" type=\"capsule\" fromto=\"{} {}\" size=\"{}\" rgba=\"{rgba}\" contype=\"0\" conaffinity=\"0\" group=\"1\"/>",
+        r.name,
+        v3(r.from),
+        v3(r.to),
+        m(r.radius_um)
+    );
+}
+
+/// The asphalt strip under a route piece: a fat capsule whose top just clears the ground.
+fn ribbon_piece(out: &mut String, r: &RoutePiece) {
+    let _ = writeln!(
+        out,
+        "    <geom name=\"{}\" type=\"capsule\" fromto=\"{} {}\" size=\"{}\" rgba=\"0.17 0.17 0.18 1\" contype=\"0\" conaffinity=\"0\" group=\"1\"/>",
         r.name,
         v3(r.from),
         v3(r.to),
@@ -344,53 +388,76 @@ fn vehicle(out: &mut String, v: &VehiclePlacement) {
     };
     match v.motion {
         MotionKind::AerialWaypoints => {
-            // A small quadrotor, about 1.2 m across rotor tip to rotor tip.
+            // A small quadrotor. The hub is the body that is read back and collides; the arms,
+            // rotors and camera pod are decoration, about 1.5 times life size so that the drone
+            // can be seen from 150-250 m. Rotor tip to rotor tip is about 1.9 m.
             geom(format!(
                 "<geom name=\"vehicle:{id}:hub\" type=\"box\" size=\"0.14 0.14 0.045\" material=\"drone_dark\" {solid}/>"
             ));
             geom(format!(
-                "<geom name=\"vehicle:{id}:arm_a\" type=\"capsule\" fromto=\"-0.42 -0.42 0 0.42 0.42 0\" size=\"0.022\" material=\"drone_dark\" {visual}/>"
+                "<geom name=\"vehicle:{id}:arm_a\" type=\"capsule\" fromto=\"-0.63 -0.63 0 0.63 0.63 0\" size=\"0.035\" material=\"drone_dark\" {visual}/>"
             ));
             geom(format!(
-                "<geom name=\"vehicle:{id}:arm_b\" type=\"capsule\" fromto=\"-0.42 0.42 0 0.42 -0.42 0\" size=\"0.022\" material=\"drone_dark\" {visual}/>"
+                "<geom name=\"vehicle:{id}:arm_b\" type=\"capsule\" fromto=\"-0.63 0.63 0 0.63 -0.63 0\" size=\"0.035\" material=\"drone_dark\" {visual}/>"
             ));
             for (name, x, y) in [
-                ("ne", "0.42", "0.42"),
-                ("nw", "-0.42", "0.42"),
-                ("sw", "-0.42", "-0.42"),
-                ("se", "0.42", "-0.42"),
+                ("ne", "0.63", "0.63"),
+                ("nw", "-0.63", "0.63"),
+                ("sw", "-0.63", "-0.63"),
+                ("se", "0.63", "-0.63"),
             ] {
                 geom(format!(
-                    "<geom name=\"vehicle:{id}:rotor_{name}\" type=\"cylinder\" pos=\"{x} {y} 0.05\" size=\"0.18 0.006\" material=\"rotor\" {visual}/>"
+                    "<geom name=\"vehicle:{id}:rotor_{name}\" type=\"cylinder\" pos=\"{x} {y} 0.06\" size=\"0.30 0.008\" material=\"rotor\" {visual}/>"
                 ));
             }
+            // Camera pod under the nose, and a red bar that shows which way is forward (+x).
             geom(format!(
-                "<geom name=\"vehicle:{id}:marker_pole\" type=\"capsule\" fromto=\"0 0 0.8 0 0 {MARKER_POLE_M}\" size=\"0.1\" material=\"marker\" {marker}/>"
+                "<geom name=\"vehicle:{id}:camera_pod\" type=\"sphere\" pos=\"0.17 0 -0.08\" size=\"0.08\" material=\"drone_dark\" {visual}/>"
             ));
             geom(format!(
-                "<geom name=\"vehicle:{id}:marker_beacon\" type=\"sphere\" pos=\"0 0 {MARKER_POLE_M}\" size=\"5\" material=\"marker\" {marker}/>"
+                "<geom name=\"vehicle:{id}:camera_lens\" type=\"sphere\" pos=\"0.235 0 -0.08\" size=\"0.04\" material=\"drone_lens\" {visual}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:front_bar\" type=\"box\" pos=\"0.16 0 0.055\" size=\"0.04 0.12 0.015\" material=\"drone_front\" {visual}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_pole\" type=\"capsule\" fromto=\"0 0 0.2 0 0 {MARKER_POLE_M}\" size=\"0.05\" material=\"marker\" {marker}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_beacon\" type=\"sphere\" pos=\"0 0 {MARKER_POLE_M}\" size=\"0.7\" material=\"marker\" {marker}/>"
             ));
         }
         MotionKind::GroundRoad => {
-            // The body origin is the point on the ground between the wheels.
+            // The body origin is the point on the ground between the wheels. The chassis box is
+            // the body that is read back and collides; wheels, cab and mast are decoration, up to
+            // 1.6 times life size.
             geom(format!(
                 "<geom name=\"vehicle:{id}:chassis\" type=\"box\" pos=\"0 0 0.32\" size=\"0.6 0.35 0.14\" material=\"rover_body\" {solid}/>"
             ));
             for (name, x, y) in [
-                ("fl", "0.38", "0.42"),
-                ("fr", "0.38", "-0.42"),
-                ("rl", "-0.38", "0.42"),
-                ("rr", "-0.38", "-0.42"),
+                ("fl", "0.42", "0.46"),
+                ("fr", "0.42", "-0.46"),
+                ("rl", "-0.42", "0.46"),
+                ("rr", "-0.42", "-0.46"),
             ] {
                 geom(format!(
-                    "<geom name=\"vehicle:{id}:wheel_{name}\" type=\"cylinder\" pos=\"{x} {y} 0.16\" euler=\"90 0 0\" size=\"0.16 0.06\" material=\"rover_wheel\" {visual}/>"
+                    "<geom name=\"vehicle:{id}:wheel_{name}\" type=\"cylinder\" pos=\"{x} {y} 0.26\" euler=\"90 0 0\" size=\"0.26 0.09\" material=\"rover_wheel\" {visual}/>"
                 ));
             }
             geom(format!(
-                "<geom name=\"vehicle:{id}:marker_pole\" type=\"capsule\" fromto=\"0 0 0.6 0 0 40\" size=\"0.1\" material=\"marker\" {marker}/>"
+                "<geom name=\"vehicle:{id}:cab\" type=\"box\" pos=\"0.12 0 0.58\" size=\"0.30 0.27 0.12\" material=\"rover_cab\" {visual}/>"
             ));
             geom(format!(
-                "<geom name=\"vehicle:{id}:marker_beacon\" type=\"sphere\" pos=\"0 0 40\" size=\"3\" material=\"marker\" {marker}/>"
+                "<geom name=\"vehicle:{id}:mast\" type=\"capsule\" fromto=\"-0.4 0 0.46 -0.4 0 1.7\" size=\"0.035\" material=\"rover_cab\" {visual}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:mast_light\" type=\"sphere\" pos=\"-0.4 0 1.75\" size=\"0.12\" material=\"rover_light\" {visual}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_pole\" type=\"capsule\" fromto=\"0 0 1.9 0 0 6\" size=\"0.05\" material=\"marker\" {marker}/>"
+            ));
+            geom(format!(
+                "<geom name=\"vehicle:{id}:marker_beacon\" type=\"sphere\" pos=\"0 0 6\" size=\"0.7\" material=\"marker\" {marker}/>"
             ));
         }
     }

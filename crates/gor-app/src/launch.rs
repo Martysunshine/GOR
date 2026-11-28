@@ -97,11 +97,17 @@ pub fn run(cli: Cli, main_started: Instant) -> ExitCode {
         build: BUILD,
     };
 
+    // `GOR_WINDOW_SIZE=WxH` (points) opens the window at that size and lifts the 900 x 600 minimum
+    // (a test hook for small and large windows; unset, nothing changes).
+    let forced_size = std::env::var("GOR_WINDOW_SIZE").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some([w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?])
+    });
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("GOR - Game of Robots - Bullet Proof")
-            .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([900.0, 600.0]),
+            .with_inner_size(forced_size.unwrap_or([1360.0, 860.0]))
+            .with_min_inner_size(if forced_size.is_some() { [200.0, 200.0] } else { [900.0, 600.0] }),
         ..Default::default()
     };
     let result = eframe::run_native(

@@ -1,0 +1,15 @@
+# Validation 2c step 1: apply edits, then wait to be killed with Stop-Process -Force.
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+set-view 2d
+click-map-entity vy-tower
+click-label "Topple"
+click-label "Add object"
+click-map-entity vy-tower 20 10
+click-label "Close segment"
+click-map-km 41.5
+expect-json edit.dirty true
+expect-json-has edit.closed_segments seg-041
+dump-state 02c-ready.json
+wait 120

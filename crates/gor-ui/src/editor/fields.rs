@@ -6,7 +6,7 @@ use crate::format;
 use crate::theme;
 use egui::{RichText, Ui};
 use gor_core::units::um_as_km;
-use gor_scenario::{ChangeKind, ChangeSet, ClosureChange, EditCommand, EntityChange, TerrainChange, validate_command};
+use gor_scenario::{ChangeKind, ChangeSet, ClosureChange, EditCommand, EntityChange, FieldError, TerrainChange, validate_command};
 
 /// Draw the pending errors that belong to any of `names`, in the row the caller
 /// is laying out (call it right after the field). Returns how many were drawn.
@@ -27,6 +27,15 @@ pub fn errors_elsewhere(ui: &mut Ui, st: &EditorState, known: &[&str]) {
     }
 }
 
+/// The scenario names a heading problem in millidegrees ("must be in 0..360000 (millidegrees)");
+/// the field is typed in degrees, so the message shown beside it speaks degrees too.
+pub fn speak_degrees(mut e: FieldError) -> FieldError {
+    if e.field == "yaw_mdeg" && e.message.contains("millidegrees") {
+        e.message = "yaw must be 0 to 360 degrees (360 itself is not allowed)".to_string();
+    }
+    e
+}
+
 /// Validate `cmd` against the world the user is looking at. A valid command is
 /// pushed to `out` and the pending errors are cleared; an invalid one is not
 /// emitted and its errors are kept for display beside their fields.
@@ -38,7 +47,7 @@ pub fn emit_validated(ev: &EditorView, st: &mut EditorState, cmd: EditCommand, o
             true
         }
         Err(errors) => {
-            st.errors = errors;
+            st.errors = errors.into_iter().map(speak_degrees).collect();
             false
         }
     }
@@ -165,7 +174,7 @@ pub fn change_lines(changes: &ChangeSet) -> Vec<ChangeLine> {
 mod tests {
     use super::*;
     use crate::test_support::fixture_world;
-    use gor_scenario::{Draft, FieldError, diff};
+    use gor_scenario::{Draft, diff};
     use std::sync::Arc;
 
     #[test]

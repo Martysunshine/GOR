@@ -1,0 +1,30 @@
+# Validation 4b: the 3D worker is killed from outside mid-run (driver: Stop-Process on gor-view3d).
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+set-view split
+wait-3d 60
+expect-3d ready
+dump-state 04b-ready.json
+click-label "30 ticks per frame"
+click-label "Resume"
+wait 3
+dump-state 04b-before-kill.json
+wait 6
+# the driver has killed gor-view3d by now; the run ended long ago, so ask for a new picture
+click-label "Reset"
+click-label "Step +1 tick"
+wait 3
+dump-state 04b-after-kill.json
+capture 04b-unavailable.png
+expect-text "3D view unavailable"
+expect-json view3d.status unavailable
+# the 2D side and the run keep working
+click-label "Pause"
+expect-text "Paused"
+click-label "Retry"
+wait-3d 60
+expect-3d ready
+capture 04b-retried.png
+dump-state 04b-retried.json
+exit

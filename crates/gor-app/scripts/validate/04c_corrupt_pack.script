@@ -1,0 +1,13 @@
+# Validation 4c: run with --assets <copy with a terrain chunk deleted>.
+wait 0.5
+capture 04c-start.png
+dump-state 04c-start.json
+expect-text "cannot be opened"
+expect-text "c+0000_+0001"
+click-label "Open the regional atlas"
+wait-text "Back" 30
+click-label "Back"
+click-label "Open Fastiv power line (Ukraine, real terrain)"
+wait-text "Tick 0 /" 60
+capture 04c-other-pack-opens.png
+exit

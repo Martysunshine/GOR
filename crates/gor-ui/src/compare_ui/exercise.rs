@@ -21,7 +21,7 @@ use super::metrics_table::metrics_table;
 use super::state::{CompareAction, CompareTab, CompareUiState};
 use super::views::{BundleView, CompareView};
 use crate::actions::UiAction;
-use crate::banner::{BannerScope, banner};
+use crate::banner::world_banner;
 use crate::canvas2d::canvas_2d;
 use crate::inspector::inspector_panel;
 use crate::relief::ReliefCache;
@@ -29,7 +29,7 @@ use crate::theme;
 use crate::view::ViewState;
 use egui::{Align, Button, CentralPanel, Layout, Panel, Rangef, RichText, ScrollArea, Ui};
 use gor_core::snapshot::WorldSnapshot;
-use gor_core::world::{ExerciseKind, World};
+use gor_core::world::World;
 
 /// Draw the compare screen in all the space `ui` has left.
 ///
@@ -50,11 +50,6 @@ pub fn compare_exercise_screen(
 ) -> (Vec<UiAction>, Vec<CompareAction>) {
     let mut ui_actions = Vec::new();
     let mut actions = Vec::new();
-    let scope = match world.kind {
-        ExerciseKind::Authored => BannerScope::AuthoredExercise,
-        ExerciseKind::RealTerrain => BannerScope::General,
-    };
-
     Panel::top("gor.compare.top").show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.heading("Compare runs");
@@ -67,7 +62,7 @@ pub fn compare_exercise_screen(
         });
     });
     // The indicative-label banner is always visible.
-    Panel::top("gor.compare.banner").show(ui, |ui| banner(ui, scope));
+    Panel::top("gor.compare.banner").show(ui, |ui| world_banner(ui, world));
     Panel::top("gor.compare.inputs").resizable(true).default_size(210.0).size_range(Rangef::new(90.0, 420.0)).show(ui, |ui| {
         ScrollArea::vertical().id_salt("gor.compare.inputs.scroll").auto_shrink([false, false]).show(ui, |ui| {
             actions.extend(compare_screen(ui, compare, state));

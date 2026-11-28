@@ -1,0 +1,13 @@
+# Validation 2c step 3: the discard path; after discarding, a restart does not offer it again.
+wait 1
+click-label-contains "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+wait 1
+expect-text "Discard draft"
+capture 02c-offer2.png
+click-label "Discard draft"
+wait 1
+expect-json edit.dirty false
+dump-state 02c-discarded.json
+capture 02c-discarded.png
+exit

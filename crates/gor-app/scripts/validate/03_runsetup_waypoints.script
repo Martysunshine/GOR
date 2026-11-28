@@ -1,0 +1,90 @@
+# Validation 3: Run setup with map-placed waypoints, a duplicated pause_until_restored profile,
+# an outage [200,420), run, replay scrubber, save, reopen from the store, Reset.
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+click-label "Mode: Profiles"
+click-label "Edit profile ridge-camera-v1"
+wait 1
+click-label "Duplicate profile"
+wait 1
+type-label "New profile ID" ridge-camera-pause
+type-label "New display name" "Ridge camera (pause)"
+click-label "Create duplicate"
+type-label "Speed (m/s)" 6
+type-label "Battery capacity (Wh)" 90
+click-label "buffer_observations"
+click-label "pause_until_restored"
+click-label "Save version"
+wait-text "Saved as v1" 5
+expect-json profiles.latest.ridge-camera-pause.on_service_outage pause_until_restored
+capture 03-profile.png
+
+click-label "Mode: Run setup"
+type-label "Run ID" wp-run
+type-label "Title" "Waypoint run"
+type-label "New vehicle ID" drone-1
+type-label "New vehicle name" "Waypoint drone"
+click-label "Add vehicle"
+click-label "(assign a profile version)"
+click-label-contains "ridge-camera-pause v1"
+click-label "Vehicle 1: custom waypoints"
+click-label "Vehicle 1: place waypoints on the map"
+click-map 29500 17800
+click-map 29900 17800
+click-map 29900 18200
+click-map 29500 18200
+click-map 29500 17900
+capture 03-waypoints.png
+click-label "Schedule telemetry outage"
+type-label "Outage 1 start tick" 200
+type-label "Outage 1 end tick" 420
+type-label "Duration (ticks)" 900
+capture 03-setup.png
+dump-state 03-setup.json
+
+click-label "Run"
+wait-text "Tick 0 / 900" 20
+click-label "30 ticks per frame"
+click-label "Resume"
+wait-json run.finished true 120
+capture 03-run-finished.png
+dump-state 03-run.json
+seek-tick 150
+dump-state 03-t150.json
+seek-tick 199
+dump-state 03-t199.json
+seek-tick 200
+dump-state 03-t200.json
+seek-tick 300
+dump-state 03-t300.json
+seek-tick 419
+dump-state 03-t419.json
+seek-tick 420
+dump-state 03-t420.json
+seek-tick 450
+dump-state 03-t450.json
+capture 03-scrub-450.png
+click-label "Save run"
+wait-text "Run saved as" 10
+dump-state 03-saved.json
+# Run-mode Reset on a finished live run: computed again from tick 0
+click-label "Reset"
+wait 1.5
+dump-state 03-live-reset.json
+capture 03-live-reset.png
+
+# open the saved run again from the store: leave Run mode and back
+click-label "Mode: Edit"
+click-label "Mode: Run"
+capture 03-run-mode-again.png
+click-label "Open saved run"
+click-label-contains "final tick"
+wait-json run.finished true 20
+dump-state 03-reopened.json
+capture 03-reopened.png
+click-label "Reset"
+wait 1
+dump-state 03-reset.json
+capture 03-reset.png
+exit

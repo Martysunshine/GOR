@@ -56,9 +56,15 @@ fn parse_pos(st: &EditorState) -> Result<PointMm, FieldError> {
 }
 
 fn parse_yaw(st: &EditorState) -> Result<i32, FieldError> {
-    let mdeg = parse_decimal(st.pose.yaw.trim(), 3).map_err(|e| FieldError::new("yaw_mdeg", e.to_string()))?;
+    let mdeg = parse_decimal(st.pose.yaw.trim(), 3)
+        .map_err(|e| FieldError::new("yaw_mdeg", format!("yaw '{}' is not a number of degrees (up to 3 decimals): {e}", st.pose.yaw.trim())))?;
     // Out-of-range values are left for validate_command to name precisely.
     Ok(i32::try_from(mdeg).unwrap_or(i32::MAX))
+}
+
+/// Whether `text` is a heading the scenario accepts: 0 up to (not including) 360 degrees.
+fn yaw_text_is_valid(text: &str) -> bool {
+    parse_decimal(text.trim(), 3).is_ok_and(|mdeg| (0..360_000).contains(&mdeg))
 }
 
 /// The editor inspector. `selection` is the shared selection of the map.
@@ -139,6 +145,10 @@ fn entity_editor(ui: &mut Ui, ev: &EditorView, e: &Entity, st: &mut EditorState,
     ui.horizontal_wrapped(|ui| {
         ui.label("Yaw");
         let r = ui.add(TextEdit::singleline(&mut st.pose.yaw).desired_width(84.0)).accessible_name(YAW_LABEL);
+        if r.changed() && yaw_text_is_valid(&st.pose.yaw) {
+            // The text now says something acceptable: a stale yaw error must not outlive it.
+            st.errors.retain(|e| e.field != "yaw_mdeg");
+        }
         ui.label("deg");
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         apply_yaw = ui.button(APPLY_HEADING).clicked() || enter;

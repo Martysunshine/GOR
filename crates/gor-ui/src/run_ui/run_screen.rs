@@ -30,7 +30,7 @@ use super::metrics_panel::{MetricsState, metrics_panel};
 use super::replay::{ReplayState, replay_panel};
 use super::run_view::RunView;
 use crate::actions::UiAction;
-use crate::banner::{BannerScope, banner};
+use crate::banner::world_banner;
 use crate::canvas2d::canvas_2d;
 use crate::exercise_screen::revision_label;
 use crate::inspector::inspector_panel;
@@ -41,7 +41,7 @@ use crate::view::{ViewMode, ViewState};
 use crate::view3d_panel::{View3dPanelState, view3d_panel};
 use egui::{Align, Button, CentralPanel, ComboBox, Layout, Panel, Rangef, RichText, ScrollArea, Ui};
 use gor_core::ids::RunId;
-use gor_core::world::{ExerciseKind, World};
+use gor_core::world::World;
 
 /// The tabs of the right-hand panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,6 +65,9 @@ impl RunTab {
         }
     }
 }
+
+/// Label of the follow toggle in the run screen's top bar.
+pub const FOLLOW_LABEL: &str = "Follow vehicle";
 
 /// View state of the run screen: nothing here is canonical.
 #[derive(Clone, Debug, Default)]
@@ -120,18 +123,13 @@ pub fn run_exercise_screen(
 ) -> RunScreenOutput {
     let mut out = RunScreenOutput::default();
     let (world, run) = (inputs.world, inputs.run);
-    let scope = match world.kind {
-        ExerciseKind::Authored => BannerScope::AuthoredExercise,
-        ExerciseKind::RealTerrain => BannerScope::General,
-    };
-
     Panel::top("gor.run.top").show(ui, |ui| top_bar(ui, inputs, view, &mut out));
-    Panel::top("gor.run.banner").show(ui, |ui| banner(ui, scope));
+    Panel::top("gor.run.banner").show(ui, |ui| world_banner(ui, world));
     Panel::bottom("gor.run.playback").show(ui, |ui| out.ui.extend(playback_panel(ui, inputs.playback)));
     // A bottom panel is sized by its content, so the replay panel has no scroll area: the strip
     // compresses its lanes when there are many vehicles instead.
     Panel::bottom("gor.run.replay").show(ui, |ui| out.run.extend(replay_panel(ui, run, &mut state.replay)));
-    Panel::right("gor.run.right").default_size(600.0).size_range(Rangef::new(320.0, 900.0)).show(ui, |ui| {
+    Panel::right("gor.run.right").default_size(crate::view::side_width(ui.available_width(), 600.0, 0.45)).size_range(Rangef::new(240.0, 900.0)).show(ui, |ui| {
         ui.horizontal(|ui| {
             for tab in RunTab::ALL {
                 if ui.add(Button::selectable(state.tab == tab, tab.label())).accessible_name(format!("{} tab", tab.label())).clicked() {
@@ -174,7 +172,7 @@ pub fn run_exercise_screen(
     out
 }
 
-fn top_bar(ui: &mut Ui, inputs: &RunScreenInputs<'_>, view: &ViewState, out: &mut RunScreenOutput) {
+fn top_bar(ui: &mut Ui, inputs: &RunScreenInputs<'_>, view: &mut ViewState, out: &mut RunScreenOutput) {
     ui.horizontal(|ui| {
         ui.heading(inputs.world.title.as_str());
         ui.label(RichText::new(revision_label(inputs.world)).color(theme::ACCENT).strong());
@@ -184,6 +182,14 @@ fn top_bar(ui: &mut Ui, inputs: &RunScreenInputs<'_>, view: &ViewState, out: &mu
             let r = ui.add(Button::selectable(view.mode == mode, mode.label()));
             if r.clicked() && view.mode != mode {
                 out.ui.push(UiAction::SetView(mode));
+            }
+        }
+        if view.mode.shows_2d() {
+            let before = view.follow_vehicle;
+            ui.checkbox(&mut view.follow_vehicle, FOLLOW_LABEL)
+                .on_hover_text("Keep the selected (else the first) vehicle in the centre of the 2D map. Dragging the map turns this off.");
+            if view.follow_vehicle && !before {
+                view.start_following();
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -236,7 +242,7 @@ fn centre(ui: &mut Ui, inputs: &RunScreenInputs<'_>, view: &mut ViewState, relie
         ViewMode::Split => {
             let width = ui.available_width();
             Panel::right("gor.run.split3d")
-                .default_size((width * 0.5).max(240.0))
+                .default_size(crate::view::split_3d_width(width))
                 .size_range(Rangef::new(200.0, (width - 200.0).max(200.0)))
                 .show(ui, |ui| {
                     out.ui.extend(view3d_panel(ui, inputs.view3d, snapshot, digest.as_deref().unwrap_or_default(), view));

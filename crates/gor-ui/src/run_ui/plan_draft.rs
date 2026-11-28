@@ -7,7 +7,7 @@
 //! host returns after compiling are shown by the same code beside the same fields.
 
 use crate::exercise_screen::parse_jump_km;
-use gor_core::geom::PosMm;
+use gor_core::geom::{PointMm, PosMm};
 use gor_core::ids::{AirPathId, EventId, PlanId, RouteId, StopId, VehicleId};
 use gor_core::snapshot::MotionKind;
 use gor_core::units::{format_decimal, parse_decimal};
@@ -136,8 +136,9 @@ pub struct RunSetupState {
     pub add_motion: MotionKind,
     /// The vehicle whose custom waypoints a click on the map places.
     pub placing: Option<usize>,
-    /// The absolute height (metres) of a waypoint placed by a click.
-    pub new_waypoint_height_m: String,
+    /// Metres above the ground at the clicked point that a waypoint placed by a click is given
+    /// (its absolute height is ground + this, rounded to whole metres).
+    pub new_waypoint_clearance_m: String,
 }
 
 impl Default for RunSetupState {
@@ -155,9 +156,138 @@ impl Default for RunSetupState {
             add_name: String::new(),
             add_motion: MotionKind::AerialWaypoints,
             placing: None,
-            new_waypoint_height_m: "100".to_string(),
+            new_waypoint_clearance_m: DEFAULT_NEW_WAYPOINT_CLEARANCE_M.to_string(),
         }
     }
+}
+
+/// Default clearance above the ground of a waypoint placed by a click, metres.
+pub const DEFAULT_NEW_WAYPOINT_CLEARANCE_M: i64 = 60;
+/// Waypoints lower than this above the ground get a warning, metres.
+pub const MIN_ADVISED_CLEARANCE_M: i64 = 20;
+/// Straight legs are checked against the terrain at this spacing, metres.
+pub const LEG_SAMPLE_SPACING_M: i64 = 16;
+
+/// The exact terrain height under an exercise point (mm), if the terrain covers it.
+pub fn ground_mm_at(world: &World, x_mm: i64, y_mm: i64) -> Option<i64> {
+    world.terrain.height_mm_at(PointMm::new(x_mm, y_mm))
+}
+
+/// The absolute height text (whole metres) for a waypoint placed at `x_mm, y_mm`: the exact ground
+/// height there plus `clearance_m` (the typed clearance; 60 m when it is not a number). Without
+/// terrain under the point the clearance itself is the height.
+pub fn default_waypoint_height_text(world: &World, x_mm: i64, y_mm: i64, clearance_m: &str) -> String {
+    let clearance_mm = parse_decimal(clearance_m, 3).unwrap_or(DEFAULT_NEW_WAYPOINT_CLEARANCE_M * 1_000);
+    let ground = ground_mm_at(world, x_mm, y_mm).unwrap_or(0);
+    let metres = (ground + clearance_mm + 500).div_euclid(1_000);
+    metres.to_string()
+}
+
+/// `163.3 m`: a millimetre height to one decimal.
+fn metres_1(mm: i64) -> String {
+    crate::format::mm_rounded_m(mm, 1)
+}
+
+/// How a waypoint's height compares with the ground under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroundCheck {
+    /// Terrain height under the waypoint, mm.
+    pub ground_mm: i64,
+    /// Height above the ground, mm (negative: underground).
+    pub clearance_mm: i64,
+}
+
+impl GroundCheck {
+    /// The check of a waypoint with a readable position over loaded terrain.
+    pub fn of(world: &World, w: &WaypointDraft) -> Option<GroundCheck> {
+        let p = w.pos_mm().ok()?;
+        let ground_mm = ground_mm_at(world, p.x_mm, p.y_mm)?;
+        Some(GroundCheck { ground_mm, clearance_mm: p.z_mm - ground_mm })
+    }
+
+    /// `ground 163.3 m`.
+    pub fn ground_text(&self) -> String {
+        format!("ground {}", metres_1(self.ground_mm))
+    }
+
+    /// The warning beside the height field: `flies 63.0 m underground` or `only 12.0 m above
+    /// ground (keep at least 20 m)`; `None` when the clearance is fine.
+    pub fn warning(&self) -> Option<String> {
+        if self.clearance_mm < 0 {
+            Some(format!("flies {} underground", metres_1(-self.clearance_mm)))
+        } else if self.clearance_mm < MIN_ADVISED_CLEARANCE_M * 1_000 {
+            Some(format!("only {} above ground (keep at least {MIN_ADVISED_CLEARANCE_M} m)", metres_1(self.clearance_mm)))
+        } else {
+            None
+        }
+    }
+}
+
+/// Problems of the straight legs through `points` against the terrain: each waypoint below the
+/// ground, and each leg between two above-ground waypoints that dips below it (sampled every
+/// [`LEG_SAMPLE_SPACING_M`]). Returns `(0-based index of the waypoint that starts the leg, message)`;
+/// messages name waypoints by their 1-based number.
+pub fn underground_errors(world: &World, points: &[PosMm], closed: bool) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let above: Vec<Option<bool>> = points.iter().map(|p| ground_mm_at(world, p.x_mm, p.y_mm).map(|g| p.z_mm >= g)).collect();
+    for (j, p) in points.iter().enumerate() {
+        if let Some(g) = ground_mm_at(world, p.x_mm, p.y_mm)
+            && p.z_mm < g
+        {
+            out.push((
+                j,
+                format!(
+                    "waypoint {} flies {} underground (ground there is {}); raise its height to at least {} m",
+                    j + 1,
+                    metres_1(g - p.z_mm),
+                    metres_1(g),
+                    (g + 999).div_euclid(1_000)
+                ),
+            ));
+        }
+    }
+    let legs = if points.len() < 2 {
+        0
+    } else if closed && points.len() > 2 {
+        points.len()
+    } else {
+        points.len() - 1
+    };
+    for j in 0..legs {
+        let next = (j + 1) % points.len();
+        let (a, b) = (points[j], points[next]);
+        if above[j] != Some(true) || above[next] != Some(true) {
+            continue;
+        }
+        let (dx, dy, dz) = ((b.x_mm - a.x_mm) as f64, (b.y_mm - a.y_mm) as f64, (b.z_mm - a.z_mm) as f64);
+        let len_m = dx.hypot(dy) / 1_000.0;
+        let steps = (len_m / LEG_SAMPLE_SPACING_M as f64).ceil().max(1.0) as i64;
+        let mut worst: Option<(i64, f64)> = None;
+        for k in 1..steps {
+            let t = k as f64 / steps as f64;
+            let (x, y, z) = (a.x_mm + (dx * t).round() as i64, a.y_mm + (dy * t).round() as i64, a.z_mm + (dz * t).round() as i64);
+            if let Some(g) = ground_mm_at(world, x, y)
+                && z < g
+                && worst.is_none_or(|(d, _)| g - z > d)
+            {
+                worst = Some((g - z, len_m * t));
+            }
+        }
+        if let Some((depth, along)) = worst {
+            out.push((
+                j,
+                format!(
+                    "the leg from waypoint {} to waypoint {} flies {} underground about {along:.0} m along it; raise waypoint {} or {}",
+                    j + 1,
+                    next + 1,
+                    metres_1(depth),
+                    j + 1,
+                    next + 1
+                ),
+            ));
+        }
+    }
+    out
 }
 
 /// What rain does, in the words the form shows (fictional, documented: `docs/TICK_SEMANTICS.md` §4).
@@ -363,6 +493,15 @@ fn build_aerial(v: &VehicleDraft, base: &str, world: &World, err: &mut dyn FnMut
             if !ok {
                 return None;
             }
+            let points: Vec<PosMm> = waypoints.iter().map(|w| w.pos).collect();
+            let mut underground = false;
+            for (j, message) in underground_errors(world, &points, a.closed) {
+                err(format!("{base}.task.waypoints[{j}].pos"), message);
+                underground = true;
+            }
+            if underground {
+                return None;
+            }
             Some(Task::Waypoints { waypoints, closed: a.closed, laps: laps? })
         }
     }
@@ -454,6 +593,81 @@ mod tests {
         assert_eq!(set.unclaimed().len(), 1);
         assert_eq!(set.at("events[0]"), vec!["bad start"]);
         assert!(set.unclaimed().is_empty());
+    }
+
+    /// Ground at 100 m everywhere except a 100 m hill (to 200 m) on the line x = 400 m.
+    fn hill_world() -> World {
+        use gor_core::terrain::{Chunk, ChunkIx, ChunkSpec, Terrain};
+        let spec = ChunkSpec { cells_per_side: 4, cell_mm: 100_000, z_quantum_mm: 100, z_min_mm: -100_000, z_max_mm: 1_000_000 };
+        let mut t = Terrain::new(spec).unwrap();
+        for cx in 0..2 {
+            let c = ChunkIx::new(cx, 0);
+            let o = spec.chunk_origin_sample(c);
+            let mut h = Vec::new();
+            for _lj in 0..=4 {
+                for li in 0..=4 {
+                    let ground_mm: i64 = if o.i + li == 4 { 200_000 } else { 100_000 };
+                    h.push((ground_mm / 100) as i16);
+                }
+            }
+            t.insert_chunk(c, Chunk { heights_q: h }).unwrap();
+        }
+        let base = crate::test_support::fixture_world();
+        World::from_parts(base.exercise.clone(), "Hill".into(), base.kind, t, gor_core::world::WorldData::default()).unwrap()
+    }
+
+    #[test]
+    fn a_clicked_waypoint_defaults_to_the_exact_ground_plus_the_clearance() {
+        let w = hill_world();
+        assert_eq!(ground_mm_at(&w, 100_000, 50_000), Some(100_000));
+        assert_eq!(ground_mm_at(&w, 400_000, 50_000), Some(200_000));
+        assert_eq!(default_waypoint_height_text(&w, 100_000, 50_000, "60"), "160");
+        assert_eq!(default_waypoint_height_text(&w, 400_000, 50_000, "60"), "260");
+        assert_eq!(default_waypoint_height_text(&w, 312_500, 50_000, "60"), "173", "112.5 + 60 = 172.5 rounds to 173");
+        assert_eq!(default_waypoint_height_text(&w, 100_000, 50_000, "oops"), "160", "a bad clearance falls back to 60 m");
+        assert_eq!(default_waypoint_height_text(&w, 9_000_000, 0, "60"), "60", "no terrain under the point");
+    }
+
+    #[test]
+    fn height_checks_name_the_waypoint_and_the_underground_depth() {
+        let w = hill_world();
+        let wp = |x_m: i64, z_m: &str| WaypointDraft::at_mm(x_m * 1_000, 50_000, z_m);
+        let c = GroundCheck::of(&w, &wp(100, "37")).unwrap();
+        assert_eq!(c.ground_text(), "ground 100.0 m");
+        assert_eq!(c.warning().as_deref(), Some("flies 63.0 m underground"));
+        assert_eq!(GroundCheck::of(&w, &wp(100, "110")).unwrap().warning().as_deref(), Some("only 10.0 m above ground (keep at least 20 m)"));
+        assert_eq!(GroundCheck::of(&w, &wp(100, "160")).unwrap().warning(), None);
+
+        let at = |x: i64, z: i64| PosMm::new(x * 1_000, 50_000, z * 1_000);
+        let low = underground_errors(&w, &[at(10, 200), at(100, 37)], false);
+        assert_eq!(low.len(), 1, "{low:?}");
+        assert_eq!(low[0].0, 1);
+        assert!(low[0].1.starts_with("waypoint 2 flies 63.0 m underground (ground there is 100.0 m)"), "{low:?}");
+        // Both ends are above the ground, but the leg cuts through the hill in between.
+        let leg = underground_errors(&w, &[at(0, 120), at(800, 120)], false);
+        assert_eq!(leg.len(), 1, "{leg:?}");
+        assert!(leg[0].1.contains("the leg from waypoint 1 to waypoint 2 flies 80.0 m underground about 400 m along it"), "{leg:?}");
+        assert!(underground_errors(&w, &[at(0, 120), at(800, 400)], false).is_empty());
+        // The closing leg of a loop is checked too.
+        let closed = underground_errors(&w, &[at(0, 120), at(300, 400), at(800, 120)], true);
+        assert!(closed.iter().any(|(j, m)| *j == 2 && m.contains("waypoint 3 to waypoint 1")), "{closed:?}");
+    }
+
+    #[test]
+    fn an_underground_waypoint_stops_the_plan_with_an_error_naming_it() {
+        let w = std::sync::Arc::new(hill_world());
+        let registry = ProfileRegistry::with_builtins();
+        let mut s = RunSetupState { add_id: "drone-1".into(), add_name: "Drone".into(), ..RunSetupState::default() };
+        s.add_vehicle(&w);
+        let camera = registry.latest(&gor_core::ids::ProfileId::new("ridge-camera-v1").unwrap()).unwrap().hash.clone();
+        s.vehicles[0].profile_hash = Some(camera);
+        s.vehicles[0].aerial.waypoints = vec![WaypointDraft::at_mm(10_000, 50_000, "200"), WaypointDraft::at_mm(100_000, 50_000, "37")];
+        let errors = s.build_plan(&w, &registry).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].field, "vehicles[0].task.waypoints[1].pos");
+        assert!(errors[0].message.contains("waypoint 2 flies 63.0 m underground"), "{}", errors[0].message);
+        s.vehicles[0].aerial.waypoints[1] = WaypointDraft::at_mm(100_000, 50_000, "210");
+        assert!(s.build_plan(&w, &registry).is_ok());
     }
 
     #[test]

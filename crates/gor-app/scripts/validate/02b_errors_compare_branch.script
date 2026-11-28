@@ -1,0 +1,92 @@
+# Validation 2b: invalid inputs (errors beside the field), Compare with parent, Save as branch.
+wait 0.5
+click-label "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+set-view 2d
+click-map-entity vy-vacant-house
+expect-json selection entity:vy-vacant-house
+type-label "Position x (m)" 99999999
+type-label "Position y (m)" 17956
+click-label "Apply position"
+wait 0.7
+capture 02b-bad-position.png
+dump-state 02b-bad-position.json
+expect-json-has edit.errors pos
+type-label "Position x (m)" 29719.192
+type-label "Yaw (deg)" abc
+click-label "Apply heading"
+wait 0.7
+capture 02b-bad-yaw.png
+dump-state 02b-bad-yaw.json
+expect-json-has edit.errors yaw
+type-label "Yaw (deg)" 720
+click-label "Apply heading"
+wait 0.7
+dump-state 02b-yaw720.json
+capture 02b-yaw720.png
+type-label "Yaw (deg)" 30
+click-label "Apply heading"
+wait 0.7
+dump-state 02b-yaw90.json
+# add object outside the terrain: via the tool, with an invalid height
+click-label "Add object"
+type-label "Object height (m)" -5
+click-map 29600 17700
+capture 02b-bad-height.png
+dump-state 02b-bad-height.json
+type-label "Object height (m)" ""
+# Lower terrain with bad radius
+click-label "Lower terrain"
+type-label "Brush radius (m)" 0
+click-map 29600 17700
+capture 02b-bad-radius.png
+dump-state 02b-bad-radius.json
+type-label "Brush radius (m)" 40
+
+# --- revision A from baseline -------------------------------------------------------------------------
+expect-json edit.dirty true
+click-label "Save as revision..."
+wait 1
+type-label "Revision label" "Rev A"
+click-label "Save"
+wait 0.7
+expect-json edit.dirty false
+dump-state 02b-saved-A.json
+# make a second change on top of A and save with A as parent: Compare with parent
+click-label "Select"
+click-map-entity vy-tower
+click-label "Topple"
+click-label "Save as revision..."
+wait 1
+type-label "Revision label" "Rev A2"
+click-label "Save"
+wait 0.7
+expect-json edit.dirty false
+click-label "Compare with parent"
+wait 0.5
+click-label "Show changed objects"
+wait 0.5
+capture 02b-compare.png
+dump-state 02b-compare.json
+# --- conflict: baseline again, a different change from the same parent ------------------------------
+click-label "Open baseline"
+expect-json edit.revision_label Baseline
+click-label "Select"
+click-map-entity vy-vacant-house
+type-label "Yaw (deg)" 45
+click-label "Apply heading"
+wait 0.7
+click-label "Save as revision..."
+wait 1
+type-label "Revision label" "Rev B"
+click-label "Save"
+wait 0.7
+wait 0.5
+capture 02b-conflict.png
+dump-state 02b-conflict.json
+expect-text "Save as branch"
+click-label "Save as branch"
+wait 0.5
+capture 02b-branch.png
+dump-state 02b-branch.json
+exit

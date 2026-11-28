@@ -197,6 +197,52 @@ pub fn showcase_neighbourhood(revision: u64) -> SceneNeighbourhood {
         e.yaw_mdeg = yaw;
         entities.push(e);
     }
+    // A village in the style of the real packs: a street grid of houses of every size, mostly
+    // with the importer's default 6 m height, a few sheds, flats and depots (a fixed formula,
+    // never random, so the scene is the same on every build).
+    let mut k = 0u32;
+    for row in 0..6i64 {
+        for col in 0..9i64 {
+            k += 1;
+            let h = k.wrapping_mul(2_654_435_761).rotate_left(7);
+            let (l, w) = (7_000 + i64::from(h % 6) * 1_500, 6_000 + i64::from((h >> 5) % 5) * 1_300);
+            let height = match (h >> 9) % 10 {
+                0 => 3_000,
+                1 => 9_000,
+                2 => 15_000,
+                _ => 6_000,
+            };
+            let kind = if (h >> 13) % 14 == 0 {
+                EntityKind::Depot
+            } else {
+                EntityKind::Building
+            };
+            let mut e = entity(
+                &format!("bldg-{k:04}"),
+                kind,
+                at(800 + col * 38 + i64::from((h >> 3) % 9), 640 + row * 34 + i64::from((h >> 7) % 9)),
+                bx(l, w, if kind == EntityKind::Depot { 3_000 } else { height }),
+                EntityStatus::Intact,
+            );
+            e.yaw_mdeg = if (h >> 17) % 3 == 0 { 0 } else { 18_000 + ((h >> 11) % 9) as i32 * 1_000 };
+            entities.push(e);
+        }
+    }
+    // A distribution line of wooden poles along the village street, parallel to the pylons.
+    for k in 0..14i64 {
+        let mut e = entity(
+            &format!("pole-{k:02}"),
+            EntityKind::UtilityTower,
+            at(760 + k * 30, 620 + k * 12),
+            Shape::Mast {
+                height_mm: 9_000,
+                radius_mm: 150,
+            },
+            EntityStatus::Standing,
+        );
+        e.yaw_mdeg = 21_800;
+        entities.push(e);
+    }
     entities.push(entity(
         "gate",
         EntityKind::Barrier,

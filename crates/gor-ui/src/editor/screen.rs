@@ -25,7 +25,7 @@ use super::{
     layers_panel, revisions_panel, save_dialog, toolbar,
 };
 use crate::actions::UiAction;
-use crate::banner::{BannerScope, banner};
+use crate::banner::world_banner;
 use crate::canvas2d::{canvas_2d, fit_world};
 use crate::exercise_screen::{JUMP_LABEL, parse_jump_km};
 use crate::inspector::inspector_panel;
@@ -37,7 +37,7 @@ use crate::view::{ViewMode, ViewState};
 use crate::view3d_panel::{View3dPanelState, view3d_panel};
 use egui::{Align, Button, CentralPanel, Key, Layout, Panel, Rangef, RichText, ScrollArea, TextEdit, Ui};
 use gor_core::snapshot::{Selection, WorldSnapshot};
-use gor_core::world::{ExerciseKind, World};
+use gor_core::world::World;
 use gor_scenario::EditCommand;
 
 /// The units line of the status bar.
@@ -64,24 +64,19 @@ pub fn editor_exercise_screen(
     super::glyphs::install(ui.ctx());
     let mut ui_actions: Vec<UiAction> = Vec::new();
     let mut editor_actions: Vec<EditorAction> = Vec::new();
-    let scope = match world.kind {
-        ExerciseKind::Authored => BannerScope::AuthoredExercise,
-        ExerciseKind::RealTerrain => BannerScope::General,
-    };
-
     Panel::top("gor.editor.top").show(ui, |ui| {
         ui_actions.extend(top_bar(ui, world, ev, view));
         editor_actions.extend(toolbar(ui, ev, st));
     });
-    Panel::top("gor.editor.banner").show(ui, |ui| banner(ui, scope));
+    Panel::top("gor.editor.banner").show(ui, |ui| world_banner(ui, world));
     Panel::bottom("gor.editor.status").show(ui, |ui| status_bar(ui, ev, st));
     Panel::bottom("gor.editor.playback").show(ui, |ui| ui_actions.extend(playback_panel(ui, playback)));
-    Panel::left("gor.editor.left").default_size(280.0).size_range(Rangef::new(220.0, 480.0)).show(ui, |ui| {
+    Panel::left("gor.editor.left").default_size(crate::view::side_width(ui.available_width(), 280.0, 0.2)).size_range(Rangef::new(150.0, 480.0)).show(ui, |ui| {
         ScrollArea::vertical().id_salt("gor.editor.left.scroll").auto_shrink([false, false]).show(ui, |ui| {
             editor_actions.extend(left_panel(ui, world, snapshot, view, ev, st, &mut ui_actions));
         });
     });
-    Panel::right("gor.editor.right").default_size(360.0).size_range(Rangef::new(260.0, 620.0)).show(ui, |ui| {
+    Panel::right("gor.editor.right").default_size(crate::view::side_width(ui.available_width(), 360.0, 0.26)).size_range(Rangef::new(180.0, 620.0)).show(ui, |ui| {
         ScrollArea::vertical().id_salt("gor.editor.right.scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui_actions.extend(inspector_panel(ui, world, snapshot, view.selection.as_ref(), view3d.frame.as_ref()));
             ui.separator();
@@ -249,7 +244,7 @@ fn centre(
         ViewMode::Split => {
             let width = ui.available_width();
             Panel::right("gor.editor.split3d")
-                .default_size((width * 0.5).max(240.0))
+                .default_size(crate::view::split_3d_width(width))
                 .size_range(Rangef::new(200.0, (width - 200.0).max(200.0)))
                 .show(ui, |ui| {
                     ui_actions.extend(view3d_panel(ui, view3d, snapshot, digest.as_deref().unwrap_or_default(), view));

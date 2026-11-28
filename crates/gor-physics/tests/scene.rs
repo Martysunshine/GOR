@@ -428,9 +428,15 @@ fn vehicle_parts_are_built_from_primitives_and_are_findable() {
     assert!(id("vehicle:drone-1:rotor_ne").is_some() && id("vehicle:drone-1:hub").is_some());
     let beacon = id("vehicle:drone-1:marker_beacon").unwrap();
     let pole = id("vehicle:drone-1:marker_pole").unwrap();
+    // A short pole and a small beacon: a tall pole is a vertical line through the sky.
+    let pole_top = model.geom_pos()[pole][2] + model.geom_size()[pole][1];
     assert!(
-        model.geom_size()[beacon][0] >= 5.0 && model.geom_size()[pole][1] > 30.0,
-        "the marker reaches high above the drone"
+        pole_top > 3.0 && pole_top <= 8.0 + 1e-9,
+        "the marker pole reaches {pole_top} m above the drone, at most 8 m"
+    );
+    assert!(
+        model.geom_pos()[beacon][2] <= 8.0 + 1e-9 && model.geom_size()[beacon][0] <= 1.5,
+        "the beacon is small and at most 8 m up"
     );
     assert!(id("vehicle:rover-1:chassis").is_some());
 
@@ -453,8 +459,8 @@ fn vehicle_parts_are_built_from_primitives_and_are_findable() {
         .unwrap();
     assert_eq!(marker.target, RayTarget::Vehicle("drone-1".into()));
     assert!(
-        marker.point.z_mm > hit.point.z_mm + 20_000,
-        "the 80 m pole reaches above the hub: {marker:?}"
+        marker.point.z_mm > hit.point.z_mm + 5_000,
+        "the 8 m pole reaches above the hub: {marker:?}"
     );
 }
 

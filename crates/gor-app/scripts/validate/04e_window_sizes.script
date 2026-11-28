@@ -1,0 +1,19 @@
+# Validation 4e: run with GOR_WINDOW_SIZE=WxH (test hook in launch.rs): every mode must still draw.
+wait 0.5
+capture 04e-start.png
+click-label-contains "Open Fastiv power line"
+wait-text "Tick 0 /" 60
+set-view split
+wait-3d 60
+capture 04e-edit-split.png
+set-view 2d
+click-label "Mode: Profiles"
+capture 04e-profiles.png
+click-label "Mode: Run setup"
+capture 04e-setup.png
+click-label "Mode: Run"
+capture 04e-run.png
+click-label "Mode: Compare"
+capture 04e-compare.png
+dump-state 04e-final.json
+exit

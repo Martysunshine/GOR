@@ -113,6 +113,8 @@ pub enum Command {
     TypeLabel(String, String),
     /// Centre the 2D map on a point and click it with the pointer.
     ClickMap(MapTarget),
+    /// Move the replay cursor of the run on screen to a tick (the replay scrubber's action).
+    SeekTick(u64),
     /// Drag from a map target by (dx, dy) metres with the primary button (the Move tool).
     DragMap(MapTarget, f64, f64),
     /// Read a value of the `dump-state` JSON (`edit.dirty`, `run.finished`, ...). Equal, or (with
@@ -320,6 +322,10 @@ fn parse_line(words: &[String]) -> Result<Command, String> {
                 }
             })
         }
+        "seek-tick" => {
+            argc(1)?;
+            Command::SeekTick(args[0].parse::<u64>().map_err(|_| format!("'{}' is not a tick", args[0]))?)
+        }
         "drag-map-entity" | "drag-map-xy" => {
             argc(3)?;
             let target = if name == "drag-map-entity" {
@@ -505,6 +511,10 @@ impl ScriptRunner {
                 Some(Active::Click { label, contains: false, since: now, stage: ClickStage::Locate, then_type: Some((text, 3)) })
             }
             Command::ClickMap(target) => Some(Active::MapClick { target, since: now, wait: 0, placed: false }),
+            Command::SeekTick(t) => {
+                host.core().apply_run_action(gor_ui::run_ui::RunAction::SeekTick(t));
+                None
+            }
             Command::DragMap(target, dx, dy) => Some(Active::MapDrag { target, dx, dy, since: now, wait: 0, placed: false }),
             Command::ExpectJson { path, value, contains } => {
                 let fail_text = format!("{path} is not {}\"{value}\"", if contains { "containing " } else { "" });
@@ -583,7 +593,7 @@ impl ScriptRunner {
                             eprintln!("[script] clicking {:?} role {:?} clickable {} at {:?} (of {} matches)", n.label.as_deref().or(n.value.as_deref()), n.role, n.clickable, n.bounds, nodes.iter().filter(|m| m.is_named(&label) || (contains && m.contains(&label))).count());
                             // Bring it into view first: it may be inside a scroll area, out of sight.
                             host.scroll_into_view(n.id);
-                            Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Scrolled(n.id, 3), then_type })
+                            Poll::Pending(Active::Click { label, contains, since, stage: ClickStage::Scrolled(n.id, 14), then_type })
                         }
                         None if now.saturating_duration_since(since) > CLICK_WAIT => {
                             Poll::Failed(format!("no widget labelled \"{label}\" appeared within {} s", CLICK_WAIT.as_secs()))

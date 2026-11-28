@@ -1,0 +1,7 @@
+wait 1
+click-label-contains "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+wait 1
+expect-no-text "Recover draft"
+dump-state 02c-nooffer.json
+exit

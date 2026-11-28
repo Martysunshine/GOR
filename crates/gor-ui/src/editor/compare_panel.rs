@@ -48,16 +48,32 @@ pub fn compare_panel(ui: &mut Ui, ev: &EditorView, st: &mut EditorState) -> Vec<
     ui.checkbox(&mut st.show_highlights, SHOW_CHANGED_LABEL)
         .on_hover_text("Draw the entries ticked below on the map.");
     let lines = change_lines(ev.compare_changes());
-    if lines.is_empty() {
+    let unsaved = ev.unsaved_changes.map(change_lines).unwrap_or_default();
+    if lines.is_empty() && unsaved.is_empty() {
         ui.label(RichText::new("No differences.").color(theme::TEXT_WEAK));
         return out;
     }
     ui.add(TextEdit::singleline(&mut st.change_filter).hint_text("Filter by ID or text").desired_width(f32::INFINITY))
         .accessible_name(FILTER_LABEL);
     let needle = st.change_filter.trim().to_lowercase();
+    if lines.is_empty() {
+        ui.label(RichText::new(format!("No changes between {} and its parent.", ev.revision_name())).color(theme::TEXT_WEAK));
+    }
+    change_list(ui, st, &lines, &needle, "", &mut out);
+    if !unsaved.is_empty() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(format!("Unsaved changes ({})", unsaved.len())).strong().color(theme::WARN));
+        change_list(ui, st, &unsaved, &needle, "Unsaved ", &mut out);
+    }
+    out
+}
+
+/// One list of change lines grouped as added / changed / removed. `scope` prefixes the group
+/// titles ("Unsaved Added (2)") so the two lists of the panel cannot be mistaken for each other.
+fn change_list(ui: &mut Ui, st: &mut EditorState, lines: &[ChangeLine], needle: &str, scope: &str, out: &mut Vec<EditorAction>) {
     let shown: Vec<&ChangeLine> =
         lines.iter().filter(|l| needle.split_whitespace().all(|w| l.haystack.contains(w))).collect();
-    if shown.is_empty() {
+    if shown.is_empty() && !lines.is_empty() {
         ui.label(RichText::new("No matching entries.").color(theme::TEXT_WEAK));
     }
     for kind in [ChangeKind::Added, ChangeKind::Changed, ChangeKind::Removed] {
@@ -65,7 +81,7 @@ pub fn compare_panel(ui: &mut Ui, ev: &EditorView, st: &mut EditorState) -> Vec<
         if group.is_empty() {
             continue;
         }
-        ui.label(RichText::new(format!("{} ({})", group_title(kind), group.len())).strong());
+        ui.label(RichText::new(format!("{scope}{} ({})", group_title(kind), group.len())).strong());
         for line in group {
             ui.horizontal_wrapped(|ui| {
                 let mut on = st.highlight.contains(&line.reference);
@@ -95,5 +111,4 @@ pub fn compare_panel(ui: &mut Ui, ev: &EditorView, st: &mut EditorState) -> Vec<
             });
         }
     }
-    out
 }

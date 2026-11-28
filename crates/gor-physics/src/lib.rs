@@ -42,6 +42,7 @@
 mod error;
 mod grid;
 mod layout;
+mod lines;
 mod mjcf;
 mod models;
 mod neighbourhood;

@@ -1,0 +1,16 @@
+# Validation 1c: the Edit-mode preview drone flies the Fastiv 35 kV line (not Ridge Road's loop).
+wait 0.5
+click-label-contains "Open Fastiv power line"
+wait-text "Tick 0 /" 60
+set-view split
+wait-3d 60
+dump-state 01c-t0.json
+click-label "10 ticks per frame"
+click-label "Resume"
+wait-tick 300 60
+click-label "Pause"
+wait-3d 30
+expect-3d match
+dump-state 01c-t300.json
+capture 01c-split-t300.png
+exit

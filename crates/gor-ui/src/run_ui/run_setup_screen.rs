@@ -21,12 +21,12 @@
 
 use super::RunAction;
 use super::plan_draft::{
-    AirSource, ErrorSet, HALF_OPEN_NOTE, RAIN_EFFECT_TEXT, RunSetupState, VehicleDraft, WaypointDraft, duration_hint, outage_event_id,
+    AirSource, ErrorSet, GroundCheck, HALF_OPEN_NOTE, RAIN_EFFECT_TEXT, RunSetupState, VehicleDraft, WaypointDraft, duration_hint, outage_event_id,
 };
 use super::profiles_screen::{runnable_versions, version_label};
 use super::run_overlay::run_canvas_overlay;
 use super::widgets::{combo, combo_row_named, error_cell, note, text_row, text_row_named};
-use crate::banner::{BannerScope, banner};
+use crate::banner::world_banner;
 use crate::canvas2d::canvas_2d;
 use crate::exercise_screen::revision_label;
 use crate::format;
@@ -82,11 +82,7 @@ pub fn run_setup_screen(
         });
     });
     Panel::top("gor.setup.banner").show(ui, |ui| {
-        let scope = match world.kind {
-            gor_core::world::ExerciseKind::Authored => BannerScope::AuthoredExercise,
-            gor_core::world::ExerciseKind::RealTerrain => BannerScope::General,
-        };
-        banner(ui, scope);
+        world_banner(ui, world);
     });
     Panel::left("gor.setup.form").default_size(640.0).size_range(Rangef::new(420.0, 900.0)).show(ui, |ui| {
         actions.extend(form(ui, ctx, state));
@@ -97,7 +93,7 @@ pub fn run_setup_screen(
             view.apply(&a);
         }
         if let Some(rect) = view.canvas_rect {
-            actions.extend(run_canvas_overlay(ui, rect, view, state));
+            actions.extend(run_canvas_overlay(ui, world, rect, view, state));
         }
     });
     if !actions.is_empty() {
@@ -177,7 +173,7 @@ fn body(ui: &mut Ui, ctx: &SetupContext<'_>, state: &mut RunSetupState, errors: 
     }
     let mut remove_vehicle = None;
     {
-        let RunSetupState { vehicles, placing, new_waypoint_height_m, .. } = &mut *state;
+        let RunSetupState { vehicles, placing, new_waypoint_clearance_m, .. } = &mut *state;
         for (i, v) in vehicles.iter_mut().enumerate() {
             ui.push_id(("gor.setup.vehicle", i), |ui| {
                 ui.group(|ui| {
@@ -189,7 +185,7 @@ fn body(ui: &mut Ui, ctx: &SetupContext<'_>, state: &mut RunSetupState, errors: 
         }
         if !vehicles.is_empty() {
             Grid::new("gor.setup.height").num_columns(3).show(ui, |ui| {
-                text_row(ui, "Height for new waypoints (m, absolute)", new_waypoint_height_m, "e.g. 100", &[]);
+                text_row(ui, "New waypoint clearance above ground (m)", new_waypoint_clearance_m, "e.g. 60", &[]);
             });
         }
     }
@@ -531,6 +527,13 @@ fn custom_waypoints(ui: &mut Ui, ctx: &SetupContext<'_>, errors: &ErrorSet, i: u
                     small_edit(ui, &mut w.x_m, 78.0, "x (m)", &format!("Vehicle {vn} waypoint {wn} x (m)"));
                     small_edit(ui, &mut w.y_m, 78.0, "y (m)", &format!("Vehicle {vn} waypoint {wn} y (m)"));
                     small_edit(ui, &mut w.z_m, 60.0, "height (m)", &format!("Vehicle {vn} waypoint {wn} height (m, absolute)"));
+                    if let Some(check) = GroundCheck::of(ctx.world, w) {
+                        ui.label(RichText::new(check.ground_text()).small().color(theme::TEXT_WEAK));
+                        if let Some(warning) = check.warning() {
+                            let color = if check.clearance_mm < 0 { theme::ERROR } else { theme::WARN };
+                            ui.label(RichText::new(warning).small().color(color));
+                        }
+                    }
                     small_edit(ui, &mut w.dwell, 40.0, "dwell", &format!("Vehicle {vn} waypoint {wn} dwell (ticks)"));
                     let shown = stop_options.iter().find(|(s, _)| *s == w.stop).map_or_else(|| "no stop".to_string(), |(_, t)| t.clone());
                     let mut chosen = None;

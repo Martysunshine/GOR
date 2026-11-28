@@ -563,3 +563,93 @@ fn a_missing_profile_folder_is_an_error_panel_and_the_app_stays_up() {
     save_as(&mut app, "X");
     assert!(s(&app).edit.st.save_open && !s(&app).edit.st.errors.is_empty());
 }
+
+#[test]
+fn compare_with_parent_diffs_the_recorded_parent_and_lists_unsaved_edits_apart() {
+    let mut app = env();
+    open_ridge_road(&mut app);
+    let base = baseline(&app);
+    let commands = storm_commands(&base);
+    // baseline -> Rev A (the first two edits) -> Rev A2 (the other three, parent A).
+    edit_all(&mut app, &commands[..2]);
+    save_as(&mut app, "Rev A");
+    edit_all(&mut app, &commands[2..]);
+    save_as(&mut app, "Rev A2");
+    assert!(!s(&app).edit.dirty, "{:?}", s(&app).notice);
+    app.apply_editor(EditorAction::OpenBaseline);
+    app.apply_editor(EditorAction::OpenRevision(RevisionId::new("rev-a2").unwrap()));
+    assert_eq!(s(&app).edit.open_label.as_deref(), Some("Rev A2"));
+    app.apply_editor(EditorAction::CompareWithParent(true));
+
+    let e = &s(&app).edit;
+    assert_eq!(e.compare_parent_label(), "Rev A", "the panel is labelled with the parent's label");
+    let own = e.parent_changes.as_ref().expect("the parent diff");
+    let ids: Vec<String> = own.entities.iter().map(|c| c.entity_id.to_string()).collect();
+    assert_eq!(ids.len(), 1, "only A2's own entity change (the debris), not A's tower and house: {ids:?}");
+    assert!(ids[0].contains("debris"), "{ids:?}");
+    assert_eq!(own.closures.len(), 1, "A2 closed the segment; A did not");
+    assert!(own.terrain.is_some(), "A2 raised the gate patch");
+    let against_baseline = gor_scenario::diff(&base, &e.open_world);
+    assert_eq!(against_baseline.entities.len(), 3, "the whole revision against the baseline is bigger");
+    assert!(e.unsaved_changes.is_none(), "nothing is unsaved yet");
+
+    // An unsaved edit appears as its own section and does not alter the revision's own list.
+    let tower = base.entities.values().find(|x| x.kind == gor_core::entity::EntityKind::UtilityTower).unwrap().clone();
+    let cmd = EditCommand::MoveEntity {
+        command_id: gor_core::ids::CommandId::new("cmd-unsaved-yaw").unwrap(),
+        entity_id: tower.id.clone(),
+        pos: tower.pos,
+        yaw_mdeg: Some(45_500),
+    };
+    // (The storm toppled the first tower; any fixed-position heading edit is a valid unsaved edit.)
+    app.apply_editor(EditorAction::Command(cmd));
+    let e = &s(&app).edit;
+    assert!(e.dirty, "{:?}", e.st.errors);
+    assert_eq!(e.parent_changes.as_ref().unwrap().entities.len(), 1);
+    assert_eq!(e.unsaved_changes.as_ref().expect("unsaved section").entities.len(), 1);
+    // D8: the heading-only edit is described as a rotation, not a move.
+    let last = e.history.last().unwrap().summary.clone();
+    assert!(last.starts_with("Rotate ") && last.ends_with(" to 45.5 degrees"), "{last}");
+    assert!(!last.contains("Move"), "{last}");
+
+    // Opening the revision whose parent is the baseline compares against the baseline.
+    app.apply_editor(EditorAction::DiscardDraft);
+    app.apply_editor(EditorAction::OpenRevision(RevisionId::new("rev-a").unwrap()));
+    let e = &s(&app).edit;
+    assert_eq!(e.compare_parent_label(), "Baseline");
+    assert_eq!(e.parent_changes.as_ref().unwrap().entities.len(), 2, "A against the baseline: tower and house");
+}
+
+#[test]
+fn a_heading_edit_that_also_moves_keeps_its_move_summary() {
+    let mut app = env();
+    open_ridge_road(&mut app);
+    let base = baseline(&app);
+    let tower = base.entities.values().next().unwrap().clone();
+    let moved = gor_core::geom::PointMm::new(tower.pos.x_mm + 1_000, tower.pos.y_mm);
+    for (i, (pos, yaw)) in [(tower.pos, Some(10_000)), (moved, Some(20_000)), (moved, None)].into_iter().enumerate() {
+        app.apply_editor(EditorAction::Command(EditCommand::MoveEntity {
+            command_id: gor_core::ids::CommandId::new(format!("cmd-{}", i + 1)).unwrap(),
+            entity_id: tower.id.clone(),
+            pos,
+            yaw_mdeg: yaw,
+        }));
+    }
+    let lines: Vec<String> = s(&app).edit.history.iter().map(|h| h.summary.clone()).collect();
+    assert_eq!(lines.len(), 3, "{lines:?} {:?}", s(&app).edit.st.errors);
+    assert!(lines[0].starts_with("Rotate ") && lines[0].ends_with(" to 10 degrees"), "{lines:?}");
+    assert!(lines[1].starts_with("Move "), "a heading change with a new position is a move: {lines:?}");
+    assert!(lines[2].starts_with("Move "), "{lines:?}");
+}
+
+#[test]
+fn a_new_run_makes_the_2d_map_follow_the_vehicle() {
+    let mut app = env();
+    open_ridge_road(&mut app);
+    let (registry, world) = (s(&app).profiles.registry.clone(), s(&app).edit.open_world.clone());
+    let plan = stage3_plan(&world, &registry, Stage3Variant::Baseline).unwrap();
+    assert!(!s(&app).view.follow_vehicle, "edit mode does not follow");
+    app.apply_run_action(RunAction::CompilePlan(plan));
+    assert_eq!(app.mode(), Some(Mode::Run));
+    assert!(s(&app).view.follow_vehicle, "Run follows by default");
+}

@@ -74,6 +74,12 @@ struct Ids {
     entity_bodies: Vec<usize>,
     /// Parallel to `Layout::routes`.
     route_geoms: Vec<usize>,
+    /// Parallel to `Layout::ribbons`.
+    ribbon_geoms: Vec<usize>,
+    /// Parallel to `Layout::wires`.
+    wire_geoms: Vec<usize>,
+    /// The body that holds the wires, when there are any.
+    wires_body: Option<usize>,
     vehicles: BTreeMap<String, VehicleSlot>,
 }
 
@@ -144,6 +150,21 @@ impl Ids {
             .iter()
             .map(|r| find(MjtObjBase::mjOBJ_GEOM, &r.name))
             .collect::<Result<Vec<_>, _>>()?;
+        let ribbon_geoms = layout
+            .ribbons
+            .iter()
+            .map(|r| find(MjtObjBase::mjOBJ_GEOM, &r.name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let wire_geoms = layout
+            .wires
+            .iter()
+            .map(|r| find(MjtObjBase::mjOBJ_GEOM, &r.name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let wires_body = if layout.wires.is_empty() {
+            None
+        } else {
+            Some(find(MjtObjBase::mjOBJ_BODY, mjcf::WIRES_BODY)?)
+        };
         let mut vehicles = BTreeMap::new();
         for v in &layout.vehicles {
             let body = find(MjtObjBase::mjOBJ_BODY, &format!("vehicle:{}", v.id))?;
@@ -167,6 +188,9 @@ impl Ids {
             hfield_adr: model.hfield_adr()[0] as usize,
             entity_bodies,
             route_geoms,
+            ribbon_geoms,
+            wire_geoms,
+            wires_body,
             vehicles,
         })
     }
@@ -266,13 +290,19 @@ fn reseat(model: &mut MjModel, ids: &Ids, layout: &Layout) {
     for (placement, &body) in layout.entities.iter().zip(&ids.entity_bodies) {
         model.body_pos_mut()[body][2] = um_to_m(placement.body_pos_um[2]);
     }
-    for (piece, &geom) in layout.routes.iter().zip(&ids.route_geoms) {
-        let p = capsule_params(piece);
-        model.geom_pos_mut()[geom] = p.pos;
-        model.geom_quat_mut()[geom] = p.quat;
-        model.geom_size_mut()[geom] = p.size;
-        model.geom_rbound_mut()[geom] = p.rbound;
-        model.geom_aabb_mut()[geom] = p.aabb;
+    for (pieces, geoms) in [
+        (&layout.routes, &ids.route_geoms),
+        (&layout.ribbons, &ids.ribbon_geoms),
+        (&layout.wires, &ids.wire_geoms),
+    ] {
+        for (piece, &geom) in pieces.iter().zip(geoms) {
+            let p = capsule_params(piece);
+            model.geom_pos_mut()[geom] = p.pos;
+            model.geom_quat_mut()[geom] = p.quat;
+            model.geom_size_mut()[geom] = p.size;
+            model.geom_rbound_mut()[geom] = p.rbound;
+            model.geom_aabb_mut()[geom] = p.aabb;
+        }
     }
 }
 
@@ -439,9 +469,10 @@ impl PhysicsScene {
         } else {
             [1; 6]
         };
+        // The conductors between towers are for looking at: no ray stops on them.
         let (geom, dist) = self
             .data
-            .ray(&start, &unit, Some(&groups), true, None, None);
+            .ray(&start, &unit, Some(&groups), true, self.ids.wires_body, None);
         let geom = geom?;
         if dist < 0.0 {
             return None;
@@ -584,6 +615,8 @@ impl PhysicsScene {
     ) -> Result<(), PhysicsError> {
         let layout = Layout::compute(&self.spec)?;
         if layout.routes.len() != self.layout.routes.len()
+            || layout.ribbons.len() != self.layout.ribbons.len()
+            || layout.wires.len() != self.layout.wires.len()
             || layout.entities.len() != self.layout.entities.len()
         {
             return Err(PhysicsError::Internal(

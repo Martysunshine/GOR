@@ -32,18 +32,18 @@
 //! returned [`UiAction`].
 
 use crate::actions::UiAction;
-use crate::banner::{BannerScope, banner};
+use crate::banner::world_banner;
 use crate::canvas2d::{canvas_2d, fit_world};
 use crate::inspector::inspector_panel;
 use crate::objects::object_list;
 use crate::playback::{PlaybackStatus, playback_panel};
 use crate::relief::ReliefCache;
 use crate::theme;
-use crate::view::{ViewMode, ViewState};
+use crate::view::{ViewMode, ViewState, side_width, split_3d_width};
 use crate::view3d_panel::{View3dPanelState, view3d_panel};
 use egui::{Align, Button, CentralPanel, Key, Layout, Panel, Rangef, RichText, ScrollArea, TextEdit, Ui};
 use gor_core::units::{UM_PER_M, parse_decimal};
-use gor_core::world::{ExerciseKind, World};
+use gor_core::world::World;
 
 /// Accessible name of the "jump to km" field.
 pub const JUMP_LABEL: &str = "Jump to km";
@@ -81,19 +81,13 @@ pub fn exercise_screen(
     relief: &mut ReliefCache,
 ) -> Vec<UiAction> {
     let mut actions = Vec::new();
-    let scope = match world.kind {
-        ExerciseKind::Authored => BannerScope::AuthoredExercise,
-        // A real-terrain pack is geographic: the "fictional location" claim would be false.
-        ExerciseKind::RealTerrain => BannerScope::General,
-    };
-
     Panel::top("gor.exercise.top").show(ui, |ui| actions.extend(top_bar(ui, world, view)));
-    Panel::top("gor.exercise.banner").show(ui, |ui| banner(ui, scope));
+    Panel::top("gor.exercise.banner").show(ui, |ui| world_banner(ui, world));
     Panel::bottom("gor.exercise.playback").show(ui, |ui| actions.extend(playback_panel(ui, playback)));
-    Panel::left("gor.exercise.left").default_size(270.0).size_range(Rangef::new(200.0, 480.0)).show(ui, |ui| {
+    Panel::left("gor.exercise.left").default_size(side_width(ui.available_width(), 270.0, 0.2)).size_range(Rangef::new(150.0, 480.0)).show(ui, |ui| {
         actions.extend(left_panel(ui, world, snapshot, view));
     });
-    Panel::right("gor.exercise.right").default_size(330.0).size_range(Rangef::new(240.0, 560.0)).show(ui, |ui| {
+    Panel::right("gor.exercise.right").default_size(side_width(ui.available_width(), 330.0, 0.25)).size_range(Rangef::new(180.0, 560.0)).show(ui, |ui| {
         ScrollArea::vertical().id_salt("gor.inspector").auto_shrink([false, false]).show(ui, |ui| {
             actions.extend(inspector_panel(ui, world, snapshot, view.selection.as_ref(), view3d.frame.as_ref()));
         });
@@ -194,7 +188,7 @@ fn centre(
         ViewMode::Split => {
             let width = ui.available_width();
             Panel::right("gor.exercise.split3d")
-                .default_size((width * 0.5).max(240.0))
+                .default_size(split_3d_width(width))
                 .size_range(Rangef::new(200.0, (width - 200.0).max(200.0)))
                 .show(ui, |ui| {
                     actions.extend(view3d_panel(ui, view3d, snapshot, digest.as_deref().unwrap_or_default(), view));
@@ -208,6 +202,7 @@ fn centre(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gor_core::world::ExerciseKind;
     use crate::test_support::{FakePlayback, fixture_snapshot, fixture_world};
     use crate::view3d_panel::{View3dImage, View3dStatus};
     use egui_kittest::Harness;
@@ -408,6 +403,20 @@ mod tests {
         let h = harness(state, egui::vec2(1600.0, 900.0));
         h.get_by_label("3D view: x 500.257 m y 100.000 m z 150.000 m (\u{394} 0 mm)");
         h.get_by_label("3D frame: tick 1 \u{b7} snapshot \u{2713} matches");
+    }
+
+    #[test]
+    fn split_gives_the_3d_pane_at_least_half_of_the_centre_and_the_map_stays_usable_at_900_wide() {
+        let world = fixture_world();
+        let snapshot = fixture_snapshot(&world);
+        for (w, min_map) in [(1600.0, 400.0), (900.0, 240.0)] {
+            let mut h = harness(State::new(ViewMode::Split, ready_3d(&snapshot)), egui::vec2(w, 800.0));
+            h.run_steps(4);
+            let map = h.state().view.canvas_rect.unwrap().width();
+            let pane = h.state().view.view3d_rect.unwrap().width();
+            assert!(map >= min_map, "{w}: the map is {map} points wide");
+            assert!(pane >= map * 0.9, "{w}: 3D {pane} vs map {map} (the 3D image area loses a few points to margins)");
+        }
     }
 
     #[test]

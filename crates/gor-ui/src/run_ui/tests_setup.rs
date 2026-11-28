@@ -186,7 +186,9 @@ fn clicking_the_map_places_waypoints_in_exact_millimetres_and_handles_move_them(
     h.get_by_label("Vehicle 1: place waypoints on the map").click();
     h.run();
     assert_eq!(h.state().state.placing, Some(0));
-    set_text(&mut h, "Height for new waypoints (m, absolute)", "75.5");
+    // The default clearance is 60 m above the ground under the click (the test ground is x / 100 metres high).
+    h.get_by_label("New waypoint clearance above ground (m)");
+    assert_eq!(h.state().state.new_waypoint_clearance_m, "60");
     h.state_mut().actions.clear();
     for (x, y) in [(100.0, 100.0), (400.0, 100.0), (400.0, 400.0)] {
         let pos = screen_of(&h, x, y);
@@ -197,9 +199,9 @@ fn clicking_the_map_places_waypoints_in_exact_millimetres_and_handles_move_them(
     assert_eq!(
         placed,
         vec![
-            ("100".to_string(), "100".to_string(), "75.5".to_string()),
-            ("400".to_string(), "100".to_string(), "75.5".to_string()),
-            ("400".to_string(), "400".to_string(), "75.5".to_string()),
+            ("100".to_string(), "100".to_string(), "61".to_string()),
+            ("400".to_string(), "100".to_string(), "64".to_string()),
+            ("400".to_string(), "400".to_string(), "64".to_string()),
         ]
     );
     assert_eq!(h.state().actions.iter().filter(|a| **a == RunAction::PlanEdited).count(), 3);
@@ -221,7 +223,9 @@ fn clicking_the_map_places_waypoints_in_exact_millimetres_and_handles_move_them(
     h.run();
     let first = &h.state().state.vehicles[0].aerial.waypoints[0];
     assert_eq!((first.x_m.as_str(), first.y_m.as_str()), ("150.25", "120.5"), "the handle moved the waypoint; the height is kept");
-    assert_eq!(first.z_m, "75.5");
+    assert_eq!(first.z_m, "61");
+    // The ground under the waypoint is shown beside its height field.
+    assert_eq!(h.query_all_by_label("ground 4.0 m").count(), 2, "waypoints 2 and 3 are at x = 400 m");
     // Panning (a drag on empty map) still works underneath the overlay.
     let before = h.state().view.camera.centre_m;
     let a = screen_of(&h, 600.0, 500.0);
@@ -274,6 +278,31 @@ fn bad_waypoint_text_is_an_error_beside_that_waypoint_and_blocks_run() {
     assert!(h.get_by_label("Run").accesskit_node().is_disabled());
     set_text(&mut h, "Vehicle 1 waypoint 2 x (m)", "2000");
     assert!(!h.get_by_label("Run").accesskit_node().is_disabled());
+}
+
+#[test]
+fn an_underground_waypoint_shows_its_ground_and_its_error_and_blocks_run() {
+    // The test ground is x / 100 metres high: 2 m at x = 200 m.
+    let mut s = S::new();
+    s.state.add_id = "drone-1".into();
+    s.state.add_name = "Ridge camera".into();
+    s.state.add_vehicle(&s.world);
+    s.state.vehicles[0].profile_hash = Some(camera_hash());
+    s.state.vehicles[0].aerial.waypoints = vec![WaypointDraft::at_mm(100_000, 0, "50"), WaypointDraft::at_mm(200_000, 0, "-61")];
+    let mut h = harness(s);
+    h.get_by_label("ground 2.0 m");
+    h.get_by_label("flies 63.0 m underground");
+    let field = h.get_by_label("Vehicle 1 waypoint 2 height (m, absolute)").rect();
+    let warn = h.get_by_label("flies 63.0 m underground").rect();
+    assert!((warn.center().y - field.center().y).abs() < 20.0 && warn.min.x >= field.max.x - 1.0, "beside the field: {warn:?} vs {field:?}");
+    h.get_by_label_contains("waypoint 2 flies 63.0 m underground (ground there is 2.0 m)");
+    assert!(h.get_by_label("Run").accesskit_node().is_disabled());
+    set_text(&mut h, "Vehicle 1 waypoint 2 height (m, absolute)", "50");
+    assert!(h.query_by_label("flies 63.0 m underground").is_none(), "the stale warning clears");
+    assert!(!h.get_by_label("Run").accesskit_node().is_disabled());
+    set_text(&mut h, "Vehicle 1 waypoint 2 height (m, absolute)", "10");
+    h.get_by_label_contains("only 8.0 m above ground");
+    assert!(!h.get_by_label("Run").accesskit_node().is_disabled(), "low but above ground is a warning, not an error");
 }
 
 #[test]

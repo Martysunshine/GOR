@@ -241,6 +241,8 @@ impl ScriptHost for Host<'_> {
 /// The error screen: what failed, which asset, what to do, and a way back.
 fn error_screen(ui: &mut Ui, panel: &ErrorPanel) -> Vec<UiAction> {
     let mut actions = Vec::new();
+    // Every screen carries the indicative label, this one too.
+    egui::Panel::top("gor.error.banner").show(ui, |ui| gor_ui::banner::banner(ui, gor_ui::banner::BannerScope::General));
     CentralPanel::default().show(ui, |ui| {
         ui.add_space(32.0);
         ui.vertical_centered(|ui| {
@@ -473,7 +475,10 @@ fn exercise_ui(core: &mut AppCore, ui: &mut Ui) -> Pending {
 
 fn draw_edit(ui: &mut Ui, s: &mut ExerciseSession, panel: &gor_ui::View3dPanelState, p: &mut Pending) {
     let ExerciseSession { edit, baseline, controller, ticks_per_frame, view, relief, .. } = s;
-    let crate::edit::EditSession { draft, st, history, redo_history, rows, open_id, open_label, dirty, changes, parent_changes, .. } = edit;
+    let parent_label = edit.compare_parent_label().to_string();
+    let crate::edit::EditSession {
+        draft, st, history, redo_history, rows, open_id, open_label, dirty, changes, parent_changes, unsaved_changes, ..
+    } = edit;
     let next_entity = |kind| draft.new_entity_id(kind);
     let next_command = |n: usize| {
         gor_core::ids::CommandId::new(format!("cmd-{}", draft.command_count() + 1 + n)).expect("a valid command id")
@@ -491,7 +496,8 @@ fn draw_edit(ui: &mut Ui, s: &mut ExerciseSession, panel: &gor_ui::View3dPanelSt
         dirty: *dirty,
         changes,
         parent_changes: parent_changes.as_ref(),
-        parent_label: open_label.as_deref().unwrap_or("Baseline"),
+        unsaved_changes: unsaved_changes.as_ref(),
+        parent_label: &parent_label,
         next_entity_id: &next_entity,
         next_command_id: &next_command,
     };
@@ -574,6 +580,36 @@ mod tests {
         });
         output.textures_delta.clear();
         pending
+    }
+
+    /// The error screen carries the indicative banner like every other screen.
+    #[test]
+    fn the_error_screen_has_the_indicative_banner() {
+        let ctx = Context::default();
+        gor_ui::theme::apply(&ctx);
+        let panel = ErrorPanel {
+            title: "This exercise cannot be opened".into(),
+            asset: None,
+            message: "broken".into(),
+            remedy: "reinstall".into(),
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0))),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            error_screen(ui, &panel);
+        });
+        let texts: Vec<String> = output
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.iter().any(|t| t == gor_core::INDICATIVE_LABEL), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("This exercise cannot be opened")));
     }
 
     /// Drawing every screen of every mode, many times, asks for nothing and moves no time.

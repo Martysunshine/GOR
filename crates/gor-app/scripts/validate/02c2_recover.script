@@ -1,0 +1,16 @@
+# Validation 2c step 2: restart on the same profile: the unsaved draft is offered; recover it.
+wait 1
+click-label-contains "Open Ridge Road"
+wait-text "Tick 0 / 900" 30
+wait 1
+capture 02c-offer.png
+dump-state 02c-offer.json
+expect-text "Recover draft"
+click-label "Recover draft"
+wait 1
+expect-json edit.dirty true
+expect-json-has edit.closed_segments seg-041
+expect-json edit.fallen "[\"vy-tower\"]"
+capture 02c-recovered.png
+dump-state 02c-recovered.json
+exit

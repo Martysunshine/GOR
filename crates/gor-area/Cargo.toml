@@ -1,0 +1,33 @@
+[package]
+name = "gor-area"
+description = "Builds a real-terrain exercise pack for any area of Ukraine from Copernicus GLO-30 and OpenStreetMap. Separate executable; the only network code in the workspace."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gor_area"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gor-area"
+path = "src/main.rs"
+
+[dependencies]
+gor-core.workspace = true
+gor-exercise.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+clap.workspace = true
+ureq.workspace = true
+tiff.workspace = true
+
+[dev-dependencies]
+gor-sim.workspace = true
+gor-profiles.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

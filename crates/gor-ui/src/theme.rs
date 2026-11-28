@@ -63,6 +63,13 @@ pub const BANNER_TEXT: Color32 = Color32::from_rgb(0xf0, 0xd9, 0xa0);
 /// Decorative conductor line between consecutive utility towers.
 pub const POWER_LINE: Color32 = Color32::from_rgba_premultiplied(0xd8, 0xdc, 0xe0, 0xb0);
 
+/// Core of a conductor line: dark, so it reads on green relief (drawn over a light halo).
+pub const POWER_LINE_CORE: Color32 = Color32::from_rgb(0x1b, 0x1f, 0x27);
+/// Footprint of a house on the 2D map (terracotta).
+pub const HOUSE_FILL: Color32 = Color32::from_rgb(0xc7, 0x7b, 0x5c);
+/// Footprint of a depot on the 2D map (slate).
+pub const DEPOT_FILL: Color32 = Color32::from_rgb(0x6a, 0x7a, 0x8e);
+
 /// Hypsometric ramp for the terrain tint, from the pack's `z_min` (0.0) to
 /// `z_max` (1.0). Muted so markers stay readable on top.
 pub const TERRAIN_RAMP: [(f32, Color32); 6] = [
