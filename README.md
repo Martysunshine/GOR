@@ -58,6 +58,14 @@ dev -SkipBuild     # launch the last build without building
 the network), builds `gor.exe`, the 3D worker `gor-view3d.exe` and `gor-headless.exe`, and starts the app.
 Re-running is fast when nothing changed.
 
+## Disk space
+
+The sources, assets and docs are under 1 GB. Almost everything else is rebuildable compiler output in `target/`
+(about 6 GB for the three apps). If disk is tight: `pwsh scripts/clean.ps1` deletes all build output (`-KeepTarget`
+keeps the main `target/`). Use one shared `target/` for day-to-day work; extra `CARGO_TARGET_DIR` folders each cost
+several GB. Street-level map data is cached on demand, capped at 2 GB by default (`--cache-max-mb`) and clearable
+from the app's "Map data" panel; nothing is downloaded for places you never open.
+
 ## Setup (Windows)
 
 Requirements for the initial install: Rust via `rustup` (the pinned toolchain 1.99.1 installs
