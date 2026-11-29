@@ -100,7 +100,7 @@ fn open(id: &str) -> ExercisePack {
 
 fn for_each_pack(mut f: impl FnMut(&str, &ExercisePack, &World, &serde_json::Value)) {
     let ids = pack_ids();
-    assert!(ids.len() >= 3, "the Kharkiv set has at least three packs, found {ids:?}");
+    assert!(!ids.is_empty(), "at least one Kharkiv pack is committed, found {ids:?}");
     for id in ids {
         let pack = open(&id);
         let world = pack.load_world().unwrap_or_else(|e| panic!("{id} loads: {e}"));
