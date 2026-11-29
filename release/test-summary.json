@@ -1,16 +1,16 @@
 {
-  "generated_utc": "2026-11-28T22:53:46Z",
+  "generated_utc": "2026-11-29T04:08:38Z",
   "mode": "full",
   "failed_suites": 0,
-  "seconds": 414.5,
+  "seconds": 132.9,
   "suites": [
     {
       "suite": "cargo test --workspace",
       "status": "PASS",
-      "passed": 1135,
+      "passed": 1222,
       "failed": 0,
-      "detail": "1135 tests passed",
-      "seconds": 342.9
+      "detail": "1222 tests passed",
+      "seconds": 113.0
     },
     {
       "suite": "cargo clippy -D warnings",
@@ -18,7 +18,7 @@
       "passed": null,
       "failed": 0,
       "detail": "no warnings",
-      "seconds": 50.2
+      "seconds": 8.0
     },
     {
       "suite": "gor-headless pack verify",
@@ -26,7 +26,7 @@
       "passed": null,
       "failed": 0,
       "detail": "pack verify: OK",
-      "seconds": 0.9
+      "seconds": 0.3
     },
     {
       "suite": "gor-headless smoke",
@@ -34,7 +34,7 @@
       "passed": null,
       "failed": 0,
       "detail": "SMOKE OK",
-      "seconds": 6.6
+      "seconds": 3.1
     },
     {
       "suite": "gor-headless golden check",
@@ -42,7 +42,7 @@
       "passed": null,
       "failed": 0,
       "detail": "golden check: OK (3 files, byte for byte)",
-      "seconds": 1.7
+      "seconds": 0.7
     },
     {
       "suite": "audit: no network crates (D-20, X-16)",
@@ -50,7 +50,7 @@
       "passed": 2,
       "failed": 0,
       "detail": "gor-app (355 crates), gor-cli (71 crates)",
-      "seconds": 2.6
+      "seconds": 1.0
     },
     {
       "suite": "audit: headless has no window/MuJoCo (X-15)",
@@ -58,7 +58,7 @@
       "passed": 1,
       "failed": 0,
       "detail": "gor-cli tree clean",
-      "seconds": 0.8
+      "seconds": 0.3
     },
     {
       "suite": "audit: gor.exe does not link MuJoCo (X-17)",
@@ -66,7 +66,7 @@
       "passed": 1,
       "failed": 0,
       "detail": "gor-app tree clean",
-      "seconds": 1.5
+      "seconds": 0.5
     },
     {
       "suite": "audit: only gor-app uses gor-ui (X-18)",
@@ -74,7 +74,7 @@
       "passed": 1,
       "failed": 0,
       "detail": "dependents: gor-app",
-      "seconds": 1.2
+      "seconds": 0.4
     }
   ]
 }
