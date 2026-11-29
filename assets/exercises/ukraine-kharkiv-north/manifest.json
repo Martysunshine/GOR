@@ -1,9 +1,19 @@
 {
   "assets": [
     {
-      "bytes": 5846,
+      "bytes": 7616,
       "path": "ATTRIBUTION.md",
-      "sha256": "90437d1ab2ea9aa2d384b37fd1911f21bf758f68ce010799d2ce866bd2fabd12"
+      "sha256": "e96aed7b7f89b4cf5757a27359ae8c5ca4d2e5ca561136fe899c32fbe3b249de"
+    },
+    {
+      "bytes": 422,
+      "path": "imagery.json",
+      "sha256": "51b42022d544242a5ff8e50e6e8180da2c4686d67741d69bfe728c86646463f1"
+    },
+    {
+      "bytes": 1573849,
+      "path": "imagery.png",
+      "sha256": "198db61d86e14b66d60565145e6a49a5ee8bc4503c200e61a961a9f75acb4a17"
     },
     {
       "bytes": 1813859,
@@ -13,12 +23,12 @@
     {
       "bytes": 8450,
       "path": "terrain/c+0000_+0000.i16le",
-      "sha256": "ceb5d6b5082b1dde33e113031f8a2c5b1b95971fdccf32e1c2e3ad1d10c84e2f"
+      "sha256": "009d3f0940c06a6c20ec006e22764ac22738f286de6d1bd42a6aa016bb4ae9ea"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0000_+0001.i16le",
-      "sha256": "c1824c9537e82817f1ffa8e2dafa6e55d9c34c8e085e62fe304e2d10ee742b8c"
+      "sha256": "8110df48c51a16b66e4f0dbec9a318a8b7113bb46e17668822bb5033b0b6dabd"
     },
     {
       "bytes": 8450,
@@ -33,7 +43,7 @@
     {
       "bytes": 8450,
       "path": "terrain/c+0000_-0001.i16le",
-      "sha256": "d4b20e48f3126d77148de57292e44ccc35cf58f0c893c6f6257d6a0bfda439ed"
+      "sha256": "a0233db4099e7a8094a6588fb8ea8b734148c8e5fa856d7d49c16dd18fcf6c3c"
     },
     {
       "bytes": 8450,
@@ -58,7 +68,7 @@
     {
       "bytes": 8450,
       "path": "terrain/c+0001_-0001.i16le",
-      "sha256": "0faa2f3a8d388ee45368e42e3f3270267211fbae4789cc998fbc1a4c9e551d6b"
+      "sha256": "b7ea4291acbc419d86ee50cddb224466e703e7cf661530795e46ce15cb755789"
     },
     {
       "bytes": 8450,
@@ -88,7 +98,7 @@
     {
       "bytes": 8450,
       "path": "terrain/c+0003_+0000.i16le",
-      "sha256": "70fe1938a3919d1861c95297aa2ac798dcf625695e61d949ac40ad39df7b505c"
+      "sha256": "64f28153649ea4cc485c9b4dd6e40b81eaacc42bd869d84ebb0930dfb8204bff"
     },
     {
       "bytes": 8450,
@@ -108,17 +118,17 @@
     {
       "bytes": 8450,
       "path": "terrain/c+0003_-0001.i16le",
-      "sha256": "8de0971396fb29e47650e43bda3858a6728bbeb68c1b635080607fca5f55efaa"
+      "sha256": "7550f25b3e53dbdfc09a4fc4dd4d74c1f424368f26a115d0ff15ef6de1b4092b"
     },
     {
       "bytes": 8450,
       "path": "terrain/c-0001_+0000.i16le",
-      "sha256": "6fa228b16a5df8325c2f2fbee4145f5073fd5c3af87a0da3778c44887c7c5967"
+      "sha256": "7a4755329ea65bd85be4c8d4f92bd9bae6cb2aee730d7850f050e0ff040b1095"
     },
     {
       "bytes": 8450,
       "path": "terrain/c-0001_+0001.i16le",
-      "sha256": "c37166852e7752a16b5caf1603aacf00d8cb8f5f5fd62c5c3d1340d7013c7a4a"
+      "sha256": "e14dc13c77d91f0ee0913d7a2ce3239b3ad00c386cd3566d9a0053e2bddb6afb"
     },
     {
       "bytes": 8450,
@@ -250,14 +260,14 @@
       "cy": 3
     }
   ],
-  "content_hash": "c301b30845f1780a1d3c1a5d20947253858a5a62a83cc4b24f087a2b5f1ea9cb",
+  "content_hash": "97c9f9c25e3755546f1015b86f42a9cd2c2faf779b7d7742997c3fa3f836e9fc",
   "coordinate_precision_mm": 1,
-  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning.",
+  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning. A Copernicus Sentinel-2 true-colour satellite image (10 m, acquired 2026-08-23) is included for display.",
   "exercise_id": "ukraine-kharkiv-north",
   "frame": "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse Mercator (PROJ: +proj=tmerc +lat_0=50.0530507 +lon_0=36.1230044 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs) with its origin at lon 36.1230044, lat 50.0530507 (WGS84 degrees) at local (0,0); sample (i,j) is at x = i*30 m, y = j*30 m; terrain heights are bilinear samples of GLO-30 at the sample's longitude/latitude.",
   "generator": "gor-area v0.1.0",
   "geo_source": {
-    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0). Extract: Geofabrik GmbH, 2026-11-27",
+    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0). Extract: Geofabrik GmbH, 2026-11-27\nContains modified Copernicus Sentinel data 2026",
     "buildings_source": "OpenStreetMap contributors, ODbL 1.0, extract retrieved 2026-11-29 (OSM data as of 2026-11-27T21:21:21Z)",
     "east_e7": 362303959,
     "elevation_source": "Copernicus DEM GLO-30 (COP-DEM_GLO-30, 1 arc-second posts, about 30 m; digital surface model incl. vegetation and buildings; AWS Open Data bucket copernicus-dem-30m; tiles Copernicus_DSM_COG_10_N50_00_E036_00_DEM)",

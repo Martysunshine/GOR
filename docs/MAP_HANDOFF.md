@@ -11,7 +11,7 @@ Everything needed to open the fields is committed under `assets/exercises/` as b
 | Pack | Area | Size | Contents |
 | --- | --- | --- | --- |
 | `ukraine-kharkiv-centre` | Kharkiv city centre, 49.97–50.02 N, 36.19–36.27 E | ~13 MB | 29,120 buildings, 366 power towers, 88 substations, 7,410 land-cover areas, 19,468 road/rail/river/power lines, 5,360 mapped trees, 8 km road route, 4.4 km power-line flight |
-| `ukraine-kharkiv-north` | north-west outskirts (Mala Danylivka), centre 50.080 N 36.165 E, 6 km | ~4.5 MB | 11,855 buildings, 316 towers, 51 substations, 868 areas, 5,411 lines, 8 km route, 10.2 km flight |
+| `ukraine-kharkiv-north` | north-west outskirts (Mala Danylivka), centre 50.080 N 36.165 E, 6 km | ~6 MB | 11,855 buildings, 316 towers, 51 substations, 868 areas, 5,411 lines, 8 km route, 10.2 km flight |
 | `ukraine-kharkiv-southeast` | south-east belt, centre 49.870 N 36.498 E, 6 km | ~1.8 MB | 4,493 buildings, 286 towers, 5 substations, 487 areas, 1,123 lines, 8 km route, 9.4 km flight |
 | `ukraine-fastiv-power` | Fastiv (Kyiv oblast) sample | ~0.6 MB | older sample, no map layers |
 | `ridge-road` | fictional 80 km exercise | – | the canonical deterministic exercise; unchanged |
@@ -28,7 +28,7 @@ Each real-terrain pack holds:
   towers and poles, substations, one road route and one power-line flight path.
 - `layers.json` holds the map context (land cover, water, the road/rail/river network, power lines, mapped trees).
   It is display and 3D only: it is not simulated, not editable, and not part of the state hash.
-- `imagery.png` + `imagery.json` (when present) hold Sentinel-2 true-colour satellite imagery at 10 m/px.
+- `imagery.png` + `imagery.json` (all three Kharkiv packs; scene S2B_36UYA_20260823, 0 % cloud) hold Sentinel-2 true-colour satellite imagery at 10 m/px.
 - `ATTRIBUTION.md` holds the OpenStreetMap (ODbL 1.0), Copernicus DEM and Copernicus Sentinel notices.
 
 Military-tagged OSM features (military=*, landuse=military, bunker/military/barracks buildings) and a 150 m buffer

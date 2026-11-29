@@ -217,7 +217,7 @@
     "footprints_flattened": 4493,
     "max_change_m": 24.1,
     "polygons_flattened": 203,
-    "rule": "bare-earth correction of the GLO-30 surface model before the lattice is quantised: samples inside or within 30 m of every usable building footprint, and samples inside every forest, park or orchard polygon of the map layers plus one neighbouring sample, are replaced by a harmonic (Laplace) fill from the unchanged samples just outside them (successive over-relaxation to 1 mm), never above the surface model; open ground, roads, rail and water are not changed. Military features are not used as masks. Building heights use the surface model minus this corrected ground.",
+    "rule": "bare-earth correction of the GLO-30 surface model before the lattice is quantised: samples inside or within 30 m of every usable building footprint, and samples inside every forest, park or orchard polygon of the map layers plus one neighbouring sample, are replaced by a harmonic (Laplace) fill from the unchanged samples just outside them (successive over-relaxation to 1 mm), never above the surface model and never more than 35 m below it under vegetation or 80 m under buildings (so a fill across a large wood cannot cut away a real hill); open ground, roads, rail and water are not changed. Military features are not used as masks. Building heights use the surface model minus this corrected ground.",
     "samples_changed": 18302
   },
   "title": "Kharkiv south-east belt (Ukraine, real terrain)"

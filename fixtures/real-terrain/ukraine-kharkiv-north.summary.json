@@ -35,7 +35,7 @@
     "rule": "height: the mapped `height` tag (mapped), else `building:levels` x 3 m plus `roof:height` or `roof:levels` x 1.5 m (levels), else an estimate from the Copernicus GLO-30 surface model (dsm_estimate: the 90th percentile, over the footprint's centroid and a 3 m grid inside it, of the surface model minus the bare-earth corrected ground of the pack, which was interpolated from the open ground in a ring just outside the footprint; used only for footprints of at least 150 m2 and estimates of 3 to 150 m, clamped to 120 m), else the class default (default: 3 m for garages, sheds, kiosks and similar, 6 m otherwise, plus a mapped roof). Stored heights are clamped to 2.5-120 m in 0.1 m steps."
   },
   "chunks": 25,
-  "content_hash": "c301b30845f1780a1d3c1a5d20947253858a5a62a83cc4b24f087a2b5f1ea9cb",
+  "content_hash": "97c9f9c25e3755546f1015b86f42a9cd2c2faf779b7d7742997c3fa3f836e9fc",
   "counts": {
     "buildings_kept": 11855,
     "buildings_usable_footprints": 11855,
@@ -68,7 +68,40 @@
     "rule": "military=*, landuse=military, building=bunker|military|barracks, and a 150 m buffer round those features"
   },
   "generator": "gor-area v0.1.0",
-  "imagery": null,
+  "imagery": {
+    "acquired": "2026-08-23",
+    "attribution": "Contains modified Copernicus Sentinel data 2026",
+    "candidates": 100,
+    "cloud_cover_pct": 0.0,
+    "covering_field": 48,
+    "date_range": [
+      "2024-11-29",
+      "2026-11-29"
+    ],
+    "datetime": "2026-08-23T08:46:12.714000Z",
+    "downloaded_bytes": 3958351,
+    "epsg": 32636,
+    "growing_season": true,
+    "gsd_m": 10.0,
+    "height_px": 960,
+    "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/TCI.tif",
+    "json_bytes": 422,
+    "max_cloud_pct": 10.0,
+    "nodata_px": 0,
+    "png_bytes": 1573849,
+    "qualifying": 35,
+    "resampling": "inverse mapping per output pixel (local transverse Mercator -> lon/lat -> scene UTM zone), bilinear",
+    "retrieved": "2026-11-29",
+    "rule": "among the scenes whose valid-data footprint holds the whole field and whose scene cloud cover is at most the ceiling: growing-season (May to September) scenes first, then the least cloud cover, then the most recent, then the scene id",
+    "scene_id": "S2B_36UYA_20260823_0_L2A",
+    "source": "Copernicus Sentinel-2 Level-2A true colour (TCI: bands 4, 3, 2 at 10 m), Cloud Optimized GeoTIFF from the AWS Open Data registry (sentinel-cogs), found through Element 84 Earth Search",
+    "source_window_px": [
+      1005,
+      1005
+    ],
+    "stac_collection": "sentinel-2-l2a",
+    "width_px": 960
+  },
   "layers": {
     "areas": 868,
     "areas_by_class": {
@@ -160,13 +193,13 @@
   },
   "osm_retrieved": "2026-11-29",
   "osm_source": "extract",
-  "pack_bytes": 4499568,
-  "pack_files": 29,
+  "pack_bytes": 6076058,
+  "pack_files": 31,
   "pack_id": "ukraine-kharkiv-north",
   "requested_bbox_deg": [
     36.123004355286675,
     50.053050664750266,
-    36.206995644713324,
+    36.20699564471333,
     50.10694933524973
   ],
   "route": {
@@ -182,9 +215,9 @@
   },
   "terrain_correction": {
     "footprints_flattened": 11855,
-    "max_change_m": 70.2,
+    "max_change_m": 35.0,
     "polygons_flattened": 228,
-    "rule": "bare-earth correction of the GLO-30 surface model before the lattice is quantised: samples inside or within 30 m of every usable building footprint, and samples inside every forest, park or orchard polygon of the map layers plus one neighbouring sample, are replaced by a harmonic (Laplace) fill from the unchanged samples just outside them (successive over-relaxation to 1 mm), never above the surface model; open ground, roads, rail and water are not changed. Military features are not used as masks. Building heights use the surface model minus this corrected ground.",
+    "rule": "bare-earth correction of the GLO-30 surface model before the lattice is quantised: samples inside or within 30 m of every usable building footprint, and samples inside every forest, park or orchard polygon of the map layers plus one neighbouring sample, are replaced by a harmonic (Laplace) fill from the unchanged samples just outside them (successive over-relaxation to 1 mm), never above the surface model and never more than 35 m below it under vegetation or 80 m under buildings (so a fill across a large wood cannot cut away a real hill); open ground, roads, rail and water are not changed. Military features are not used as masks. Building heights use the surface model minus this corrected ground.",
     "samples_changed": 45566
   },
   "title": "Kharkiv north-west outskirts (Ukraine, real terrain)"

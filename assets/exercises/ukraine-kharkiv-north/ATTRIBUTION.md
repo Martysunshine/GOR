@@ -72,3 +72,25 @@ been assessed by the tool's author; the owner should confirm before publishing t
 
 Local transverse Mercator: `+proj=tmerc +lat_0=50.0530507 +lon_0=36.1230044 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs`; origin at lon 36.1230044, lat 50.0530507
 is local (0, 0); x east, y north, metres.
+
+## 4. Satellite imagery: Copernicus Sentinel-2
+
+Contains modified Copernicus Sentinel data 2026.
+
+- Scene: `S2B_36UYA_20260823_0_L2A`, acquired 2026-08-23 (2026-08-23T08:46:12.714000Z, UTC); scene cloud cover 0.00 % as reported
+  by the provider.
+- Product: Copernicus Sentinel-2 Level-2A true-colour image (`TCI`: bands 4, 3 and 2 at 10 m).
+- Source: <https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/TCI.tif>,
+  a Cloud Optimized GeoTIFF of the AWS Open Data registry "Sentinel-2 Cloud-Optimized GeoTIFFs"
+  (<https://registry.opendata.aws/sentinel-2-l2a-cogs/>), found through the Element 84 Earth Search STAC API
+  (<https://earth-search.aws.element84.com/v1>, collection `sentinel-2-l2a`); read on 2026-11-29.
+- Licence: Copernicus Sentinel data are free, full and open (Legal Notice on the use of Copernicus Sentinel
+  Data and Service Information); modified data carry the notice "Contains modified Copernicus Sentinel data [year]" given above. Nothing
+  here is endorsed by the European Union, ESA or the data distributors.
+
+How the image was made (`imagery.png`, `imagery.json`; display only, not part of the simulation): only the
+header and the tiles under the field were read, by HTTP range requests; every pixel of the output grid (the terrain
+rectangle at 10 m, 960 x 960 pixels, north row first) was mapped from the local frame to longitude/latitude and on
+to the scene's UTM zone (EPSG:32636), and its colour was interpolated bilinearly from the four nearest scene
+pixels. Colours are the provider's true-colour rendering, not edited. The photograph is shown as captured on that
+date: buildings, roads and vegetation in it may differ from today and from the OpenStreetMap content of the pack.
