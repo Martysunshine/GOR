@@ -322,6 +322,50 @@ mod tests {
         assert_eq!(start_screen::group_of(ridge), 0);
     }
 
+    /// A tool whose every call blocks for 5 s (a hung process, a DNS timeout ...).
+    struct SlowAreaService;
+    impl AreaService for SlowAreaService {
+        fn check(&mut self) -> Result<(), ToolFailure> {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            Ok(())
+        }
+        fn start_viewport(&mut self, _: &ViewportRequest) {}
+        fn cancel_viewport(&mut self) {}
+        fn start_hillshade(&mut self, _: &gor_ui::map_ui::HillshadeRequest) {}
+        fn start_build(&mut self, _: &gor_ui::map_ui::BuildRequest) {}
+        fn cancel_build(&mut self) {}
+        fn cache_status(&mut self) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        fn cache_clear(&mut self) {}
+        fn poll(&mut self) -> Vec<AreaEvent> {
+            Vec::new()
+        }
+        fn busy(&self) -> bool {
+            false
+        }
+    }
+
+    /// Regression (startup): the map tool must never be touched on the start screen, so a slow
+    /// tool cannot delay `AppCore::new` or the first frame.
+    #[test]
+    fn a_slow_map_tool_does_not_delay_startup_or_the_start_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = Instant::now();
+        let config = AppConfig { assets: Some(assets_dir()), profile_dir: Some(tmp.path().to_path_buf()), no_3d: true, ..Default::default() };
+        let mut c = AppCore::new(config, Box::new(|| unreachable!("--no-3d")));
+        // Pack verification is real work (debug build, parallel tests): well under the tool's 5 s.
+        assert!(t.elapsed() < Duration::from_millis(3000), "AppCore::new took {:?}", t.elapsed());
+        let t = Instant::now();
+        c.area.set_service(Box::new(SlowAreaService));
+        let ctx = egui::Context::default();
+        // What the first frame does on the start screen.
+        assert!(!c.pump_area(&ctx));
+        assert!(t.elapsed() < Duration::from_millis(500), "start took {:?}", t.elapsed());
+        assert_eq!(c.screen, Screen::Start);
+        assert!(!c.exercises.is_empty(), "the start screen lists exercises immediately");
+    }
+
     fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
         std::fs::create_dir_all(to).unwrap();
         for e in std::fs::read_dir(from).unwrap().flatten() {

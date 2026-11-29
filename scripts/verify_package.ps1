@@ -22,7 +22,8 @@ param(
     [Parameter(Mandatory, Position = 0)][string]$Package,
     [switch]$Skip3d,
     [switch]$Require3d,
-    [int]$AppTimeoutSecs = 150
+    [int]$AppTimeoutSecs = 150,
+    [int]$AppAttempts = 3
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/_common.ps1"
@@ -136,9 +137,20 @@ Invoke-Main {
             (Get-Content $script | Where-Object { $_ -notmatch '^\s*wait-3d' }) | Set-Content -Encoding utf8 $useScript
         }
         $appArgs = @('--ui-script', $useScript, '--capture-dir', $cap, '--auto-exit-secs', "$AppTimeoutSecs", '--profile-dir', (Join-Path $work "profile-$($v.Name)")) + $v.Extra
-        $r = Invoke-Isolated $gor $appArgs $cwd $profileDir -TimeoutSecs ($AppTimeoutSecs + 60)
-        if ($r.Code -ne 0) { ($r.Err -split "`r?`n" | Select-Object -Last 8) | ForEach-Object { Write-Host "    $_" } }
-        $detail = "exit $($r.Code)"
+        # A scripted click can be lost when another window takes the foreground or the CPU is saturated by other work
+        # (seen: 'Resume' not registering). Retry up to $AppAttempts times with a fresh profile; every attempt is reported.
+        $attempt = 0
+        do {
+            $attempt++
+            $r = Invoke-Isolated $gor $appArgs $cwd $profileDir -TimeoutSecs ($AppTimeoutSecs + 60)
+            if ($r.Code -ne 0) {
+                Write-Host "    attempt $attempt failed (exit $($r.Code))" -ForegroundColor Yellow
+                ($r.Err -split "`r?`n" | Select-Object -Last 8) | ForEach-Object { Write-Host "    $_" }
+                $pd = Join-Path $work "profile-$($v.Name)"; if (Test-Path $pd) { Remove-Item -Recurse -Force $pd -ErrorAction SilentlyContinue }
+                Get-ChildItem $cap -File -ErrorAction SilentlyContinue | Remove-Item -Force
+            }
+        } while ($r.Code -ne 0 -and $attempt -lt $AppAttempts)
+        $detail = "exit $($r.Code); attempt $attempt of $AppAttempts"
         $ok = ($r.Code -eq 0)
         $state = Join-Path $cap 'state.json'
         if ($ok -and -not (Test-Path $state)) { $ok = $false; $detail += '; state.json not written' }

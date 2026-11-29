@@ -1,0 +1,55 @@
+work dir C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32
+== unpack into a fresh directory
+  PASS: unpacked C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\install\gor-0.1.0-windows-x64
+== SHA256SUMS
+  PASS: SHA256SUMS (396 files) 
+== headless checks (stripped PATH, other cwd, fresh GOR_HOME)
+$ gor-headless.exe pack verify
+  PASS: gor-headless pack verify exit 0: pack verify: OK
+$ gor-headless.exe smoke
+  PASS: gor-headless smoke exit 0: SMOKE OK
+$ gor-headless.exe golden check
+  PASS: gor-headless golden check exit 0: golden check: OK (3 files, byte for byte)
+== 3D worker self-test
+$ gor-view3d.exe --self-test
+  PASS: gor-view3d --self-test exit 0:   total 382 ms
+== gor.exe --ui-script first_milestone (no-3d)
+$ gor.exe --ui-script C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\first_milestone.no3d.script --capture-dir C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\captures\no-3d --auto-exit-secs 150 --profile-dir C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\profile-no-3d --no-3d
+    script:37: no widget labelled "Reset" appeared within 5 s
+    script:38: expected tick 0 (the run is at no run)
+    script:45: no text "x 29647.192 m" is on screen
+    script:46: no text "y 17976.818 m" is on screen
+    script:47: no text "z 224.000 m" is on screen
+    [script] finished: 14 problem(s)
+    [gor] closed after 110.7 s
+    
+  FAIL: gor.exe first milestone (no-3d) exit 1
+== gor.exe --ui-script first_milestone (with-3d)
+$ gor.exe --ui-script C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\install\gor-0.1.0-windows-x64\selftest\first_milestone.script --capture-dir C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\captures\with-3d --auto-exit-secs 150 --profile-dir C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\profile-with-3d
+    [script] line 52: Capture("exercise.png")
+    [script] saved C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\captures\with-3d\exercise.png (2720x1720)
+    [script] line 53: Exit
+    script:43: expected tick 1 (the run is at tick 0)
+    script:44: no text "Tick 1 / 900" is on screen
+    [script] finished: 2 problem(s)
+    [gor] closed after 31.0 s
+    
+  FAIL: gor.exe first milestone (with-3d) exit 1
+
+
+check                             status detail
+-----                             ------ ------
+unpacked                          PASS   C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\install\gor-0.1.0-windows
+                                         -x64
+SHA256SUMS (396 files)            PASS   
+gor-headless pack verify          PASS   exit 0: pack verify: OK
+gor-headless smoke                PASS   exit 0: SMOKE OK
+gor-headless golden check         PASS   exit 0: golden check: OK (3 files, byte for byte)
+gor-view3d --self-test            PASS   exit 0:   total 382 ms
+gor.exe first milestone (no-3d)   FAIL   exit 1
+gor.exe first milestone (with-3d) FAIL   exit 1
+
+
+captures: C:\Users\marti\AppData\Local\Temp\gor-verify-fe273e32\captures
+FAILED: 2 check(s) failed
+exit 1

@@ -79,6 +79,7 @@ pub fn find_area_exe(explicit: Option<&Path>) -> PathBuf {
 
 /// What a job reports.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // short-lived events on a channel; boxing would ripple into gor-ui
 pub enum AreaEvent {
     ViewportProgress { id: u64, done: u64, total: u64, detail: String },
     ViewportDone { id: u64, result: Result<ViewportData, ToolFailure> },

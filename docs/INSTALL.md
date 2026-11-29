@@ -17,6 +17,25 @@ build tools, crates and MuJoCo). After that, everything runs offline.
 | A GPU driver with OpenGL (optional) | Only the optional 3D view needs an OpenGL context (compatibility profile, 3.3+). Without it the 2D views work and the app says "3D unavailable". |
 | About 150 MiB free disk | Plus room for your runs (every snapshot of a run is recorded; long runs use memory and disk). |
 
+#### Visual C++ runtime: check and install
+
+The package does **not** contain the Visual C++ runtime; `mujoco.dll` (and the Rust executables) import `VCRUNTIME140.dll`,
+`VCRUNTIME140_1.dll`, `MSVCP140.dll` and `MSVCP140_ATOMIC_WAIT.dll`. The runtime must be **14.40 or newer (x64)**: an older
+`vcruntime140.dll` next to or ahead of `mujoco.dll` stops it initialising (error `0xC0000142`), which is why GOR does not ship
+the 14.29 runtime found on the build machine.
+
+```powershell
+# installed version (needs 14.40 or higher; the verification host has v14.50.35719.00)
+(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64').Version
+(Get-Item $env:SystemRoot\System32\vcruntime140_1.dll).VersionInfo.FileVersion
+# install or upgrade (Microsoft's own installer, one time, needs the network and admin rights)
+winget install --id Microsoft.VCRedist.2015+.x64 -e      # or download vc_redist.x64.exe from https://aka.ms/vs/17/release/vc_redist.x64.exe
+```
+
+If the runtime is missing or too old, `gor.exe` / `gor-view3d.exe` / `gor-headless.exe` stop at start with a system message
+("VCRUNTIME140_1.dll was not found") or `0xC0000142`; installing the redistributable fixes it. `gor-headless` in the Linux
+container needs none of this.
+
 ### To build from source (additionally)
 
 | Need | Detail |

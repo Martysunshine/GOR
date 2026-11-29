@@ -11,7 +11,7 @@ wait 0.5
 expect-text "GOR - Game of Robots - Bullet Proof"
 capture start.png
 
-click-label "Open the regional atlas"
+click-label "Open Ukraine map"
 wait-text "Back" 30
 wait 1.0
 capture atlas.png

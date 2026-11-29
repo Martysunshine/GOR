@@ -26,13 +26,15 @@ def main():
     q = spec["z_quantum_mm"] / 1000.0
     cxs = [c["cx"] for c in man["chunks"]]
     cys = [c["cy"] for c in man["chunks"]]
-    ncx, ncy = max(cxs) + 1, max(cys) + 1
+    x0, y0 = min(cxs), min(cys)  # chunk indices may be negative; the frame origin is sample (0,0)
+    ncx, ncy = max(cxs) - x0 + 1, max(cys) - y0 + 1
     W, H = ncx * n + 1, ncy * n + 1
     z = np.full((H, W), np.nan)
     for c in man["chunks"]:
         b = (pack / "terrain" / ("c%+05d_%+05d.i16le" % (c["cx"], c["cy"]))).read_bytes()
         a = np.array(struct.unpack("<%dh" % (len(b) // 2), b), dtype=float).reshape(n + 1, n + 1) * q
-        z[c["cy"] * n : c["cy"] * n + n + 1, c["cx"] * n : c["cx"] * n + n + 1] = a
+        r, k = (c["cy"] - y0) * n, (c["cx"] - x0) * n
+        z[r : r + n + 1, k : k + n + 1] = a
     zmin, zmax = np.nanmin(z), np.nanmax(z)
     gy, gx = np.gradient(z, cell)
     # light from the north-west
@@ -43,7 +45,7 @@ def main():
     d = ImageDraw.Draw(img)
 
     def px(p):
-        return ((p["x_mm"] / 1000.0 / cell) * scale, (H - 1 - p["y_mm"] / 1000.0 / cell) * scale)
+        return ((p["x_mm"] / 1000.0 / cell - x0 * n) * scale, (H - 1 - (p["y_mm"] / 1000.0 / cell - y0 * n)) * scale)
 
     import math
 

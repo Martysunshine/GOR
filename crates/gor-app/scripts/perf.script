@@ -1,7 +1,7 @@
 # Built-in performance script (gor --perf-script): writes perf.json.
 # Start -> atlas -> back -> Ridge Road -> 2D/3D switches -> jumps along the road.
 wait 0.5
-click-label "Open the regional atlas"
+click-label "Open Ukraine map"
 wait-text "Back" 20
 click-label "Back"
 wait-text "Open Ridge Road" 10

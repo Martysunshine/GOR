@@ -3,7 +3,7 @@
   Builds the headless container image and runs the headless checks in it with NO network. Exits non-zero on failure.
 .DESCRIPTION
   docker build -f docker/Dockerfile -t gor-headless:<version> .
-  docker run --rm --network none gor-headless:<version>  smoke | pack verify | golden check | state --tick 100 --format json
+  docker run --rm --network none gor-headless:<version>  smoke | pack verify | golden check | bundle export+import+rerun | state --tick 100 --format json
   The `state` output is also compared with the host's gor-headless (X-8, "UI = CLI = container") when a
   host binary is found (dist package, else CARGO_TARGET_DIR\release).
   -StartDaemon  start Docker Desktop and wait up to 3 minutes for `docker info` (it needs a lot of RAM).
@@ -53,6 +53,29 @@ Invoke-Main {
         Write-Step "docker run --network none: $($r.Name)"
         $res = Invoke-Native docker (@('run', '--rm', '--network', 'none', $image) + $r.Args) -AllowFailure
         if ($res.ExitCode -ne 0) { $failures += "$($r.Name) exit $($res.ExitCode)" }
+    }
+
+    # Bundle round trip inside the container, no network: plan -> two runs -> export -> import -> rerun (A3-6d, A4-6a).
+    Write-Step 'docker run --network none: bundle export / import / rerun'
+    $sh = 'set -e; gor-headless revision create-after-storm >/dev/null; gor-headless plan demo --out /tmp/base.json >/dev/null; gor-headless plan demo --variant after-storm --out /tmp/storm.json >/dev/null; ' +
+          'gor-headless run /tmp/base.json --run-id rb >/dev/null; gor-headless run /tmp/storm.json --run-id rs >/dev/null; ' +
+          'gor-headless bundle export rb rs --out /tmp/c.gorbundle; gor-headless bundle import /tmp/c.gorbundle; gor-headless bundle rerun /tmp/c.gorbundle'
+    $b = Invoke-Native docker @('run', '--rm', '--network', 'none', '--entrypoint', 'sh', $image, '-c', $sh) -AllowFailure
+    $btext = $b.Output -join "`n"
+    if ($b.ExitCode -ne 0 -or $btext -notmatch '(?m)^Reproduced:') { $failures += "bundle export/import/rerun in the container (exit $($b.ExitCode), no 'Reproduced')" }
+    else { Write-Host '  PASS bundle exported, imported and reproduced in the container (--network none)' -ForegroundColor Green }
+    # The same bundle round trip on the host must print the same run event digests (Windows == Linux).
+    $hostExe2 = @((Join-Path $script:RepoRoot "dist/gor-$ver-windows-x64/gor-headless.exe"), (Join-Path (Get-TargetDir) 'release/gor-headless.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($hostExe2 -and $b.ExitCode -eq 0) {
+        $hp = Join-Path ([IO.Path]::GetTempPath()) ('gor-dockercmp-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory -Force $hp | Out-Null
+        & $hostExe2 --profile-dir $hp revision create-after-storm *> $null; & $hostExe2 --profile-dir $hp plan demo --out "$hp/base.json" *> $null; & $hostExe2 --profile-dir $hp plan demo --variant after-storm --out "$hp/storm.json" *> $null
+        & $hostExe2 --profile-dir $hp run "$hp/base.json" --run-id rb *> $null; & $hostExe2 --profile-dir $hp run "$hp/storm.json" --run-id rs *> $null
+        & $hostExe2 --profile-dir $hp bundle export rb rs --out "$hp/c.gorbundle" *> $null
+        $hostImp = (& $hostExe2 --profile-dir $hp bundle import "$hp/c.gorbundle") -join "`n"
+        $pick = { param($t) ([regex]::Matches($t, '(?m)^run (baseline|variant)\s.*$') | ForEach-Object { $_.Value }) -join "`n" }
+        if ((& $pick $hostImp) -eq (& $pick $btext)) { Write-Host '  PASS host and container bundle import report the same manifest and event digests' -ForegroundColor Green }
+        else { $failures += 'bundle run digests differ between host and container'; Write-Host '  FAIL host and container bundle digests differ' -ForegroundColor Red }
+        Remove-Item -Recurse -Force $hp -ErrorAction SilentlyContinue
     }
 
     Write-Step 'docker run --network none: state --tick 100 --format json'

@@ -1,0 +1,41 @@
+{
+  "atlas_to_exercise_ms": 116.3,
+  "build": "release",
+  "jump_to_km": [
+    {
+      "km": "20",
+      "ms": 0.9
+    },
+    {
+      "km": "41.5",
+      "ms": 1.0
+    },
+    {
+      "km": "79.9",
+      "ms": 0.9
+    }
+  ],
+  "notes": [
+    "2D renderer: wgpu Vulkan on Intel(R) Iris(R) Xe Graphics (IntegratedGpu)",
+    "3D worker cold start: first picture 26909 ms after the worker was started; 2 picture(s) in this run (switches that find a picture of the current tick already showing complete in a few ms)"
+  ],
+  "open_exercise_ms": 116.3,
+  "os": "windows",
+  "peak_working_set_bytes": {
+    "app": 528445440,
+    "worker": 439406592
+  },
+  "process_start_to_first_frame_ms": 26528.1,
+  "schema": 1,
+  "start_to_atlas_ms": 157.9,
+  "targets": {
+    "cached_startup_s": 30,
+    "note": "recorded next to the values; not evaluated here (decision D-19)",
+    "view_switch_s": 1
+  },
+  "view_switch_ms": {
+    "three_d_to_two_d": 1.0,
+    "two_d_to_three_d_first": 0.8,
+    "two_d_to_three_d_warm": 1.0
+  }
+}

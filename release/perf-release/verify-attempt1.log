@@ -1,0 +1,54 @@
+work dir C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43
+== unpack into a fresh directory
+  PASS: unpacked C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\install\gor-0.1.0-windows-x64
+== SHA256SUMS
+  PASS: SHA256SUMS (396 files) 
+== headless checks (stripped PATH, other cwd, fresh GOR_HOME)
+$ gor-headless.exe pack verify
+  PASS: gor-headless pack verify exit 0: pack verify: OK
+$ gor-headless.exe smoke
+  PASS: gor-headless smoke exit 0: SMOKE OK
+$ gor-headless.exe golden check
+  PASS: gor-headless golden check exit 0: golden check: OK (3 files, byte for byte)
+== 3D worker self-test
+$ gor-view3d.exe --self-test
+  PASS: gor-view3d --self-test exit 0:   total 559 ms
+== gor.exe --ui-script first_milestone (no-3d)
+$ gor.exe --ui-script C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\first_milestone.no3d.script --capture-dir C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\captures\no-3d --auto-exit-secs 150 --profile-dir C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\profile-no-3d --no-3d
+    [script] FAIL script:39: no text "Tick 0 / 900" is on screen
+    [script] line 42: ClickLabel("Step +1 tick")
+    [script] FAIL script:42: no widget labelled "Step +1 tick" appeared within 5 s
+    [script] line 43: ExpectTick(1)
+    [gor] --auto-exit-secs reached: the script had not finished
+    [gor] --auto-exit-secs reached: the script had not finished
+    [gor] closed after 150.2 s
+    
+  FAIL: gor.exe first milestone (no-3d) exit 3
+== gor.exe --ui-script first_milestone (with-3d)
+$ gor.exe --ui-script C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\install\gor-0.1.0-windows-x64\selftest\first_milestone.script --capture-dir C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\captures\with-3d --auto-exit-secs 150 --profile-dir C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\profile-with-3d
+    [script] saved C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\captures\with-3d\exercise.png (2720x1720)
+    [script] line 53: Exit
+    script:14: no widget labelled "Open the regional atlas" appeared within 5 s
+    script:15: no text "Back" appeared
+    script:19: no widget labelled "Back" appeared within 5 s
+    [script] finished: 3 problem(s)
+    [gor] closed after 70.9 s
+    
+  FAIL: gor.exe first milestone (with-3d) exit 1
+
+
+check                             status detail
+-----                             ------ ------
+unpacked                          PASS   C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\install\gor-0.1.0-windows
+                                         -x64
+SHA256SUMS (396 files)            PASS   
+gor-headless pack verify          PASS   exit 0: pack verify: OK
+gor-headless smoke                PASS   exit 0: SMOKE OK
+gor-headless golden check         PASS   exit 0: golden check: OK (3 files, byte for byte)
+gor-view3d --self-test            PASS   exit 0:   total 559 ms
+gor.exe first milestone (no-3d)   FAIL   exit 3
+gor.exe first milestone (with-3d) FAIL   exit 1
+
+
+captures: C:\Users\marti\AppData\Local\Temp\gor-verify-588dfb43\captures
+FAILED: 2 check(s) failed

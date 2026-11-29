@@ -4,7 +4,7 @@ capture 04c-start.png
 dump-state 04c-start.json
 expect-text "cannot be opened"
 expect-text "c+0000_+0001"
-click-label "Open the regional atlas"
+click-label "Open Ukraine map"
 wait-text "Back" 30
 click-label "Back"
 click-label "Open Fastiv power line (Ukraine, real terrain)"

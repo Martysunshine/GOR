@@ -4,7 +4,7 @@
 
 wait 0.5
 expect-json store.ok true
-click-label "Open the regional atlas"
+click-label "Open Ukraine map"
 wait-text "Back" 30
 capture 01-atlas.png
 click-label "Back"

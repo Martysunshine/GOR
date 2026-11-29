@@ -1,0 +1,27 @@
+{
+  "atlas_to_exercise_ms": 263.6,
+  "build": "release",
+  "jump_to_km": [],
+  "notes": [
+    "2D renderer: wgpu Vulkan on Intel(R) Iris(R) Xe Graphics (IntegratedGpu)"
+  ],
+  "open_exercise_ms": 263.6,
+  "os": "windows",
+  "peak_working_set_bytes": {
+    "app": 528392192,
+    "worker": "n/a: no 3D worker was running"
+  },
+  "process_start_to_first_frame_ms": 28352.9,
+  "schema": 1,
+  "start_to_atlas_ms": 312.3,
+  "targets": {
+    "cached_startup_s": 30,
+    "note": "recorded next to the values; not evaluated here (decision D-19)",
+    "view_switch_s": 1
+  },
+  "view_switch_ms": {
+    "three_d_to_two_d": "n/a: the 2D view was not selected after 3D",
+    "two_d_to_three_d_first": "n/a: the 3D view was not shown",
+    "two_d_to_three_d_warm": "n/a: the 3D view was not shown; needs a second switch"
+  }
+}

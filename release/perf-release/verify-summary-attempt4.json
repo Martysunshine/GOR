@@ -1,0 +1,47 @@
+{
+  "generated_utc": "2026-11-28T23:51:25Z",
+  "package": "C:\\Users\\marti\\AppData\\Local\\Temp\\claude\\52334d59e1f9deb2\\80b70cdb-e7d1-4720-bef4-4827b939defa\\scratchpad\\rc1\\dist\\gor-0.1.0-windows-x64.zip",
+  "failed": 0,
+  "checks": [
+    {
+      "check": "unpacked",
+      "status": "PASS",
+      "detail": "C:\\Users\\marti\\AppData\\Local\\Temp\\gor-verify-e5ea18a3\\install\\gor-0.1.0-windows-x64"
+    },
+    {
+      "check": "SHA256SUMS (396 files)",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "check": "gor-headless pack verify",
+      "status": "PASS",
+      "detail": "exit 0: pack verify: OK"
+    },
+    {
+      "check": "gor-headless smoke",
+      "status": "PASS",
+      "detail": "exit 0: SMOKE OK"
+    },
+    {
+      "check": "gor-headless golden check",
+      "status": "PASS",
+      "detail": "exit 0: golden check: OK (3 files, byte for byte)"
+    },
+    {
+      "check": "gor-view3d --self-test",
+      "status": "PASS",
+      "detail": "exit 0:   total 548 ms"
+    },
+    {
+      "check": "gor.exe first milestone (no-3d)",
+      "status": "PASS",
+      "detail": "exit 0; attempt 1 of 3; tick 1, 3D status: starting"
+    },
+    {
+      "check": "gor.exe first milestone (with-3d)",
+      "status": "PASS",
+      "detail": "exit 0; attempt 1 of 3; tick 1, 3D status: ready"
+    }
+  ]
+}

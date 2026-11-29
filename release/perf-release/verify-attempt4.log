@@ -1,0 +1,39 @@
+work dir C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3
+== unpack into a fresh directory
+  PASS: unpacked C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\install\gor-0.1.0-windows-x64
+== SHA256SUMS
+  PASS: SHA256SUMS (396 files) 
+== headless checks (stripped PATH, other cwd, fresh GOR_HOME)
+$ gor-headless.exe pack verify
+  PASS: gor-headless pack verify exit 0: pack verify: OK
+$ gor-headless.exe smoke
+  PASS: gor-headless smoke exit 0: SMOKE OK
+$ gor-headless.exe golden check
+  PASS: gor-headless golden check exit 0: golden check: OK (3 files, byte for byte)
+== 3D worker self-test
+$ gor-view3d.exe --self-test
+  PASS: gor-view3d --self-test exit 0:   total 548 ms
+== gor.exe --ui-script first_milestone (no-3d)
+$ gor.exe --ui-script C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\first_milestone.no3d.script --capture-dir C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\captures\no-3d --auto-exit-secs 150 --profile-dir C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\profile-no-3d --no-3d
+  PASS: gor.exe first milestone (no-3d) exit 0; attempt 1 of 3; tick 1, 3D status: starting
+== gor.exe --ui-script first_milestone (with-3d)
+$ gor.exe --ui-script C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\install\gor-0.1.0-windows-x64\selftest\first_milestone.script --capture-dir C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\captures\with-3d --auto-exit-secs 150 --profile-dir C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\profile-with-3d
+  PASS: gor.exe first milestone (with-3d) exit 0; attempt 1 of 3; tick 1, 3D status: ready
+
+
+check                             status detail
+-----                             ------ ------
+unpacked                          PASS   C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\install\gor-0.1.0-windows
+                                         -x64
+SHA256SUMS (396 files)            PASS   
+gor-headless pack verify          PASS   exit 0: pack verify: OK
+gor-headless smoke                PASS   exit 0: SMOKE OK
+gor-headless golden check         PASS   exit 0: golden check: OK (3 files, byte for byte)
+gor-view3d --self-test            PASS   exit 0:   total 548 ms
+gor.exe first milestone (no-3d)   PASS   exit 0; attempt 1 of 3; tick 1, 3D status: starting
+gor.exe first milestone (with-3d) PASS   exit 0; attempt 1 of 3; tick 1, 3D status: ready
+
+
+captures: C:\Users\marti\AppData\Local\Temp\gor-verify-e5ea18a3\captures
+PACKAGE VERIFIED (fresh directory + fresh profile + stripped PATH; not a clean machine)
+exit 0

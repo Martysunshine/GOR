@@ -14,7 +14,9 @@ param(
     [switch]$NoBuild,
     [int]$TimeoutSecs = 400,
     [string]$Worker = "",
-    [string]$TargetDir = "target-app"
+    [string]$TargetDir = "target-app",
+    # An unpacked release package (gor.exe, gor-headless.exe, gor-view3d.exe, selftestull_story.script). Implies -NoBuild.
+    [string]$PackageDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,11 +24,18 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
 Set-Location $repo
 $env:CARGO_TARGET_DIR = $TargetDir
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = "2" }
+if ($PackageDir) { $NoBuild = $true }
 if (-not $NoBuild) {
     & cargo build -p gor-app -p gor-cli --offline
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 $bin = Join-Path $repo "$TargetDir/debug"
+$storyScript = Join-Path $PSScriptRoot "full_story.script"
+if ($PackageDir) {
+    $bin = (Resolve-Path $PackageDir).Path
+    $storyScript = Join-Path $bin "selftest/full_story.script"
+    Write-Host "   using the PACKAGE in $bin"
+}
 $gor = Join-Path $bin "gor.exe"
 $headless = Join-Path $bin "gor-headless.exe"
 $out = Join-Path $repo $OutDir
@@ -36,7 +45,7 @@ $profile = Join-Path ([IO.Path]::GetTempPath()) ("gor-story-" + [guid]::NewGuid(
 New-Item -ItemType Directory -Force $profile | Out-Null
 Remove-Item Env:GOR_HOME -ErrorAction SilentlyContinue
 
-$gorArgs = @("--ui-script", (Join-Path $PSScriptRoot "full_story.script"), "--capture-dir", $out,
+$gorArgs = @("--ui-script", $storyScript, "--capture-dir", $out,
              "--auto-exit-secs", "$TimeoutSecs", "--profile-dir", $profile)
 if ($Worker) { $gorArgs += @("--worker", $Worker) }
 $log = Join-Path $out "gor.log"
@@ -48,7 +57,7 @@ if (-not $exited) { Write-Host "!! gor.exe did not exit in time; killing it"; tr
 if ($exited) { $proc.WaitForExit() }
 $code = if ($exited) { $proc.ExitCode } else { 124 }
 Get-Process -Name "gor", "gor-view3d" -ErrorAction SilentlyContinue | Where-Object {
-    $_.Path -and ($_.Path -like "$repo*") -and $_.Id -ne $PID
+    $_.Path -and (($_.Path -like "$repo*") -or ($PackageDir -and $_.Path -like "$bin*")) -and $_.Id -ne $PID
 } | ForEach-Object { Write-Host "!! killing leftover $($_.Name) $($_.Id)"; try { $_.Kill($true) } catch { } }
 Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -match "^\[script\] (FAIL|finished)|^script:" } | ForEach-Object { Write-Host "   $_" }
 Write-Host "   gor.exe exit code: $code"

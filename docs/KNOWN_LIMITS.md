@@ -34,10 +34,10 @@ outside those measurements.
 
 ## Platforms and verification
 
-* **The package is verified only on one Windows 11 x64 laptop** (build 26300, Intel Iris Xe graphics). The packaged **3D self-test failed** when last run (a texture error, since fixed in source and confirmed in a clean temp folder, but the package was **not rebuilt and re-verified**), so 3D inside the packaged build is unverified; the packaged `--no-3d` path passed. The package does **not** ship the Visual C++ runtime: Microsoft Visual C++ Redistributable x64 **14.40 or newer** must be installed first (`mujoco.dll` fails on older runtimes). No other Windows version, GPU or
+* **The package is verified only on one Windows 11 x64 laptop** (build 26300, Intel Iris Xe graphics, driver 31.0.101.4255, which also has VC++ runtime 14.50 installed system-wide). The packaged **3D self-test and the packaged 3D first-milestone script passed** on the rebuilt package (3D read-back delta 0 mm, two clean runs; see `STATUS.md`), but that package was built from the working tree of 2026-11-29, not from the tag. **The Visual C++ runtime is an install requirement, not part of the package**: Microsoft Visual C++ Redistributable 2015-2022 x64, **14.40 or newer**, must be installed first (`mujoco.dll` imports VCRUNTIME140_1/MSVCP140 and fails on older runtimes; `INSTALL.md` says how to check and install it). The "all non-system DLLs are inside the package" audit therefore reports the VC++ runtime as outside the package by design. This was **not** verified on a machine without the runtime. No other Windows version, GPU or
   OS has been tested. "Fresh install" is approximated by a clean directory, a fresh profile and a stripped PATH - Windows 11 Home
   has no Windows Sandbox - and is **not** a clean machine.
-* **Linux exists only as the headless container** (`gor-headless`, no window, no MuJoCo). Run with `--network none`: `smoke`, `pack verify`, `golden check` and `state --tick 100` (byte-identical to the host). Bundle export/import, the generator check `gen-ridge-road --check` and the physics tests have **not** been run on Linux, and the optional `physics-tests` image target was not run. `RELEASE_NOTES.md` is stale and must be regenerated.
+* **Linux exists only as the headless container** (`gor-headless`, no window, no MuJoCo). Run with `--network none`: `smoke`, `pack verify`, `golden check` and `state --tick 100` (byte-identical to the host), and a bundle round trip (plan, two runs, `bundle export`, `bundle import`, `bundle rerun` = Reproduced, with the same event digests as on Windows; a bundle written by the Windows desktop UI also imports and reproduces in the container). The generator check `gen-ridge-road --check` and the physics tests have **not** been run on Linux, and the optional `physics-tests` image target was not run.
 * **Determinism across platforms is by construction** (integer state, canonical JSON, sorted walks, SplitMix64). The
   Windows host and the Linux container agree byte for byte on `state --tick 100`, `golden check` and `smoke`; nothing else has been compared across platforms.
 * **Checksums detect damage, not forgery.** Only a successful rerun establishes "reproduced"; an imported replay never does.
@@ -66,3 +66,17 @@ outside those measurements.
 
 * `mujoco-rs` 7.1.0 is MIT OR Apache-2.0 **with an added clause** reserving rights against text/data mining and AI training.
   Using it as a dependency is unaffected; it is **flagged for the owner's own licence review**.
+
+## Slow first launch of a freshly copied or unpacked build (antivirus)
+
+On the demo laptop a newly copied or unzipped `gor.exe` (or `gor-view3d.exe`) can take 12-27 s to reach `main()`
+when started from some folders (for example a fresh temp directory), while the same file started from the build
+folder starts in about 0.5 s. The delay happens in the Windows process launch, before any GOR code runs, and it also
+affects the older package. Avast was running on the laptop; Defender real-time protection was off. The cause is
+therefore not proven to be the antivirus, only consistent with it.
+
+Consequences: the release performance record (`docs/PERFORMANCE.md`) shows a "process start to first frame" of 26-27 s
+for the unzipped package and about 0.4-0.6 s from the build folder. The 30 s target is met in both cases, but the
+package case only just. If your antivirus scans new executables aggressively, expect a pause on the first launch of
+each new copy; adding the install folder to the antivirus exclusions removes it. The app itself does not block on
+startup (see the regression test `area_mode::tests::a_slow_map_tool_does_not_delay_startup_or_the_start_screen`).

@@ -6,7 +6,7 @@ expect-text "Open Fastiv power line"
 expect-text "Real terrain"
 
 capture 01a-start.png
-click-label "Open the regional atlas"
+click-label "Open Ukraine map"
 wait-text "Back" 30
 capture 01a-atlas.png
 click-label "Back"
