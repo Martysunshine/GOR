@@ -393,6 +393,151 @@ fn viewport_reports_cache_hits_and_downloads() {
     assert!(details.iter().any(|d| d.contains("(downloaded)")) && details.iter().any(|d| d.contains("(cache)")), "{details:?}");
 }
 
+// ---- map layers --------------------------------------------------------------------------------------------------------
+
+/// `world()` plus map-layer features: land cover (one military-tagged), a lake with an island (a multipolygon of
+/// untagged member ways), other highways, railways (one in a tunnel) and trees (one beside the barracks).
+fn layer_world() -> World {
+    let mut w = world();
+    let rect = |lon: f64, lat: f64, d: f64| vec![(lon, lat), (lon + d, lat), (lon + d, lat + d * 0.7), (lon, lat + d * 0.7), (lon, lat)];
+    w.way(101, &rect(30.205, 50.203, 0.003), &[("landuse", "forest"), ("name", "Test wood")]);
+    w.way(102, &rect(30.225, 50.203, 0.002), &[("landuse", "forest"), ("military", "training_area")]);
+    let outer = w.raw_way(111, &rect(30.212, 50.222, 0.006), &[]);
+    let inner = w.raw_way(112, &rect(30.214, 50.2228, 0.001), &[]);
+    w.pbf.relation(110, &[(1, 111, "outer"), (1, 112, "inner")], &[("type", "multipolygon"), ("natural", "water"), ("name", "Test lake")]);
+    w.els.push(json!({"type": "relation", "id": 110, "tags": {"type": "multipolygon", "natural": "water", "name": "Test lake"},
+        "members": [{"type": "way", "ref": 111, "role": "outer", "geometry": outer["geometry"]}, {"type": "way", "ref": 112, "role": "inner", "geometry": inner["geometry"]}]}));
+    w.way(201, &[(30.201, 50.208), (30.209, 50.208)], &[("highway", "footway"), ("width", "3"), ("operator", "Y")]);
+    w.way(202, &[(30.201, 50.209), (30.209, 50.2091)], &[("highway", "service"), ("lanes", "2")]);
+    w.way(301, &[(30.235, 50.199), (30.235, 50.231)], &[("railway", "rail")]);
+    w.way(302, &[(30.202, 50.227), (30.208, 50.227)], &[("railway", "tram")]);
+    w.way(303, &[(30.202, 50.228), (30.208, 50.228)], &[("railway", "subway"), ("tunnel", "yes")]);
+    w.node(401, 50.2125, 30.2125, &[("natural", "tree")]);
+    w.node(402, 50.2201, 30.2301, &[("natural", "tree")]); // beside the barracks
+    w
+}
+
+/// A gently sloping 1-degree GLO-30-like tile N50E030 (10" posts, PixelIsPoint) for builds through the extract.
+fn flat_tile() -> Vec<u8> {
+    use tiff::encoder::{TiffEncoder, colortype};
+    use tiff::tags::Tag;
+    let (w, h) = (240u32, 360u32);
+    let data: Vec<f32> = (0..w * h).map(|k| 150.0 + (k % w) as f32 * 0.05).collect();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut enc = TiffEncoder::new(&mut buf).unwrap();
+        let mut img = enc.new_image::<colortype::Gray32Float>(w, h).unwrap();
+        img.encoder().write_tag(Tag::ModelPixelScaleTag, &[1.0 / f64::from(w), 1.0 / f64::from(h), 0.0][..]).unwrap();
+        img.encoder().write_tag(Tag::ModelTiepointTag, &[0.0, 0.0, 0.0, 30.0, 51.0, 0.0][..]).unwrap();
+        img.encoder().write_tag(Tag::GeoKeyDirectoryTag, &[1u16, 1, 0, 1, 1025, 0, 1, 2][..]).unwrap();
+        img.write_data(&data).unwrap();
+    }
+    buf.into_inner()
+}
+
+#[test]
+fn map_layer_classes_come_from_the_extract_with_the_overpass_selection_and_build_a_pack() {
+    let w = layer_world();
+    let d = tempfile::tempdir().unwrap();
+    let ex = index(&w.pbf.build(), d.path());
+    assert_eq!(ex.manifest.version, 2);
+    let b = BBox { south: 50.20, west: 30.20, north: 50.23, east: 30.24 };
+    // Each layer class selects exactly what its Overpass query selects (the same rules over the same features).
+    for class in osm::LAYER_CLASSES {
+        let got: Vec<(String, i64)> = ex.class_doc(class, b).unwrap()["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["type"].as_str().unwrap().to_string(), e["id"].as_i64().unwrap()))
+            .collect();
+        let mut want: Vec<(String, i64)> = w
+            .els
+            .iter()
+            .filter(|e| {
+                let tags: std::collections::BTreeMap<String, String> = e["tags"]
+                    .as_object()
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect())
+                    .unwrap_or_default();
+                osm::in_layer_class(class, e["type"].as_str().unwrap(), &tags)
+            })
+            .map(|e| (e["type"].as_str().unwrap().to_string(), e["id"].as_i64().unwrap()))
+            .collect();
+        want.sort_by_key(|(t, id)| (t != "node", t == "relation", *id));
+        assert_eq!(got, want, "{class}");
+        assert!(!got.is_empty(), "{class}");
+    }
+    let lc = ex.class_doc("landcover", b).unwrap();
+    let lake = lc["elements"].as_array().unwrap().iter().find(|e| e["id"] == 110).unwrap();
+    assert_eq!(lake["members"].as_array().unwrap().len(), 2, "untagged member ways come with their geometry");
+    let streets = ex.class_doc("streets", b).unwrap();
+    let fw = streets["elements"].as_array().unwrap().iter().find(|e| e["id"] == 201).unwrap();
+    assert_eq!(fw["tags"], json!({"highway": "footway", "width": "3"}), "width kept, operator dropped");
+    assert!(streets["elements"].as_array().unwrap().iter().any(|e| e["id"] == 11), "the track (a viewport road) is found in the road file");
+
+    // A whole pack built from the extract alone (the DEM from a scripted fetcher): layers.json has the lake with its
+    // island, the network and the tree; the military forest, the subway tunnel and the tree by the barracks are not there.
+    let f = FakeFetcher::default();
+    f.on("copernicus-dem-30m", vec![gor_area::net::testing::ok_bytes(flat_tile())]);
+    let (clock, cancel, rep) = (FakeClock::default(), Cancel::default(), VecReporter::default());
+    let net = Net::new(&f, &clock, &cancel, &rep, net_cfg(), false).with_extract(Some(&ex), ExtractMode::Only);
+    let out_dir = d.path().join("packs").join("from-extract");
+    let opts = gor_area::build::BuildOptions {
+        id: "from-extract".into(),
+        title: "From the extract".into(),
+        bbox: BBOX,
+        origin: None,
+        out: out_dir.clone(),
+        cache_dir: d.path().join("cache"),
+        offline: false,
+        max_buildings: None,
+        layers: true,
+        ground_correction: true,
+        replace: false,
+        retrieved: Some("2026-11-28".into()),
+        imagery: None,
+    };
+    let out = gor_area::build::build(&opts, &net).unwrap();
+    assert_eq!(f.calls_to("interpreter"), 0, "no Overpass request");
+    assert_eq!(out.summary["osm_source"], "extract");
+    let world = gor_exercise::ExercisePack::open(&out_dir).unwrap().load_world().unwrap();
+    let l = &world.layers;
+    use gor_core::layers::{AreaClass, LineClass};
+    let areas: Vec<(&str, AreaClass, usize)> = l.areas.iter().map(|a| (a.id.as_str(), a.class, a.holes.len())).collect();
+    assert_eq!(areas, vec![("r110", AreaClass::Water, 1), ("w101", AreaClass::Forest, 0), ("w50", AreaClass::Water, 0)]);
+    let class_of = |id: &str| l.lines.iter().find(|x| x.id == id).map(|x| x.class);
+    assert_eq!(class_of("w10"), Some(LineClass::Primary));
+    assert_eq!(class_of("w11"), Some(LineClass::Track));
+    assert_eq!(class_of("w20"), Some(LineClass::PowerLine));
+    assert_eq!(class_of("w51"), Some(LineClass::River));
+    assert_eq!(class_of("w201"), Some(LineClass::Path));
+    assert_eq!(l.lines.iter().find(|x| x.id == "w201").unwrap().width_mm, 3_000);
+    assert_eq!(class_of("w202"), Some(LineClass::Service));
+    assert_eq!(class_of("w301"), Some(LineClass::Railway));
+    assert_eq!(class_of("w302"), Some(LineClass::Tram));
+    assert_eq!(class_of("w303"), None, "a subway in a tunnel is not drawn");
+    assert_eq!(l.trees.len(), 1);
+    assert_eq!(out.summary["excluded"]["osm_ids_by_class"]["layer_areas"], json!([102]));
+    assert_eq!(out.summary["excluded"]["osm_ids_by_class"]["trees"], json!([402]));
+}
+
+#[test]
+fn a_version_one_index_still_serves_the_pack_classes_but_not_the_layers() {
+    let w = layer_world();
+    let d = tempfile::tempdir().unwrap();
+    index(&w.pbf.build(), d.path());
+    let mp = d.path().join("extract").join("manifest.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&mp).unwrap()).unwrap();
+    v["version"] = json!(1);
+    std::fs::write(&mp, v.to_string()).unwrap();
+    let ex = ExtractIndex::open(d.path()).unwrap();
+    assert_eq!(ex.manifest.version, 1);
+    let b = BBox { south: 50.20, west: 30.20, north: 50.23, east: 30.24 };
+    assert_eq!(ex.class_doc("towers", b).unwrap()["elements"].as_array().unwrap().len(), 1);
+    let e = ex.class_doc("landcover", b).unwrap_err();
+    assert!(e.message.contains("before map layers") && e.message.contains("'landcover'"), "{e}");
+    assert!(e.remedy.contains("extract index") && e.remedy.contains("--no-layers"), "{e}");
+}
+
 // ---- download ------------------------------------------------------------------------------------------------------------
 
 fn dl_opts(dir: &Path, chunk: u64) -> DownloadOptions {

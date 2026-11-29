@@ -2,7 +2,7 @@
 //! Overpass queries in `osm::CLASSES` and `viewport::VIEWPORT_CLASS`), tile addressing and geometry helpers.
 
 use crate::extract::pbf::PbfError;
-use crate::osm::ROAD_CLASSES;
+use crate::osm::{ROAD_CLASSES, in_layer_class, is_layer_class};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tile size in 1e-7 degree (0.05 degree), the same grid as the viewport cache.
@@ -16,7 +16,9 @@ pub const T_REL: u8 = 2;
 pub const F_BUILDINGS: u8 = 0;
 pub const F_ROADS: u8 = 1;
 pub const F_OTHER: u8 = 2;
-pub const FILE_LETTER: [char; 3] = ['b', 'r', 'o'];
+/// Map-layer elements not already in another file: land cover, other highways, rail, trees (index version 2).
+pub const F_LAYERS: u8 = 3;
+pub const FILE_LETTER: [char; 4] = ['b', 'r', 'o', 'l'];
 
 pub const VIEWPORT_ROADS: [&str; 10] =
     ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "track"];
@@ -24,9 +26,9 @@ pub const PLACES: [&str; 5] = ["city", "town", "village", "hamlet", "suburb"];
 pub const MILITARY_BUILDINGS: [&str; 3] = ["bunker", "military", "barracks"];
 
 /// Only these tag keys are kept; nothing else is used by the pack builder or the viewport (no operator, no addresses).
-const KEEP_KEYS: [&str; 17] = [
+const KEEP_KEYS: [&str; 24] = [
     "building", "building:levels", "height", "roof:height", "roof:levels", "name", "name:en", "ref", "power", "highway", "military",
-    "landuse", "natural", "waterway", "place", "type", "voltage",
+    "landuse", "natural", "waterway", "place", "type", "voltage", "leisure", "water", "railway", "width", "lanes", "tunnel", "layer",
 ];
 
 pub type Tags = BTreeMap<String, String>;
@@ -229,8 +231,31 @@ fn is_multipolygon(t: &Tags) -> bool {
     tv(t, "type") == Some("multipolygon")
 }
 
+fn kind_name(kind: u8) -> &'static str {
+    match kind {
+        T_NODE => "node",
+        T_WAY => "way",
+        _ => "relation",
+    }
+}
+
+/// Whether an element belongs to any map-layer class.
+pub fn is_layer_element(kind: u8, t: &Tags) -> bool {
+    crate::osm::LAYER_CLASSES.iter().any(|c| in_layer_class(c, kind_name(kind), t))
+}
+
 /// The tile files an element is stored in (empty: not kept). `rel_ok`: relations are judged by their own tags.
 pub fn files_of(kind: u8, t: &Tags) -> Vec<u8> {
+    let mut f = files_of_base(kind, t);
+    // Map-layer elements go to their own file unless a road or other file already holds them (the layer classes
+    // read those files too).
+    if !f.contains(&F_ROADS) && !f.contains(&F_OTHER) && is_layer_element(kind, t) {
+        f.push(F_LAYERS);
+    }
+    f
+}
+
+fn files_of_base(kind: u8, t: &Tags) -> Vec<u8> {
     let mut f = Vec::new();
     match kind {
         T_NODE => {
@@ -281,6 +306,7 @@ pub fn in_class(class: &str, r: &Rec) -> bool {
         "roads" => r.kind == T_WAY && tv(t, "highway").is_some_and(|h| ROAD_CLASSES.contains(&h)),
         "places" => r.kind == T_NODE && tv(t, "place").is_some_and(|p| PLACES.contains(&p)),
         "military" => is_military(t),
+        c if is_layer_class(c) => in_layer_class(c, kind_name(r.kind), t),
         "viewport" => {
             (r.kind == T_WAY && (tv(t, "highway").is_some_and(|h| VIEWPORT_ROADS.contains(&h)) || t.contains_key("building")))
                 || (r.kind == T_REL && t.contains_key("building") && is_multipolygon(t))
@@ -303,6 +329,9 @@ pub fn files_for_class(class: &str) -> &'static [u8] {
         "roads" => &[F_ROADS],
         "military" => &[F_OTHER, F_BUILDINGS],
         "viewport" => &[F_BUILDINGS, F_ROADS, F_OTHER],
+        "landcover" | "rail_water" => &[F_OTHER, F_LAYERS],
+        "streets" => &[F_ROADS, F_LAYERS],
+        "trees" => &[F_LAYERS],
         _ => &[F_OTHER],
     }
 }
@@ -495,6 +524,17 @@ mod tests {
         assert_eq!(files_of(T_REL, &mp), vec![F_BUILDINGS]);
         assert!(files_of(T_REL, &tags(&[("building", "yes")])).is_empty(), "only multipolygon relations");
         assert!(files_of(T_NODE, &tags(&[("amenity", "cafe")])).is_empty());
+        // Map layers: own file unless a road or other file already holds the element.
+        assert_eq!(files_of(T_WAY, &tags(&[("landuse", "forest")])), vec![F_LAYERS]);
+        assert_eq!(files_of(T_REL, &tags(&[("leisure", "park"), ("type", "multipolygon")])), vec![F_LAYERS]);
+        assert_eq!(files_of(T_WAY, &tags(&[("natural", "water")])), vec![F_OTHER], "water is already in the other file");
+        assert_eq!(files_of(T_WAY, &tags(&[("highway", "service")])), vec![F_ROADS]);
+        assert_eq!(files_of(T_WAY, &tags(&[("highway", "footway")])), vec![F_LAYERS]);
+        assert_eq!(files_of(T_WAY, &tags(&[("railway", "tram")])), vec![F_LAYERS]);
+        assert_eq!(files_of(T_NODE, &tags(&[("natural", "tree")])), vec![F_LAYERS]);
+        let fw = Rec { kind: T_WAY, id: 3, tags: tags(&[("highway", "footway")]), nodes: vec![], pts: vec![], members: vec![] };
+        assert!(in_class("streets", &fw) && !in_class("roads", &fw) && !in_class("viewport", &fw));
+        assert!(files_for_class("streets").contains(&F_ROADS) && files_for_class("landcover").contains(&F_OTHER));
     }
 
     #[test]

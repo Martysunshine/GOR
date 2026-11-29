@@ -33,6 +33,10 @@ pub struct RenderJob {
     /// The scene around the camera. The client sends it to the worker only when its revision
     /// differs from the one the worker already has.
     pub scene: Arc<SceneNeighbourhood>,
+    /// The map layers and the photograph window around the scene and the ground look (all empty
+    /// for packs without them), sent with it: the worker paints the terrain texture and places
+    /// trees from them once per scene revision.
+    pub extras: Arc<scene_build::SceneExtras>,
     /// Canonical JSON of the one snapshot both views show.
     pub snapshot_json: String,
     pub camera: OrbitCamera,
@@ -157,6 +161,8 @@ pub struct ThreeD {
     /// A decoded picture the GUI has not uploaded yet.
     new_image: Option<ColorImage>,
     scene: Option<Arc<SceneNeighbourhood>>,
+    /// The map layers and photograph cut for `scene`, with the ground look it was cut with.
+    scene_extras: Arc<scene_build::SceneExtras>,
     scene_centre: Option<PointMm>,
     /// The `world_epoch` the scene was cut for.
     world_epoch: u64,
@@ -182,6 +188,7 @@ impl ThreeD {
             details: None,
             new_image: None,
             scene: None,
+            scene_extras: Arc::default(),
             scene_centre: None,
             world_epoch: 0,
             next_revision: 1,
@@ -404,17 +411,27 @@ impl ThreeD {
     fn send_if_changed(&mut self, inp: &FrameInputs<'_>, size: [u32; 2]) {
         let lookat = inp.view.orbit.lookat_m;
         let centre = scene_build::snap_centre((lookat[0] * 1000.0).round() as i64, (lookat[1] * 1000.0).round() as i64);
-        if self.scene.is_none() || self.scene_centre != Some(centre) {
+        let has_imagery = inp.world.imagery.is_some();
+        self.panel.ground = gor_ui::view3d_panel::GroundChoice { has_map: !inp.world.layers.is_empty(), has_imagery };
+        let g = inp.view.ground3d;
+        let ground = has_imagery.then_some(scene_build::GroundLook { satellite: g.satellite, roads_over_photo: g.roads_over_photo });
+        if self.scene.is_none() || self.scene_centre != Some(centre) || self.scene_extras.ground != ground {
             let revision = self.next_revision;
             self.next_revision += 1;
             let vehicles = scene_build::vehicles_of(inp.snapshot);
-            self.scene = Some(Arc::new(scene_build::neighbourhood_for(
+            let scene = scene_build::neighbourhood_for(
                 inp.world,
                 centre,
                 scene_build::SCENE_HALF_SIZE_MM,
                 revision,
                 &vehicles,
-            )));
+            );
+            self.scene_extras = Arc::new(scene_build::SceneExtras {
+                layers: scene_build::layers_for(inp.world, &scene),
+                imagery: scene_build::imagery_for(inp.world, &scene),
+                ground,
+            });
+            self.scene = Some(Arc::new(scene));
             self.scene_centre = Some(centre);
             self.stats.scenes_built += 1;
         }
@@ -434,7 +451,15 @@ impl ThreeD {
         let Ok(snapshot_json) = to_canonical_string(inp.snapshot) else { return };
         self.serial += 1;
         self.stats.render_jobs += 1;
-        let job = RenderJob { serial: self.serial, scene, snapshot_json, camera: inp.view.orbit, size_px: size, selection };
+        let job = RenderJob {
+            serial: self.serial,
+            scene,
+            extras: self.scene_extras.clone(),
+            snapshot_json,
+            camera: inp.view.orbit,
+            size_px: size,
+            selection,
+        };
         if let Some(client) = &mut self.client {
             client.render(job);
         }
@@ -608,6 +633,54 @@ mod tests {
         assert_eq!(frame.snapshot_digest, f.engine.snapshot().digest());
         assert!(matches!(t.panel.status, View3dStatus::Ready));
         assert!(t.take_new_image().is_some());
+    }
+
+    #[test]
+    fn the_ground_switch_recuts_the_scene_only_for_a_pack_with_imagery() {
+        use gor_core::imagery::{Imagery, ImageryMeta};
+        let f = fixture();
+        let log = Arc::new(Mutex::new(FakeLog::default()));
+        let mut t = driver(&log);
+        let mut v = view(ViewMode::ThreeD, 400.0);
+        let now = Instant::now();
+        // Ridge Road: no layers, no photograph; the switch changes nothing and the panel offers none.
+        step(&mut t, &f, &v, now);
+        assert_eq!(t.panel.ground, gor_ui::view3d_panel::GroundChoice::default());
+        v.ground3d.satellite = false;
+        step(&mut t, &f, &v, now);
+        assert_eq!(t.stats.scenes_built, 1);
+        assert!(log.lock().unwrap().jobs.iter().all(|j| j.extras.imagery.is_none() && j.extras.ground.is_none()));
+
+        // The same world with a photograph: the switch is offered and each change is a new scene.
+        let mut world = (*f.world).clone();
+        let b = world.terrain.bounds().unwrap();
+        world.imagery = Some(Arc::new(Imagery {
+            bounds: b,
+            width_px: 4,
+            height_px: 4,
+            rgb: vec![90; 48],
+            meta: ImageryMeta { source: "test".into(), scene_id: "s".into(), acquired: "2025-08-17".into(), cloud_cover_pct: 0, gsd_mm: 10_000 },
+        }));
+        let g = Fixture { world: Arc::new(world), engine: demo::stage1_engine(f.world.clone()).unwrap() };
+        let built = t.stats.scenes_built;
+        let step_g = |t: &mut ThreeD, v: &ViewState| {
+            t.update(&FrameInputs { world: &g.world, snapshot: g.engine.snapshot(), view: v, pixels_per_point: 1.0, now, world_epoch: 1 })
+        };
+        step_g(&mut t, &v);
+        assert!(t.panel.ground.has_imagery);
+        assert_eq!(t.stats.scenes_built, built + 1, "another world");
+        let last = |log: &Arc<Mutex<FakeLog>>| log.lock().unwrap().jobs.last().unwrap().extras.clone();
+        assert_eq!(last(&log).ground.map(|g| g.satellite), Some(false));
+        assert!(last(&log).imagery.is_some());
+        v.ground3d.satellite = true;
+        step_g(&mut t, &v);
+        assert_eq!(t.stats.scenes_built, built + 2, "Satellite is a new scene");
+        assert_eq!(last(&log).ground.map(|g| g.satellite), Some(true));
+        step_g(&mut t, &v);
+        assert_eq!(t.stats.scenes_built, built + 2, "and only once");
+        v.ground3d.roads_over_photo = false;
+        step_g(&mut t, &v);
+        assert_eq!(t.stats.scenes_built, built + 3);
     }
 
     #[test]

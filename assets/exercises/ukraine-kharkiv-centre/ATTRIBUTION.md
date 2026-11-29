@@ -39,27 +39,59 @@ mark owned by the European Union; WorldDEM is a trade mark owned by Airbus Defen
 
 How the terrain was made: for each lattice sample (30 m spacing) the position in the local frame
 was converted to longitude/latitude and the DEM was sampled bilinearly, then rounded to 0.1 m.
+Bare-earth correction: before rounding, samples under or within 30 m of building footprints and under forest,
+park and orchard areas were replaced by ground interpolated from the surrounding open ground (a harmonic fill, never
+above the surface model), so the stored terrain is approximately bare earth there.
+Building heights that are not mapped in OpenStreetMap were estimated from the same surface model
+where the estimate is confident (the surface inside the footprint against the ground around it).
 
 ## 2. Infrastructure: OpenStreetMap
 
 © OpenStreetMap contributors (ODbL 1.0). Data from <https://www.openstreetmap.org/copyright>, extracted on 2026-11-28
-through the Overpass API (OSM data as of 2026-11-29T00:46:18Z), licensed under the Open Database Licence (ODbL) 1.0,
+from a Geofabrik regional extract of OpenStreetMap (Extract: Geofabrik GmbH, 2026-11-27; OSM data as of 2026-11-27T21:21:21Z), licensed under the Open Database Licence (ODbL) 1.0,
 <https://opendatacommons.org/licenses/odbl/1-0/>.
 
 Used: `power=tower`, `power=pole`, `power=line`, `power=substation`, `building=*` footprints (ways and
 `type=multipolygon` relations), `highway=trunk|primary|secondary|tertiary|unclassified|residential`, and
 `place=*` names.
+For the map layers (`layers.json`, display only): `landuse=forest|farmland|meadow|grass|orchard|vineyard|allotments|residential|industrial|commercial|retail|cemetery|railway|recreation_ground|reservoir|basin`,
+`natural=wood|scrub|grassland|heath|wetland|water|sand|beach|tree`, `leisure=park|garden|pitch|golf_course`, `water=*`
+and `waterway=riverbank` areas (ways and multipolygon relations), all `highway=*` roads and paths,
+`railway=rail|light_rail|narrow_gauge|tram|subway`, `waterway=river|stream|canal` and `power=line|minor_line`.
 Changes made: buildings are reduced to their minimum rotated rectangle with a height from the
-`height` or `building:levels` tag (default 6 m); substations become fixed-size depot boxes at their
-mapped position; poles are thinned to one per 100 m; features are
-clipped to the exercise area; operator tags are not copied. Features tagged `military=*`,
+`height` or `building:levels` tag, else estimated from the Copernicus surface model where that is
+confident, else a class default (6 m; 3 m for garages, sheds and kiosks); substations become fixed-size
+depot boxes at their mapped position; poles are thinned to one per 100 m; features are
+clipped to the exercise area; operator tags are not copied. Map-layer features are projected to the local frame, clipped to the exercise area, simplified (about 0.5 m; 1.5 m for paths and tracks) and rounded to whole millimetres; lines in tunnels or culverts are left out; line widths come from the `width` or `lanes` tag or a per-class default. Features tagged `military=*`,
 `landuse=military` or `building=bunker|military|barracks` (and anything within 150 m of them) are excluded.
 
 The ODbL share-alike and attribution terms apply to the OpenStreetMap-derived content of
-`world.json`. Whether the pack as a whole is a "Produced Work" or a "Derivative Database" has not
+`world.json` and `layers.json`. Whether the pack as a whole is a "Produced Work" or a "Derivative Database" has not
 been assessed by the tool's author; the owner should confirm before publishing the pack.
 
 ## 3. Coordinate frame
 
 Local transverse Mercator: `+proj=tmerc +lat_0=49.9665507 +lon_0=36.1884799 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs`; origin at lon 36.1884799, lat 49.9665507
 is local (0, 0); x east, y north, metres.
+
+## 4. Satellite imagery: Copernicus Sentinel-2
+
+Contains modified Copernicus Sentinel data 2026.
+
+- Scene: `S2B_36UYA_20260823_0_L2A`, acquired 2026-08-23 (2026-08-23T08:46:12.714000Z, UTC); scene cloud cover 0.00 % as reported
+  by the provider.
+- Product: Copernicus Sentinel-2 Level-2A true-colour image (`TCI`: bands 4, 3 and 2 at 10 m).
+- Source: <https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/TCI.tif>,
+  a Cloud Optimized GeoTIFF of the AWS Open Data registry "Sentinel-2 Cloud-Optimized GeoTIFFs"
+  (<https://registry.opendata.aws/sentinel-2-l2a-cogs/>), found through the Element 84 Earth Search STAC API
+  (<https://earth-search.aws.element84.com/v1>, collection `sentinel-2-l2a`); read on 2026-11-29.
+- Licence: Copernicus Sentinel data are free, full and open (Legal Notice on the use of Copernicus Sentinel
+  Data and Service Information); modified data carry the notice "Contains modified Copernicus Sentinel data [year]" given above. Nothing
+  here is endorsed by the European Union, ESA or the data distributors.
+
+How the image was made (`imagery.png`, `imagery.json`; display only, not part of the simulation): only the
+header and the tiles under the field were read, by HTTP range requests; every pixel of the output grid (the terrain
+rectangle at 10 m, 768 x 960 pixels, north row first) was mapped from the local frame to longitude/latitude and on
+to the scene's UTM zone (EPSG:32636), and its colour was interpolated bilinearly from the four nearest scene
+pixels. Colours are the provider's true-colour rendering, not edited. The photograph is shown as captured on that
+date: buildings, roads and vegetation in it may differ from today and from the OpenStreetMap content of the pack.

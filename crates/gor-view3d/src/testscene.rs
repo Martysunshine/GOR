@@ -8,6 +8,7 @@
 use gor_core::entity::{Entity, EntityKind, EntityStatus, Shape};
 use gor_core::geom::{PointMm, PosMm};
 use gor_core::ids::{EntityId, ExerciseId, ProfileId, VehicleId};
+use gor_core::layers::{AreaClass, LayerArea, LayerLine, LineClass, MapLayers};
 use gor_core::scene3d::{SceneNeighbourhood, VehicleBody};
 use gor_core::snapshot::{MotionKind, VehicleMode, VehicleState, WorldSnapshot};
 use gor_core::terrain::{HeightPatch, SampleIx};
@@ -330,6 +331,87 @@ pub fn snapshot_with(tick: u64, vehicles: &[(&str, PosMm)]) -> WorldSnapshot {
     }
 }
 
+/// Made-up map layers for the demo patch (not a real place), asymmetric on purpose so that a
+/// picture shows which way the painted texture lies: a wood with a clearing in the south-west, a
+/// lake on the north-east hill, a park in the south-east, a main road east-west at y = 300 m, a
+/// railway north-south at x = 470 m, a river from the north-west corner, a power line and three
+/// mapped trees by the road.
+pub fn demo_layers() -> MapLayers {
+    let rect = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        vec![PointMm::from_m(x0, y0), PointMm::from_m(x1, y0), PointMm::from_m(x1, y1), PointMm::from_m(x0, y1)]
+    };
+    let area = |id: &str, class, outer, holes| LayerArea { id: id.to_owned(), class, name: String::new(), outer, holes };
+    let line = |id: &str, class, pts: &[(i64, i64)], width_mm| LayerLine {
+        id: id.to_owned(),
+        class,
+        name: String::new(),
+        points: pts.iter().map(|&(x, y)| PointMm::from_m(x, y)).collect(),
+        width_mm,
+    };
+    MapLayers {
+        areas: vec![
+            area("demo-wood", AreaClass::Forest, rect(20, 20, 230, 260), vec![rect(90, 90, 140, 140)]),
+            area("demo-lake", AreaClass::Water, rect(340, 360, 450, 450), vec![]),
+            area("demo-park", AreaClass::Park, rect(300, 40, 440, 200), vec![]),
+            area("demo-houses", AreaClass::Residential, rect(20, 320, 300, 500), vec![]),
+            area("demo-fields", AreaClass::Farmland, rect(300, 210, 512, 290), vec![]),
+        ],
+        lines: vec![
+            line("demo-road", LineClass::Primary, &[(0, 300), (512, 300)], 14_000),
+            line("demo-street", LineClass::Residential, &[(150, 300), (150, 512)], 8_000),
+            line("demo-rail", LineClass::Railway, &[(470, 0), (470, 512)], 5_000),
+            line("demo-river", LineClass::River, &[(0, 470), (120, 430), (250, 340)], 18_000),
+            line("demo-power", LineClass::PowerLine, &[(0, 10), (512, 10)], 1_000),
+        ],
+        trees: vec![PointMm::from_m(200, 310), PointMm::from_m(230, 310), PointMm::from_m(260, 310)],
+    }
+}
+
+/// The `LoadScene` text of the demo neighbourhood with [`demo_layers`] (a `layers` member next to
+/// the neighbourhood's own, as the app sends a real-terrain pack's scene).
+pub fn demo_scene_json_with_layers(revision: u64) -> String {
+    let mut text = serde_json::to_string(&demo_neighbourhood(revision)).expect("serialisable");
+    text.pop();
+    text.push_str(",\"layers\":");
+    text.push_str(&serde_json::to_string(&demo_layers()).expect("serialisable"));
+    text.push('}');
+    text
+}
+
+/// The `LoadScene` text of the demo neighbourhood with [`demo_layers`] and a made-up 8 m
+/// "photograph" (not a real image): red in the west half, blue in the east half and a green band
+/// along the north edge, so a picture shows whether it lies north up. `satellite` picks the ground.
+pub fn demo_scene_json_with_photo(revision: u64, satellite: bool) -> String {
+    let (w, h) = (64u32, 64u32);
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for row in 0..h {
+        for col in 0..w {
+            rgb.extend_from_slice(&if row < 8 {
+                [60, 170, 60]
+            } else if col < 32 {
+                [190, 70, 60]
+            } else {
+                [60, 80, 190]
+            });
+        }
+    }
+    let photo = gor_physics::SceneImagery {
+        bounds: gor_core::geom::RectMm { min: PointMm::new(0, 0), max: PointMm::from_m(512, 512) },
+        width_px: w,
+        height_px: h,
+        rgb,
+    };
+    let ground = gor_physics::GroundLook { satellite, roads_over_photo: true };
+    let mut text = demo_scene_json_with_layers(revision);
+    text.pop();
+    text.push_str(",\"imagery\":");
+    text.push_str(&serde_json::to_string(&photo).expect("serialisable"));
+    text.push_str(",\"ground\":");
+    text.push_str(&serde_json::to_string(&ground).expect("serialisable"));
+    text.push('}');
+    text
+}
+
 /// The demo snapshot: the drone at [`DRONE_POS`].
 pub fn demo_snapshot(tick: u64) -> WorldSnapshot {
     snapshot_with(tick, &[(DRONE_ID, DRONE_POS)])
@@ -349,6 +431,16 @@ mod tests {
         assert!(DRONE_POS.z_mm > ground_mm + 20_000, "{ground_mm}");
         // Hill north-east, valley south-west.
         assert!(ground_m(384.0, 384.0) > ground_m(128.0, 128.0) + 20.0);
+    }
+
+    #[test]
+    fn the_demo_layers_ride_along_with_the_demo_scene() {
+        let (n, extras) = gor_physics::scene_input_from_json(&demo_scene_json_with_layers(4)).unwrap();
+        assert_eq!(n, demo_neighbourhood(4));
+        let layers = extras.layers;
+        assert_eq!(layers, demo_layers());
+        let bounds = gor_core::geom::RectMm { min: PointMm::new(0, 0), max: PointMm::from_m(512, 512) };
+        layers.validate(bounds).unwrap();
     }
 
     #[test]

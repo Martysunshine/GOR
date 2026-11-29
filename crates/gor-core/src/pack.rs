@@ -301,6 +301,20 @@ pub fn chunk_asset_path(c: crate::terrain::ChunkIx) -> String {
 /// File name of the world content inside an exercise pack.
 pub const WORLD_ASSET_PATH: &str = "world.json";
 
+/// File name of the optional map layers of an exercise pack
+/// ([`crate::layers::MapLayers`], canonical JSON). Packs without it have no
+/// layers.
+pub const LAYERS_ASSET_PATH: &str = "layers.json";
+
+/// File name of the optional satellite image of an exercise pack: an 8-bit RGB
+/// PNG, north row first ([`crate::imagery::Imagery`]). It comes with
+/// [`IMAGERY_JSON_ASSET_PATH`]; a pack lists both or neither.
+pub const IMAGERY_PNG_ASSET_PATH: &str = "imagery.png";
+
+/// File name of the description of the satellite image (bounds, size and
+/// provenance: [`crate::imagery::ImageryInfo`], canonical JSON).
+pub const IMAGERY_JSON_ASSET_PATH: &str = "imagery.json";
+
 #[cfg(test)]
 mod tests {
     use super::*;

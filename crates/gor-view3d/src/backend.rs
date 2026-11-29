@@ -116,9 +116,13 @@ impl Renderer {
                 .map_or(0, |v| v.max(0) as u32),
             max_samples: sys::gl_integer(sys::GL_MAX_SAMPLES).map_or(0, |v| v.max(0) as u32),
         };
+        // Groups 0 to 2 are drawn by default; group 3 holds the trees of a real-terrain pack's map
+        // layers (visual only, skipped by every ray query) and is drawn too.
+        let mut option = MjvOption::default();
+        option.geomgroup[usize::from(gor_physics::TREE_GROUP)] = 1;
         Ok(Self {
             gl_scene: None,
-            option: MjvOption::default(),
+            option,
             rgb: Vec::new(),
             size: (0, 0),
             off: (0, 0),

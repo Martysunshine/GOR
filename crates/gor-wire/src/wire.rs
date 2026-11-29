@@ -44,8 +44,10 @@ pub const RENDER_FLAG_ALLOW_BOTTOM_UP: u32 = 1 << 1;
 pub enum Request {
     /// First message of a session. `wire_version` is the host's [`crate::WIRE_VERSION`].
     Hello { wire_version: u32 },
-    /// A serialized `gor_core::scene3d::SceneNeighbourhood`. The worker rebuilds the MuJoCo scene
-    /// only when the neighbourhood's `revision` differs from the one it has loaded.
+    /// A serialized `gor_core::scene3d::SceneNeighbourhood`, optionally with a `layers` member
+    /// (`gor_core::layers::MapLayers` around the neighbourhood; see `PROTOCOL.md`). The worker
+    /// rebuilds the MuJoCo scene only when the neighbourhood's `revision` differs from the one it
+    /// has loaded, so the layers (texture and trees) are built once per neighbourhood.
     LoadScene { scene_json: String },
     /// Render one frame. `width` x `height` are **pixels**. `camera` is in exercise-wide metres.
     /// `snapshot_json` is a serialized `gor_core::snapshot::WorldSnapshot`; the worker poses the
@@ -916,6 +918,15 @@ mod tests {
         roundtrip_request(Request::LoadScene {
             scene_json: String::new(),
         });
+        // A real-terrain neighbourhood with its map layers is several megabytes of JSON, sent once
+        // per neighbourhood; it is one ordinary message.
+        let tree = "{\"x_mm\":123456789,\"y_mm\":-98765432},";
+        let big = format!(
+            "{{\"revision\":9,\"layers\":{{\"trees\":[{}{{\"x_mm\":0,\"y_mm\":0}}]}}}}",
+            tree.repeat(150_000)
+        );
+        assert!(big.len() > 5_000_000);
+        roundtrip_request(Request::LoadScene { scene_json: big });
         roundtrip_request(Request::Render {
             width: 1280,
             height: 800,

@@ -1,0 +1,70 @@
+# Validation 7: the map layers of a real-terrain field (Kharkiv city centre): land cover, water, the
+# road and rail network and power lines in the 2D map (toggles and legend in the layer panel), and
+# the terrain texture painted from them plus the trees in the 3D view. The vehicles' MuJoCo
+# read-back must still match the snapshot exactly.
+#
+# With imagery.png/imagery.json in the pack the layer panel also has "Satellite" (with the Copernicus
+# credit) and the 3D panel a Satellite / Map switch; without them the 3D panel says "Ground: map (this
+# pack has no satellite imagery)" and the layer panel "No satellite imagery in this pack.".
+#
+# Needs a Kharkiv pack built with layers.json (gor-area build without --no-layers). Run with
+#   set GOR_ASSETS=<a copy of assets\ whose ukraine-kharkiv-centre has layers.json>
+#   gor.exe --ui-script crates\gor-app\scripts\validate\07_real_field_layers.script --capture-dir out\validate\layers
+wait 0.5
+click-label-contains "Open Kharkiv city centre"
+wait-text "Tick 0 /" 120
+set-view 2d
+expect-text "Land cover"
+expect-text "Roads & rail"
+expect-text "Power lines"
+expect-text "Map legend"
+expect-text "atellite"
+wait 2
+capture 07-2d-fit.png
+
+# --- 2D: the whole field, city blocks, street level ---------------------------------------------
+jump-km 4
+zoom 7
+wait 2
+capture 07-2d-field.png
+zoom 2
+wait 1.5
+capture 07-2d-blocks.png
+zoom 0.5
+wait 1.5
+capture 07-2d-street.png
+click-label "Roads & rail"
+wait 1
+capture 07-2d-street-no-roads.png
+click-label "Roads & rail"
+click-label "Land cover"
+wait 1
+capture 07-2d-street-no-cover.png
+click-label "Land cover"
+zoom 2
+
+# --- 3D: the painted ground and the trees around the drone -------------------------------------
+set-view 3d
+wait-3d 180
+expect-3d ready
+wait 2
+capture 07-3d-default.png
+orbit 450 -35 90
+wait 4
+wait-3d 60
+capture 07-3d-near.png
+orbit 1300 -40 60
+wait 4
+wait-3d 60
+capture 07-3d-wide.png
+orbit 160 -18 200
+wait 4
+wait-3d 60
+capture 07-3d-low.png
+expect-3d match
+set-view split
+wait 4
+wait-3d 60
+capture 07-split.png
+dump-state 07-state.json
+exit

@@ -4,16 +4,21 @@
 //! except [`write_pack`], which only the generator binary calls. Every failure
 //! is a [`PackError`] that names the pack, the asset and the remedy.
 
+use gor_core::geom::RectMm;
 use gor_core::ids::ExerciseId;
+use gor_core::imagery::{Imagery, ImageryInfo};
+use gor_core::layers::MapLayers;
 use gor_core::pack::{
-    EXERCISE_SCHEMA_VERSION, ExerciseManifest, PackError, PackLabel, PackSource, WORLD_ASSET_PATH, chunk_asset_path,
-    is_safe_relative_path, reinstall_remedy, verify_assets,
+    EXERCISE_SCHEMA_VERSION, ExerciseManifest, IMAGERY_JSON_ASSET_PATH, IMAGERY_PNG_ASSET_PATH, LAYERS_ASSET_PATH,
+    PackError, PackLabel, PackSource, WORLD_ASSET_PATH, chunk_asset_path, is_safe_relative_path, reinstall_remedy,
+    verify_assets,
 };
 use gor_core::terrain::{Chunk, Terrain};
 use gor_core::world::{ExerciseKind, ExerciseRef, World, WorldData};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// `pack_type` of an exercise pack's manifest.
 pub const EXERCISE_PACK_TYPE: &str = "exercise";
@@ -217,6 +222,19 @@ impl ExercisePack {
         if !by_path.contains_key(WORLD_ASSET_PATH) {
             return Err(self.invalid(format!("manifest.json: no asset entry for '{WORLD_ASSET_PATH}'")));
         }
+        match (by_path.contains_key(IMAGERY_PNG_ASSET_PATH), by_path.contains_key(IMAGERY_JSON_ASSET_PATH)) {
+            (true, false) => {
+                return Err(self.invalid(format!(
+                    "manifest.json: '{IMAGERY_PNG_ASSET_PATH}' is listed without '{IMAGERY_JSON_ASSET_PATH}' (a pack has both or neither)"
+                )));
+            }
+            (false, true) => {
+                return Err(self.invalid(format!(
+                    "manifest.json: '{IMAGERY_JSON_ASSET_PATH}' is listed without '{IMAGERY_PNG_ASSET_PATH}' (a pack has both or neither)"
+                )));
+            }
+            _ => {}
+        }
         let chunk_bytes = m.chunk_spec.samples_per_chunk() as u64 * 2;
         for ix in &m.chunks {
             let path = chunk_asset_path(*ix);
@@ -252,9 +270,55 @@ impl ExercisePack {
         self.verify_source(&DirSource { root: self.root.clone() })
     }
 
+    /// Whether the manifest lists map layers (`layers.json`).
+    pub fn has_layers(&self) -> bool {
+        self.manifest.assets.iter().any(|a| a.path == LAYERS_ASSET_PATH)
+    }
+
+    /// Whether the manifest lists satellite imagery (`imagery.png` and `imagery.json`; a valid pack has both or
+    /// neither, see [`ExercisePack::verify`]).
+    pub fn has_imagery(&self) -> bool {
+        self.manifest.assets.iter().any(|a| a.path == IMAGERY_PNG_ASSET_PATH)
+            && self.manifest.assets.iter().any(|a| a.path == IMAGERY_JSON_ASSET_PATH)
+    }
+
+    /// Parse and check `imagery.json`, then decode `imagery.png` (8-bit RGB, exactly the size the JSON states).
+    fn parse_imagery(&self, json: &[u8], png_bytes: &[u8], terrain: RectMm) -> Result<Imagery, PackError> {
+        let info: ImageryInfo = serde_json::from_slice(json)
+            .map_err(|e| self.corrupt(IMAGERY_JSON_ASSET_PATH, format!("cannot be parsed: {e}")))?;
+        info.validate(terrain).map_err(|e| self.corrupt(IMAGERY_JSON_ASSET_PATH, e.to_string()))?;
+        let corrupt_png = |detail: String| self.corrupt(IMAGERY_PNG_ASSET_PATH, detail);
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
+            .read_info()
+            .map_err(|e| corrupt_png(format!("is not a readable PNG: {e}")))?;
+        let (w, h, color, depth) = {
+            let i = reader.info();
+            (i.width, i.height, i.color_type, i.bit_depth)
+        };
+        if (w, h) != (info.width_px, info.height_px) {
+            return Err(corrupt_png(format!(
+                "is {w} x {h} pixels but '{IMAGERY_JSON_ASSET_PATH}' says {} x {}",
+                info.width_px, info.height_px
+            )));
+        }
+        if color != png::ColorType::Rgb || depth != png::BitDepth::Eight {
+            return Err(corrupt_png(format!("is {color:?} at {depth:?} bits; an 8-bit RGB image is required")));
+        }
+        let mut rgb = vec![0u8; reader.output_buffer_size()];
+        let frame = reader.next_frame(&mut rgb).map_err(|e| corrupt_png(format!("cannot be decoded: {e}")))?;
+        rgb.truncate(frame.buffer_size());
+        let imagery = Imagery::from_info(info, rgb);
+        imagery.validate(terrain).map_err(|e| corrupt_png(e.to_string()))?;
+        Ok(imagery)
+    }
+
     /// Verify, then build the baseline [`World`]: revision `None`, base hash =
     /// the pack's content hash. Every file is read once and the bytes parsed
-    /// are the bytes verified.
+    /// are the bytes verified. When the manifest lists `layers.json`, the map
+    /// layers are parsed, checked against the terrain bounds and attached as
+    /// [`World::layers`]; otherwise the world has no layers. Likewise, when it lists `imagery.png` and
+    /// `imagery.json`, the image is decoded, checked against the description and the terrain bounds and attached
+    /// as [`World::imagery`]; otherwise that is `None`.
     pub fn load_world(&self) -> Result<World, PackError> {
         let dir = DirSource { root: self.root.clone() };
         let recording = Recording { inner: &dir, seen: RefCell::new(BTreeMap::new()) };
@@ -280,8 +344,30 @@ impl ExercisePack {
             };
             self.corrupt(&asset, e.to_string())
         })?;
+        let layers = if self.has_layers() {
+            let bytes = files.remove(LAYERS_ASSET_PATH).ok_or_else(|| self.missing(LAYERS_ASSET_PATH))?;
+            let layers: MapLayers = serde_json::from_slice(&bytes)
+                .map_err(|e| self.corrupt(LAYERS_ASSET_PATH, format!("cannot be parsed: {e}")))?;
+            let Some(bounds) = terrain.bounds() else {
+                return Err(self.invalid(format!("manifest.json: '{LAYERS_ASSET_PATH}' is listed but the pack has no terrain")));
+            };
+            layers.validate(bounds).map_err(|e| self.corrupt(LAYERS_ASSET_PATH, e.to_string()))?;
+            Some(layers)
+        } else {
+            None
+        };
+        let imagery = if self.has_imagery() {
+            let json = files.remove(IMAGERY_JSON_ASSET_PATH).ok_or_else(|| self.missing(IMAGERY_JSON_ASSET_PATH))?;
+            let png_bytes = files.remove(IMAGERY_PNG_ASSET_PATH).ok_or_else(|| self.missing(IMAGERY_PNG_ASSET_PATH))?;
+            let Some(bounds) = terrain.bounds() else {
+                return Err(self.invalid(format!("manifest.json: '{IMAGERY_PNG_ASSET_PATH}' is listed but the pack has no terrain")));
+            };
+            Some(self.parse_imagery(&json, &png_bytes, bounds)?)
+        } else {
+            None
+        };
 
-        World::from_parts(
+        let mut world = World::from_parts(
             ExerciseRef {
                 exercise_id: self.manifest.exercise_id.clone(),
                 base_hash: self.manifest.content_hash.clone(),
@@ -292,7 +378,12 @@ impl ExercisePack {
             terrain,
             data,
         )
-        .map_err(|e| self.invalid(format!("world.json: {e}")))
+        .map_err(|e| self.invalid(format!("world.json: {e}")))?;
+        if let Some(layers) = layers {
+            world.layers = Arc::new(layers);
+        }
+        world.imagery = imagery.map(Arc::new);
+        Ok(world)
     }
 }
 
@@ -681,6 +772,244 @@ mod tests {
         let dir = installed(&pack);
         let err = ExercisePack::open(&dir.path().join("tiny")).unwrap().verify().unwrap_err();
         assert!(matches!(err, PackError::UnsafePath { .. }), "{err}");
+    }
+
+    fn tiny_layers() -> MapLayers {
+        use gor_core::layers::{AreaClass, LayerArea, LayerLine, LineClass};
+        // The tiny terrain covers x 0..128 m, y 0..64 m.
+        MapLayers {
+            areas: vec![LayerArea {
+                id: "r7".into(),
+                class: AreaClass::Park,
+                name: "Little park".into(),
+                outer: vec![PointMm::from_m(0, 0), PointMm::from_m(40, 0), PointMm::from_m(40, 30), PointMm::from_m(0, 30)],
+                holes: vec![vec![PointMm::from_m(10, 10), PointMm::from_m(20, 10), PointMm::from_m(20, 20)]],
+            }],
+            lines: vec![LayerLine {
+                id: "w5".into(),
+                class: LineClass::Residential,
+                name: String::new(),
+                points: vec![PointMm::from_m(0, 40), PointMm::from_m(128, 40)],
+                width_mm: 7_000,
+            }],
+            trees: vec![PointMm::from_m(64, 64)],
+        }
+    }
+
+    fn files_with_layers(layers_bytes: Vec<u8>) -> BTreeMap<String, Vec<u8>> {
+        let mut files = tiny_files(&TWO, &world_data());
+        files.insert(LAYERS_ASSET_PATH.into(), layers_bytes);
+        files
+    }
+
+    #[test]
+    fn layers_json_is_verified_parsed_and_attached_outside_the_world_data() {
+        let layers = tiny_layers();
+        let bytes = gor_core::canon::to_canonical_bytes(&layers).unwrap();
+        let with = assemble(files_with_layers(bytes), &TWO, spec());
+        let dir = installed(&with);
+        let pack = ExercisePack::open(&dir.path().join("tiny")).unwrap();
+        assert!(pack.has_layers());
+        pack.verify().unwrap();
+        let world = pack.load_world().unwrap();
+        assert_eq!(*world.layers, layers);
+
+        // The same pack without layers: the same world content and no layers.
+        let plain_dir = installed(&tiny_pack());
+        let plain_pack = ExercisePack::open(&plain_dir.path().join("tiny")).unwrap();
+        assert!(!plain_pack.has_layers());
+        let plain = plain_pack.load_world().unwrap();
+        assert!(plain.layers.is_empty());
+        assert_eq!(plain.to_data(), world.to_data());
+        // Only the base hash (the pack content hash, which covers layers.json) differs.
+        let mut rebased = plain.clone();
+        rebased.exercise.base_hash = world.exercise.base_hash.clone();
+        assert_eq!(rebased.state_hash(), world.state_hash(), "layers are not hashed as state");
+    }
+
+    #[test]
+    fn a_missing_corrupt_or_out_of_bounds_layers_file_names_the_asset_and_the_remedy() {
+        let good = gor_core::canon::to_canonical_bytes(&tiny_layers()).unwrap();
+
+        // Listed in the manifest but not on disk.
+        let pack = assemble(files_with_layers(good.clone()), &TWO, spec());
+        let dir = installed(&pack);
+        let root = dir.path().join("tiny");
+        std::fs::remove_file(root.join(LAYERS_ASSET_PATH)).unwrap();
+        let err = ExercisePack::open(&root).unwrap().load_world().unwrap_err();
+        assert!(matches!(&err, PackError::MissingAsset { asset, .. } if asset == LAYERS_ASSET_PATH), "{err}");
+        assert_eq!(err.remedy(), pack_remedy("tiny"));
+
+        // Changed after the manifest was written: the hash check names it.
+        let dir = installed(&pack);
+        let root = dir.path().join("tiny");
+        let mut changed = good.clone();
+        changed[good.len() / 2] ^= 0x01;
+        std::fs::write(root.join(LAYERS_ASSET_PATH), &changed).unwrap();
+        let err = ExercisePack::open(&root).unwrap().verify().unwrap_err();
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == LAYERS_ASSET_PATH && detail.contains("SHA-256")), "{err}");
+
+        // Consistent hashes but not valid layers JSON.
+        let dir = installed(&assemble(files_with_layers(b"{\"areas\": 7}".to_vec()), &TWO, spec()));
+        let pack = ExercisePack::open(&dir.path().join("tiny")).unwrap();
+        pack.verify().unwrap();
+        let err = pack.load_world().unwrap_err();
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == LAYERS_ASSET_PATH && detail.contains("cannot be parsed")), "{err}");
+        assert!(err.to_string().contains("Remedy: restore the pack"), "{err}");
+
+        // Valid JSON, but a line leaves the terrain: the item is named.
+        let mut off = tiny_layers();
+        off.lines[0].points[1] = PointMm::from_m(129, 40);
+        let dir = installed(&assemble(files_with_layers(gor_core::canon::to_canonical_bytes(&off).unwrap()), &TWO, spec()));
+        let err = ExercisePack::open(&dir.path().join("tiny")).unwrap().load_world().unwrap_err();
+        assert!(
+            matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == LAYERS_ASSET_PATH && detail.contains("line 'w5'") && detail.contains("outside the terrain")),
+            "{err}"
+        );
+
+        // A ring with too few points is named too.
+        let mut short = tiny_layers();
+        short.areas[0].holes[0].truncate(2);
+        let dir = installed(&assemble(files_with_layers(gor_core::canon::to_canonical_bytes(&short).unwrap()), &TWO, spec()));
+        let err = ExercisePack::open(&dir.path().join("tiny")).unwrap().load_world().unwrap_err();
+        assert!(matches!(&err, PackError::CorruptAsset { detail, .. } if detail.contains("area 'r7'") && detail.contains("hole 0")), "{err}");
+
+        // A layers file that is present on disk but not listed is ignored (it is not part of the pack).
+        let dir = installed(&tiny_pack());
+        let root = dir.path().join("tiny");
+        std::fs::write(root.join(LAYERS_ASSET_PATH), b"not even json").unwrap();
+        assert!(ExercisePack::open(&root).unwrap().load_world().unwrap().layers.is_empty());
+    }
+
+    fn tiny_imagery_info(w: u32, h: u32) -> ImageryInfo {
+        use gor_core::imagery::ImageryMeta;
+        // The tiny terrain covers x 0..128 m, y 0..64 m.
+        ImageryInfo {
+            bounds: RectMm { min: PointMm::new(0, 0), max: PointMm::from_m(128, 64) },
+            width_px: w,
+            height_px: h,
+            meta: ImageryMeta {
+                source: "Sentinel-2 L2A true colour (TCI, 10 m)".into(),
+                scene_id: "S2A_36UYA_20250704_0_L2A".into(),
+                acquired: "2025-07-04".into(),
+                cloud_cover_pct: 1,
+                gsd_mm: 8_000,
+            },
+        }
+    }
+
+    fn encode_png(w: u32, h: u32, color: png::ColorType, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, w, h);
+            enc.set_color(color);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut wr = enc.write_header().unwrap();
+            wr.write_image_data(data).unwrap();
+        }
+        out
+    }
+
+    /// 16 x 8 px over the tiny terrain (8 m pixels): pixel (col, row) = (16 * col, 32 * row, 200).
+    fn tiny_rgb() -> Vec<u8> {
+        let mut rgb = Vec::new();
+        for row in 0..8u8 {
+            for col in 0..16u8 {
+                rgb.extend_from_slice(&[16 * col, 32 * row, 200]);
+            }
+        }
+        rgb
+    }
+
+    fn files_with_imagery(info: &ImageryInfo, png_bytes: Vec<u8>) -> BTreeMap<String, Vec<u8>> {
+        let mut files = tiny_files(&TWO, &world_data());
+        files.insert(IMAGERY_JSON_ASSET_PATH.into(), gor_core::canon::to_canonical_bytes(info).unwrap());
+        files.insert(IMAGERY_PNG_ASSET_PATH.into(), png_bytes);
+        files
+    }
+
+    #[test]
+    fn imagery_is_verified_decoded_and_attached_outside_the_world_data() {
+        let info = tiny_imagery_info(16, 8);
+        let png_bytes = encode_png(16, 8, png::ColorType::Rgb, &tiny_rgb());
+        let dir = installed(&assemble(files_with_imagery(&info, png_bytes), &TWO, spec()));
+        let pack = ExercisePack::open(&dir.path().join("tiny")).unwrap();
+        assert!(pack.has_imagery() && !pack.has_layers());
+        pack.verify().unwrap();
+        let world = pack.load_world().unwrap();
+        let im = world.imagery.as_deref().expect("imagery attached");
+        assert_eq!(im.info(), info);
+        assert_eq!(im.rgb, tiny_rgb());
+        // North row first: the pixel at the north-west corner is (0, 0); the south-east one is (15, 7).
+        assert_eq!(im.pixel_at(PointMm::from_m(1, 63)), Some((0, 0)));
+        assert_eq!(im.rgb_at(15, 7), Some([240, 224, 200]));
+        assert_eq!(im.pixel_center_mm(15, 7), Some(PointMm::new(124_000, 4_000)));
+
+        // The same pack without imagery: the same world content and no image; only the base hash differs.
+        let plain = ExercisePack::open(&installed(&tiny_pack()).path().join("tiny")).unwrap().load_world().unwrap();
+        assert!(plain.imagery.is_none() && !ExercisePack::open(&installed(&tiny_pack()).path().join("tiny")).unwrap().has_imagery());
+        assert_eq!(plain.to_data(), world.to_data());
+        let mut rebased = plain.clone();
+        rebased.exercise.base_hash = world.exercise.base_hash.clone();
+        assert_eq!(rebased.state_hash(), world.state_hash(), "imagery is not hashed as state");
+    }
+
+    #[test]
+    fn broken_imagery_names_the_asset_and_the_remedy() {
+        let info = tiny_imagery_info(16, 8);
+        let good_png = encode_png(16, 8, png::ColorType::Rgb, &tiny_rgb());
+        let load_err = |files: BTreeMap<String, Vec<u8>>| {
+            let dir = installed(&assemble(files, &TWO, spec()));
+            ExercisePack::open(&dir.path().join("tiny")).unwrap().load_world().unwrap_err()
+        };
+
+        // Only one of the two files listed.
+        let mut files = files_with_imagery(&info, good_png.clone());
+        files.remove(IMAGERY_JSON_ASSET_PATH);
+        let err = load_err(files);
+        assert!(matches!(&err, PackError::Invalid { detail, .. } if detail.contains("'imagery.png' is listed without 'imagery.json'")), "{err}");
+        let mut files = files_with_imagery(&info, good_png.clone());
+        files.remove(IMAGERY_PNG_ASSET_PATH);
+        assert!(matches!(load_err(files), PackError::Invalid { .. }));
+
+        // Listed but deleted from disk.
+        let dir = installed(&assemble(files_with_imagery(&info, good_png.clone()), &TWO, spec()));
+        let root = dir.path().join("tiny");
+        std::fs::remove_file(root.join(IMAGERY_PNG_ASSET_PATH)).unwrap();
+        let err = ExercisePack::open(&root).unwrap().load_world().unwrap_err();
+        assert!(matches!(&err, PackError::MissingAsset { asset, .. } if asset == IMAGERY_PNG_ASSET_PATH), "{err}");
+        assert_eq!(err.remedy(), pack_remedy("tiny"));
+
+        // A PNG of another size than the description.
+        let err = load_err(files_with_imagery(&info, encode_png(8, 8, png::ColorType::Rgb, &tiny_rgb()[..8 * 8 * 3])));
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == IMAGERY_PNG_ASSET_PATH && detail.contains("8 x 8") && detail.contains("16 x 8")), "{err}");
+        // Not RGB.
+        let err = load_err(files_with_imagery(&info, encode_png(16, 8, png::ColorType::Grayscale, &[9u8; 16 * 8])));
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == IMAGERY_PNG_ASSET_PATH && detail.contains("8-bit RGB")), "{err}");
+        // Not a PNG at all.
+        let err = load_err(files_with_imagery(&info, b"not a png".to_vec()));
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == IMAGERY_PNG_ASSET_PATH && detail.contains("readable PNG")), "{err}");
+        // A description that leaves the terrain, or is not JSON of the right shape.
+        let mut off = info.clone();
+        off.bounds.max.x_mm += 1;
+        let err = load_err(files_with_imagery(&off, good_png.clone()));
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == IMAGERY_JSON_ASSET_PATH && detail.contains("not inside the terrain")), "{err}");
+        let mut files = files_with_imagery(&info, good_png.clone());
+        files.insert(IMAGERY_JSON_ASSET_PATH.into(), b"{\"bounds\": 1}".to_vec());
+        let err = load_err(files);
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == IMAGERY_JSON_ASSET_PATH && detail.contains("cannot be parsed")), "{err}");
+        assert!(err.to_string().contains("Remedy: restore the pack"), "{err}");
+        let mut bad_date = info.clone();
+        bad_date.meta.acquired = "last summer".into();
+        let err = load_err(files_with_imagery(&bad_date, good_png));
+        assert!(matches!(&err, PackError::CorruptAsset { asset, detail, .. } if asset == IMAGERY_JSON_ASSET_PATH && detail.contains("meta.acquired")), "{err}");
+
+        // Files present on disk but not listed are not part of the pack.
+        let dir = installed(&tiny_pack());
+        let root = dir.path().join("tiny");
+        std::fs::write(root.join(IMAGERY_PNG_ASSET_PATH), b"junk").unwrap();
+        std::fs::write(root.join(IMAGERY_JSON_ASSET_PATH), b"junk").unwrap();
+        assert!(ExercisePack::open(&root).unwrap().load_world().unwrap().imagery.is_none());
     }
 
     #[test]

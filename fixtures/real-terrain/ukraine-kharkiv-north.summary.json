@@ -1,0 +1,191 @@
+{
+  "air_path": {
+    "id": "power-line-flight",
+    "length_m": 10194.8,
+    "osm_way": 486756509,
+    "required_clearance_m": 42.0,
+    "waypoints": 47,
+    "waypoints_with_stop": 6
+  },
+  "bbox_e7": {
+    "east": 362303959,
+    "north": 501220964,
+    "south": 500357396,
+    "west": 360961565
+  },
+  "buildings_cap": {
+    "dropped_by_cap": 0,
+    "kept": 11855,
+    "max": null,
+    "rule": "no cap by default: every usable footprint is kept. With --max-buildings N, when more footprints are usable than N, the ones nearest the route and the flight line (or the centre of the area when there is neither) are kept, ties by id",
+    "usable": 11855
+  },
+  "buildings_dropped": {
+    "outside": 212,
+    "too_large": 150,
+    "too_small": 47
+  },
+  "buildings_height": {
+    "height_source": {
+      "default": 9232,
+      "dsm_estimate": 274,
+      "levels": 2319,
+      "mapped": 30
+    },
+    "rule": "height: the mapped `height` tag (mapped), else `building:levels` x 3 m plus `roof:height` or `roof:levels` x 1.5 m (levels), else an estimate from the Copernicus GLO-30 surface model (dsm_estimate: the 90th percentile, over the footprint's centroid and a 3 m grid inside it, of the surface model minus the bare-earth corrected ground of the pack, which was interpolated from the open ground in a ring just outside the footprint; used only for footprints of at least 150 m2 and estimates of 3 to 150 m, clamped to 120 m), else the class default (default: 3 m for garages, sheds, kiosks and similar, 6 m otherwise, plus a mapped roof). Stored heights are clamped to 2.5-120 m in 0.1 m steps."
+  },
+  "chunks": 25,
+  "content_hash": "c301b30845f1780a1d3c1a5d20947253858a5a62a83cc4b24f087a2b5f1ea9cb",
+  "counts": {
+    "buildings_kept": 11855,
+    "buildings_usable_footprints": 11855,
+    "depots": 91,
+    "entities": 12304,
+    "landmarks": 3,
+    "poles_after_thinning": 82,
+    "poles_in_area": 174,
+    "poles_kept": 82,
+    "stops": 7,
+    "substations_in_area": 51,
+    "substations_kept": 51,
+    "towers": 316
+  },
+  "dem_height_range_m": [
+    102.1,
+    226.2
+  ],
+  "dem_tiles": [
+    {
+      "bytes": 29768184,
+      "name": "Copernicus_DSM_COG_10_N50_00_E036_00_DEM",
+      "sha256": "fe716df25eaee9290c6f7a926fcbe1ec35c55dbb6fbf5f0b8a93272ddae44daa"
+    }
+  ],
+  "excluded": {
+    "counts_by_class": {},
+    "military_features_in_area": 0,
+    "osm_ids_by_class": {},
+    "rule": "military=*, landuse=military, building=bunker|military|barracks, and a 150 m buffer round those features"
+  },
+  "generator": "gor-area v0.1.0",
+  "imagery": null,
+  "layers": {
+    "areas": 868,
+    "areas_by_class": {
+      "cemetery": 11,
+      "commercial": 15,
+      "farmland": 36,
+      "forest": 196,
+      "grass": 297,
+      "industrial": 19,
+      "orchard": 24,
+      "park": 29,
+      "railway": 1,
+      "residential": 58,
+      "sand": 7,
+      "scrub": 34,
+      "water": 105,
+      "wetland": 36
+    },
+    "bytes": 1813859,
+    "dropped": {
+      "outside_field": 157,
+      "too_small_after_clipping": 1,
+      "underground": 82
+    },
+    "holes": 46,
+    "line_km_by_class": {
+      "canal": 0.37,
+      "minor_power_line": 5.56,
+      "motorway": 0.0,
+      "path": 242.58,
+      "power_line": 54.17,
+      "primary": 6.08,
+      "railway": 32.2,
+      "residential": 270.81,
+      "river": 27.82,
+      "secondary": 22.4,
+      "service": 167.79,
+      "stream": 8.23,
+      "tertiary": 23.73,
+      "track": 229.13,
+      "tram": 10.97,
+      "trunk": 12.86
+    },
+    "lines": 5411,
+    "lines_by_class": {
+      "canal": 2,
+      "minor_power_line": 5,
+      "motorway": 0,
+      "path": 2159,
+      "power_line": 24,
+      "primary": 40,
+      "railway": 67,
+      "residential": 945,
+      "river": 11,
+      "secondary": 71,
+      "service": 1189,
+      "stream": 24,
+      "tertiary": 50,
+      "track": 765,
+      "tram": 24,
+      "trunk": 35
+    },
+    "rule": "map layers from OpenStreetMap: land cover (landuse, natural, leisure and water areas, ways and multipolygon relations with holes), roads and paths (highway), railways and tram lines (subways only outside tunnels), rivers, streams and canals, power lines and natural=tree nodes. Projected with the pack frame, clipped to the field rectangle, simplified with Douglas-Peucker (tolerances below), rounded to whole millimetres and sorted by id. Lines in tunnels or culverts are left out. Line widths are the mapped `width`, else `lanes` x 3.5 m for roads, else a per-class default. Names are kept for roads, waterways, railways and natural or leisure areas, never for power lines, and never an operator. Military features and anything within 150 m of them are excluded: areas by the centroid of their clipped outline, lines are cut where they pass within the buffer, trees by position.",
+    "simplify_tolerance_m": {
+      "areas": 0.5,
+      "lines": 0.5,
+      "paths_and_tracks": 1.5
+    },
+    "trees": 127,
+    "vertices": 43748
+  },
+  "layers_bytes": 1813859,
+  "notes": [
+    "longest connected road chain: 16182 m, 285 OSM nodes",
+    "power line: OSM way 486756509, 47 mapped towers in a row",
+    "route window starts 900 m into the 16182 m chain (6 flight towers within 400 m, 701 buildings within 100 m)",
+    "route: 8000 m, 61 vertices, 9 segments",
+    "buildings: 11855 usable footprints, 11855 kept",
+    "building heights: 30 mapped, 2319 levels, 274 dsm_estimate, 9232 default"
+  ],
+  "origin_e7": {
+    "lat": 500530507,
+    "lon": 361230044
+  },
+  "osm_data_timestamp": "2026-11-27T21:21:21Z",
+  "osm_extract": {
+    "attribution": "Extract: Geofabrik GmbH, 2026-11-27",
+    "timestamp": "2026-11-27T21:21:21Z"
+  },
+  "osm_retrieved": "2026-11-29",
+  "osm_source": "extract",
+  "pack_bytes": 4499568,
+  "pack_files": 29,
+  "pack_id": "ukraine-kharkiv-north",
+  "requested_bbox_deg": [
+    36.123004355286675,
+    50.053050664750266,
+    36.206995644713324,
+    50.10694933524973
+  ],
+  "route": {
+    "id": "main-road",
+    "length_m": 7999.5,
+    "segments": 9,
+    "vertices": 61
+  },
+  "selection_note": "North-west edge of Kharkiv around Mala Danylivka and the Peremohy Avenue / Liudviga Svobody Avenue districts (50.0800 N, 36.1650 E), 6 km field. Chosen from four northern candidates because it had the most mapped power=tower nodes (186 in an Overpass count) plus 19 substations, many major roads and no military-tagged features. The route is an 8 km window of the longest connected road chain (starting 0.9 km into the 16.2 km chain) and the air path follows the power=line way with the most mapped towers (OSM way 486756509, 47 towers); all 11855 usable building footprints are kept. OSM data from the Geofabrik Ukraine extract of 2026-11-27, with map layers over bare-earth corrected terrain.",
+  "size_m": {
+    "east": 9600,
+    "north": 9600
+  },
+  "terrain_correction": {
+    "footprints_flattened": 11855,
+    "max_change_m": 70.2,
+    "polygons_flattened": 228,
+    "rule": "bare-earth correction of the GLO-30 surface model before the lattice is quantised: samples inside or within 30 m of every usable building footprint, and samples inside every forest, park or orchard polygon of the map layers plus one neighbouring sample, are replaced by a harmonic (Laplace) fill from the unchanged samples just outside them (successive over-relaxation to 1 mm), never above the surface model; open ground, roads, rail and water are not changed. Military features are not used as masks. Building heights use the surface model minus this corrected ground.",
+    "samples_changed": 45566
+  },
+  "title": "Kharkiv north-west outskirts (Ukraine, real terrain)"
+}

@@ -11,17 +11,22 @@
 //! carries the SHA-256 of the samples so that different terrain still gives different text.
 //!
 //! Collision groups used below: group 0 = solid geometry (terrain, obstacles, vehicle bodies),
-//! group 1 = visual only (open barriers, route overlays, rotors), group 2 = findability markers.
+//! group 1 = visual only (open barriers, route overlays, rotors), group 2 = findability markers,
+//! group 3 = trees of the map layers (visual only; no ray query includes this group).
 
 use crate::error::PhysicsError;
 use crate::models;
-use crate::layout::{EntityPlacement, Layout, LocalGeom, RoutePiece, Spec, Um3, VehiclePlacement};
+use crate::layout::{
+    EntityPlacement, Layout, LocalGeom, RoutePiece, Spec, TreePlacement, Um3, VehiclePlacement,
+};
 use gor_core::canon::sha256_hex;
 use gor_core::snapshot::MotionKind;
 use std::fmt::Write;
 
 /// Name of the static body that holds the conductors between towers.
 pub(crate) const WIRES_BODY: &str = "wires";
+/// Name of the static body that holds the trees of the map layers.
+pub(crate) const TREES_BODY: &str = "trees";
 
 /// Rendering-related model settings. The defaults are what the 3D worker expects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +167,25 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
         g.z_max_mm,
         sha256_hex(&bytes)
     );
+    if let Some(l) = &spec.layers {
+        let ground = match (&l.imagery_digest, l.satellite) {
+            (Some(d), true) => format!("the satellite photograph (sha256 {d}, contains modified Copernicus Sentinel data)"),
+            (Some(d), false) => format!("the land-cover painting (a photograph, sha256 {d}, is available)"),
+            (None, _) => "the land-cover painting".to_owned(),
+        };
+        let _ = writeln!(out, "  <!-- ground: {ground} -->");
+        let _ = writeln!(
+            out,
+            "  <!-- map layers: {} areas, {} lines, sha256 {}; the terrain texture ({} x {} texels) is painted from them after compile -->",
+            l.areas, l.lines, l.digest, l.cover.w, l.cover.h
+        );
+        let _ = writeln!(
+            out,
+            "  <!-- trees: {} mapped (OpenStreetMap natural=tree) and {} placed for illustration inside woods, parks, orchards, cemeteries and scrub (seeded by the polygon id; not individually mapped) -->",
+            l.mapped_trees,
+            l.trees.len() - l.mapped_trees
+        );
+    }
     let _ = writeln!(out, "  <compiler angle=\"degree\" eulerseq=\"xyz\"/>");
     let _ = writeln!(
         out,
@@ -205,7 +229,10 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
     );
     let _ = writeln!(out, "  </visual>");
 
-    let (tex_w, tex_h) = crate::texture::size_of(g);
+    let (tex_w, tex_h) = match &spec.layers {
+        Some(l) => (l.cover.w, l.cover.h),
+        None => crate::texture::size_of(g),
+    };
     let _ = writeln!(out, "  <asset>");
     let _ = writeln!(
         out,
@@ -250,6 +277,18 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
             let _ = writeln!(out, "    {line}");
         }
     }
+    if !layout.trees.is_empty() {
+        let _ = writeln!(
+            out,
+            "    <material name=\"tree\" specular=\"0\" shininess=\"0\"/>"
+        );
+        let mut shapes: Vec<usize> = layout.trees.iter().map(|t| t.shape).collect();
+        shapes.sort_unstable();
+        shapes.dedup();
+        for shape in shapes {
+            let _ = writeln!(out, "    {}", crate::maplayers::tree_mesh(shape));
+        }
+    }
     let _ = writeln!(out, "  </asset>");
 
     let _ = writeln!(out, "  <worldbody>");
@@ -288,6 +327,9 @@ pub(crate) fn render(spec: &Spec, layout: &Layout, opts: &SceneOptions) -> Strin
             );
         }
         let _ = writeln!(out, "    </body>");
+    }
+    if !layout.trees.is_empty() {
+        trees(&mut out, &layout.trees);
     }
     for v in &layout.vehicles {
         vehicle(&mut out, v);
@@ -371,6 +413,38 @@ fn ribbon_piece(out: &mut String, r: &RoutePiece) {
         v3(r.to),
         m(r.radius_um)
     );
+}
+
+/// The trees of the map layers: one static body, a low-poly mesh per tree and a brown trunk for
+/// the near ones. Visual only (no contact) and in their own group, which no ray query includes.
+fn trees(out: &mut String, trees: &[TreePlacement]) {
+    let group = crate::maplayers::TREE_GROUP;
+    let visual = format!("contype=\"0\" conaffinity=\"0\" group=\"{group}\"");
+    let _ = writeln!(out, "    <body name=\"{TREES_BODY}\">");
+    for t in trees {
+        let _ = writeln!(
+            out,
+            "      <geom name=\"{}\" type=\"mesh\" mesh=\"{}\" pos=\"{}\" material=\"tree\" rgba=\"{}\" {visual}/>",
+            t.name,
+            crate::maplayers::tree_mesh_name(t.shape),
+            v3(t.base_um),
+            t.rgba
+        );
+        if t.trunk {
+            let (half, height) = crate::maplayers::trunk_box(t.shape);
+            let centre = [t.base_um[0], t.base_um[1], t.base_um[2] + height / 2];
+            let _ = writeln!(
+                out,
+                "      <geom name=\"{}:trunk\" type=\"box\" pos=\"{}\" size=\"{} {} {}\" material=\"tree\" rgba=\"0.33 0.25 0.18 1\" {visual}/>",
+                t.name,
+                v3(centre),
+                m(half),
+                m(half),
+                m(height / 2)
+            );
+        }
+    }
+    let _ = writeln!(out, "    </body>");
 }
 
 fn vehicle(out: &mut String, v: &VehiclePlacement) {

@@ -8,6 +8,10 @@
 //! Fine detail lives at one to three texels (the 30 m cells of a surface model are 5 m per texel
 //! here), field-sized tints on flat ground break up the large blobs. The colours use the pack-wide fixed height range, so an edit never recolours distant ground.
 //! The texture covers the whole height field once: texel (0, 0) is its south-west corner.
+//!
+//! A scene with map layers uses [`bake_layered`] instead: the painted land cover of
+//! [`crate::maplayers`], shaded by the same sun (Ridge Road and other packs without layers keep
+//! [`bake`], byte for byte).
 
 use crate::grid::Grid;
 
@@ -30,7 +34,7 @@ pub(crate) fn size_of(g: &Grid) -> (u32, u32) {
     (side(g.cols), side(g.rows))
 }
 
-fn hash(x: i64, y: i64, seed: u64) -> f64 {
+pub(crate) fn hash(x: i64, y: i64, seed: u64) -> f64 {
     let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
         ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
@@ -41,7 +45,7 @@ fn hash(x: i64, y: i64, seed: u64) -> f64 {
 }
 
 /// Value noise in `[0, 1]` at a lattice of `cell` texels.
-fn value_noise(x: f64, y: f64, cell: f64, seed: u64) -> f64 {
+pub(crate) fn value_noise(x: f64, y: f64, cell: f64, seed: u64) -> f64 {
     let (fx, fy) = (x / cell, y / cell);
     let (ix, iy) = (fx.floor(), fy.floor());
     let (tx, ty) = (fx - ix, fy - iy);
@@ -187,6 +191,60 @@ pub(crate) fn bake(g: &Grid) -> (u32, u32, Vec<u8>) {
         }
     }
     (w, h, px)
+}
+
+/// The terrain texture of a scene with map layers: the painted land cover (see
+/// [`crate::maplayers`]) shaded by the relief of `g` against the scene's sun. Same size as the
+/// cover; cover texel `(tx, ty)` is the area `[tx, tx + 1) x [ty, ty + 1)` of the height field in
+/// texel units, `ty` counted from the south. Only the shading depends on the heights, so a terrain
+/// edit re-shades the cached cover and never re-paints it.
+///
+/// **Rows are written north first.** MuJoCo shows row 0 of a height field's texture along its
+/// **north** edge: the worker's frames of a layered scene put a lake painted in row order "south
+/// first" under the trees of the park south of it, mirrored north-south, while the trees (placed
+/// as geoms) stood where the map says. [`bake`] writes south first and so is mirrored the same
+/// way; it is left as it is so that packs without layers (Ridge Road) keep their exact texture.
+pub(crate) fn bake_layered(g: &Grid, cover: &crate::maplayers::LandCover) -> Vec<u8> {
+    let (w, h) = (cover.w as usize, cover.h as usize);
+    let hs = Heights { g };
+    let (cols, rows) = (g.cols as usize, g.rows as usize);
+    // The gradient at every node once, then bilinear per texel.
+    let mut grad = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            grad.push(hs.gradient(c as i64, r as i64));
+        }
+    }
+    let at = |c: usize, r: usize| grad[r.min(rows - 1) * cols + c.min(cols - 1)];
+    let len = (SUN[0] * SUN[0] + SUN[1] * SUN[1] + SUN[2] * SUN[2]).sqrt();
+    let sun = [SUN[0] / len, SUN[1] / len, SUN[2] / len];
+    let flat = sun[2];
+    let mut px = vec![0u8; w * h * 3];
+    for ty in 0..h {
+        let gy = (ty as f64 + 0.5) / h as f64 * (rows - 1) as f64;
+        let (r0, fy) = (gy.floor() as usize, gy - gy.floor());
+        for tx in 0..w {
+            let gx = (tx as f64 + 0.5) / w as f64 * (cols - 1) as f64;
+            let (c0, fx) = (gx.floor() as usize, gx - gx.floor());
+            let (a, b, c, d) = (at(c0, r0), at(c0 + 1, r0), at(c0, r0 + 1), at(c0 + 1, r0 + 1));
+            let lerp = |a: f64, b: f64, c: f64, d: f64| {
+                let lo = a + (b - a) * fx;
+                lo + ((c + (d - c) * fx) - lo) * fy
+            };
+            let dx = lerp(a.0, b.0, c.0, d.0);
+            let dy = lerp(a.1, b.1, c.1, d.1);
+            let inv = 1.0 / (dx * dx + dy * dy + 1.0).sqrt();
+            let lambert = (-dx * sun[0] - dy * sun[1] + sun[2]) * inv;
+            // Gentler than the plain bake: the painted cover carries the picture.
+            let shade = if cover.shaded { (0.97 + 2.0 * (lambert - flat)).clamp(0.55, 1.2) } else { 1.0 };
+            let i = (ty * w + tx) * 3;
+            let o = ((h - 1 - ty) * w + tx) * 3;
+            for (out, c) in px[o..o + 3].iter_mut().zip(&cover.rgb[i..i + 3]) {
+                *out = ((f64::from(*c) * shade).clamp(0.0, 255.0) + 0.5) as u8;
+            }
+        }
+    }
+    px
 }
 
 #[cfg(test)]

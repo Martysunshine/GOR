@@ -1,16 +1,16 @@
 {
-  "generated_utc": "2026-11-29T04:08:38Z",
+  "generated_utc": "2026-11-29T07:24:54Z",
   "mode": "full",
-  "failed_suites": 0,
-  "seconds": 132.9,
+  "failed_suites": 1,
+  "seconds": 240.9,
   "suites": [
     {
       "suite": "cargo test --workspace",
-      "status": "PASS",
-      "passed": 1222,
-      "failed": 0,
-      "detail": "1222 tests passed",
-      "seconds": 113.0
+      "status": "FAIL",
+      "passed": 354,
+      "failed": 2,
+      "detail": "cargo test exited 101 (354 passed, 2 failed)",
+      "seconds": 197.4
     },
     {
       "suite": "cargo clippy -D warnings",
@@ -18,7 +18,7 @@
       "passed": null,
       "failed": 0,
       "detail": "no warnings",
-      "seconds": 8.0
+      "seconds": 20.4
     },
     {
       "suite": "gor-headless pack verify",
@@ -26,7 +26,7 @@
       "passed": null,
       "failed": 0,
       "detail": "pack verify: OK",
-      "seconds": 0.3
+      "seconds": 0.5
     },
     {
       "suite": "gor-headless smoke",
@@ -34,7 +34,7 @@
       "passed": null,
       "failed": 0,
       "detail": "SMOKE OK",
-      "seconds": 3.1
+      "seconds": 4.6
     },
     {
       "suite": "gor-headless golden check",
@@ -42,15 +42,15 @@
       "passed": null,
       "failed": 0,
       "detail": "golden check: OK (3 files, byte for byte)",
-      "seconds": 0.7
+      "seconds": 1.2
     },
     {
       "suite": "audit: no network crates (D-20, X-16)",
       "status": "PASS",
       "passed": 2,
       "failed": 0,
-      "detail": "gor-app (355 crates), gor-cli (71 crates)",
-      "seconds": 1.0
+      "detail": "gor-app (355 crates), gor-cli (74 crates)",
+      "seconds": 2.0
     },
     {
       "suite": "audit: headless has no window/MuJoCo (X-15)",
@@ -58,7 +58,7 @@
       "passed": 1,
       "failed": 0,
       "detail": "gor-cli tree clean",
-      "seconds": 0.3
+      "seconds": 0.8
     },
     {
       "suite": "audit: gor.exe does not link MuJoCo (X-17)",
@@ -66,7 +66,7 @@
       "passed": 1,
       "failed": 0,
       "detail": "gor-app tree clean",
-      "seconds": 0.5
+      "seconds": 1.4
     },
     {
       "suite": "audit: only gor-app uses gor-ui (X-18)",
@@ -74,7 +74,7 @@
       "passed": 1,
       "failed": 0,
       "detail": "dependents: gor-app",
-      "seconds": 0.4
+      "seconds": 0.8
     }
   ]
 }

@@ -1,7 +1,8 @@
 # gor-area
 
 Builds a normal `real_terrain` exercise pack for any area of Ukraine: Copernicus DEM GLO-30 terrain and
-OpenStreetMap power towers, poles, lines, substations, buildings and roads, 1:1 from the data. A separate
+OpenStreetMap power towers, poles, lines, substations, buildings and roads, 1:1 from the data, plus display-only map
+layers (`layers.json`: land cover, water, the road, rail and river network, power lines and mapped trees). A separate
 executable: the desktop app spawns `gor-area` and reads its progress lines. `gor-app`, `gor-cli` and `gor-ui`
 must not depend on this crate (it is the only crate with network code: `ureq` + rustls, `tiff`; `flate2` reads the optional PBF extract).
 
@@ -13,22 +14,54 @@ Operator names are never copied. No RF content, no targeting, no ranking of site
 
 ```
 gor-area build --id <pack-id> --title "..." (--bbox W,S,E,N | --centre LAT,LON [--size-km N]) [--origin LON,LAT]
-               [--out DIR] [--cache-dir DIR] [--offline] [--replace] [--max-buildings N]
+               [--out DIR] [--cache-dir DIR] [--offline] [--replace] [--max-buildings N] [--no-layers] [--surface-terrain]
                [--progress json|human] [--max-wall-minutes N] [--mirror URL]... [--watch-stdin] [--retrieved DATE]
+               [--imagery [--max-cloud PCT] [--date-range START/END]]
 gor-area plan  (--bbox ... | --centre ... --size-km N) [--cache-dir DIR] [--json]     # no network
 gor-area verify <pack-dir> [--progress json]
+gor-area imagery --pack DIR [--cache-dir DIR] [--max-cloud 10] [--date-range START/END] [--summary FILE]
+                 [--offline] [--retrieved DATE] [--stac-url URL] [--progress json] [--max-wall-minutes N]
 ```
 
 Exit codes: 0 ok, 1 failure (message names the step and a remedy), 2 usage (bad arguments, area outside Ukraine's
 box 22.0-40.5 E / 44.0-52.6 N, size outside 1-12 km per side). Defaults: size 6 km, `--out ./<id>`,
-`--cache-dir ./gor-area-cache/<id>`, `--max-buildings 4000`, `--max-wall-minutes 15`.
+`--cache-dir ./gor-area-cache/<id>`, no building cap (every usable footprint; `--max-buildings N` is an optional
+ceiling), map layers on (`--no-layers` skips the four layer classes and `layers.json`), `--max-wall-minutes 15`.
 
-Output: the pack folder (`manifest.json`, `world.json`, `terrain/*.i16le`, `ATTRIBUTION.md`; accepted by
+Output: the pack folder (`manifest.json`, `world.json`, `terrain/*.i16le`, `layers.json`, `ATTRIBUTION.md`; accepted by
 `gor_exercise::ExercisePack::open/verify/load_world`) and **`<out>/../<id>.summary.json`** next to it (not inside the
 pack, so the pack stays exactly its manifest assets). The pack is written to a hidden sibling folder, verified with the
 exercise loader, then renamed; an existing pack is never touched unless `--replace` (the old one is moved aside and
 restored if the swap fails). Same cache gives byte-identical output (sorted keys, the only date is the retrieval date
 stored in `cache/retrieved.json`).
+
+## Satellite imagery (`imagery`, `build --imagery`)
+
+Adds (or replaces) `imagery.png` (8-bit RGB, north row first) and `imagery.json` (`gor_core::imagery::ImageryInfo`:
+bounds, size, source, scene id, date, cloud cover, pixel size) in an existing real-terrain pack, at 10 m per pixel over
+the terrain rectangle (a 7.7 x 9.6 km field is 768 x 960 px, about 1.6 MB). Display only: the loader attaches it as
+`World::imagery`, outside `WorldData` and the state hash.
+
+* Source: Copernicus Sentinel-2 L2A true colour (`TCI`, asset `visual`) Cloud Optimized GeoTIFFs on AWS Open Data,
+  found with one POST to the Element 84 Earth Search STAC API (`https://earth-search.aws.element84.com/v1/search`,
+  collection `sentinel-2-l2a`, the field's box, `--date-range` (default the last two years), least cloudy first,
+  100 items). No credentials; user agent `gor-area/<version>`.
+* Choice: among items whose valid-data footprint holds the whole field and whose scene cloud cover is at most
+  `--max-cloud` (default 10 %): growing season (May to September) first, then least cloud, then most recent. None
+  found, none holding the field, or all too cloudy is an error naming the least cloudy candidate and the remedy.
+* Reading: the file's header (one 64 KiB range) and only the tiles under the field (range requests, neighbours
+  merged), retried like the DEM download. Projection from the item's `proj:epsg` (checked against the file's
+  GeoKeys), so a field in a zone-36 or a zone-37 tile both work. Every output pixel is mapped local frame -> lon/lat ->
+  the scene's UTM zone and sampled bilinearly (TCI nodata 0 ignored; more than 1 % missing is an error).
+* Pack update: the pack is verified first, then rewritten through a verified staging folder: manifest assets and
+  `content_hash`, a sentence in the description, `Contains modified Copernicus Sentinel data <year>` in
+  `geo_source.attribution`, a section 4 in `ATTRIBUTION.md` (scene id, date, cloud cover, source URL, method); the
+  summary (`--summary FILE`, else `<pack parent>/<id>.summary.json` if it exists) gets an `imagery` block and the new
+  `content_hash`. Re-running replaces, never repeats.
+* Cache: `imagery/stac/<hash>.json` (the search) and `imagery/cog/<scene>/visual/o<start>_n<len>.bin` (the byte
+  ranges); a second run, or `--offline`, makes no request. Cache kind `imagery` in `cache status|clear`.
+* Progress steps `imagery-search`, `imagery-read`, `imagery-resample`, `write`, `verify`; the closing line carries
+  the `imagery` summary block.
 
 ## Progress protocol (`--progress json`)
 
@@ -39,7 +72,7 @@ stdout carries only JSON objects, one per line; human text goes to stderr. Keys 
 ```
 
 `step` is one of `plan`, `dem`, `osm-power` (towers, poles, lines, substations), `osm-buildings`, `osm-roads` (roads,
-places, military), `build-terrain`, `build-world`, `write`, `verify`; every such line has string `detail` and integer
+places, military and the map-layer classes landcover, streets, rail_water, trees), `build-terrain`, `build-world`, `write`, `verify`; every such line has string `detail` and integer
 `done` <= `total`. Closing line, exactly one:
 
 * `{"step":"done","detail":"<pack dir>","done":1,"total":1,"pack":..,"summary":..,"content_hash":..,"has_route":bool,"has_air_path":bool,"downloaded_bytes":n,"requests":n,"retries":n,"mirrors":{class:mirror}}`
@@ -120,7 +153,7 @@ against the sorted needed node ids, way resolution against an on-disk node store
   used (a build's own DEM tiles and OSM classes), anything used in the last 10 minutes (another process's open build),
   and the extract (counted, never evicted automatically).
 * `gor-area cache status --cache-dir DIR [--json]`: files/tiles, bytes, oldest and newest use per kind.
-  `gor-area cache clear --cache-dir DIR [--kind dem|osm|viewport|extract] [--older-than-days N]`.
+  `gor-area cache clear --cache-dir DIR [--kind dem|osm|viewport|imagery|extract] [--older-than-days N]`.
 * Progress and results report hits vs downloads: viewport events say `tile 604_1004 (cache|downloaded|extract)`, the
   closing line has `cache: {hits, downloads, extract_tiles, evicted_files, evicted_bytes}`; the build's closing
   line has `cache_hits`, `cache_downloads`, `cache_evicted_*` and `osm_source`.
@@ -140,11 +173,34 @@ degree), own Krüger n-series to order 6 (`proj.rs`; tests against PROJ values t
 1 cm). Terrain: 30 m lattice, 64-cell chunks, 0.1 m heights, shared edges identical. Entities as the Python tool:
 `tower-<id>` masts, `pole-<id>` (thinned to one per 100 m, except poles of a `minor_line` with fewer than 5 poles in
 the area, which are all kept; at most 300, nearest the route/line), `bldg-<id>` oriented boxes (minimum-area rotated
-rectangle; footprints 12-2000 m2; height from `height`, else `building:levels` x 3 m (+ `roof:height`, or
-`roof:levels` x 1.5 m), else 6 m; `industrial|warehouse|service` become depots), `bldg-r<id>[-k]` for
+rectangle; footprints 12-2000 m2; height from `height` (mapped), else `building:levels` x 3 m (+ `roof:height`, or
+`roof:levels` x 1.5 m) (levels), else an estimate from the GLO-30 surface model (dsm_estimate: 90th percentile of the
+surface inside the footprint minus the 10th percentile on rings 15-60 m beyond it, slope removed; footprints >= 150 m2,
+estimates 3-150 m, clamped to 120 m), else the class default (3 m garages/sheds/kiosks, 6 m otherwise); stored 2.5-120 m;
+`industrial|warehouse|service` become depots), `bldg-r<id>[-k]` for
 `type=multipolygon` relations (outer rings joined; holes ignored), `sub-<n|w|r><id>` depot boxes (20 x 12 x 6 m, fixed
-size, at the mapped centre) for `power=substation` (at most 200). Cap: `--max-buildings` keeps the footprints nearest
-the route / flight line (or the area centre if neither), ties by id; the summary reports `buildings_cap`.
+size, at the mapped centre) for `power=substation` (at most 200). No building cap by default; `--max-buildings N` keeps
+the N footprints nearest the route / flight line (or the area centre if neither), ties by id. The summary reports
+`buildings_cap` and `buildings_height` (`height_source` counts and the rule).
+
+* **Bare-earth terrain**: GLO-30 is a surface model, so before the lattice is quantised every sample inside or within
+  30 m of a usable building footprint and inside a forest, park or orchard polygon of the map layers (plus one sample)
+  is replaced by a harmonic (Laplace) fill from the open ground around it (SOR to 1 mm, never above the surface);
+  open ground, roads, rail and water are unchanged. Entities stand on the corrected ground, building heights are
+  surface minus corrected ground, the air path's clearance is still measured over the surface. Summary:
+  `terrain_correction` (`rule`, `footprints_flattened`, `polygons_flattened`, `samples_changed`, `max_change_m`).
+  `--surface-terrain` keeps the raw surface model (the Python-equivalence test uses it).
+* **Map layers** (`layers.json`, `gor_core::layers::MapLayers`, canonical JSON, integer mm, listed in the manifest
+  with its SHA-256): land cover from the `landcover` class (`landuse`, `natural`, `leisure`, `water=*`,
+  `waterway=riverbank`; ways and multipolygon relations with holes; fetched without a global bbox so whole outlines
+  come back and are clipped exactly), lines from `roads`, `streets` (every other highway incl. paths), `rail_water`
+  and `lines` (power), trees from `trees` (`natural=tree`). Projected with the pack frame, clipped to the field,
+  Douglas-Peucker 0.5 m (1.5 m for paths and tracks), sorted by id; tunnels and culverts left out; widths from
+  `width`, else `lanes` x 3.5 m, else a class default. Military features and their 150 m buffer are excluded (areas by
+  the centroid of the clipped outline, lines cut, trees by position; ids under `excluded.osm_ids_by_class` as
+  `layer_areas`, `layer_lines`, `trees`). The summary has `layers` (per-class counts, km of line per class, dropped
+  counts, tolerances, rule) and `layers_bytes`. The extract index (version 2) serves the same classes; a version-1
+  index still serves everything else and names the re-index remedy for the layer classes.
 
 * **Route**: longest connected chain of `highway=trunk..residential` (double-sweep shortest path); best 8 km window
   (most flight towers within 400 m, then buildings within 100 m), simplified at 1 m, vertices >= 5 m apart, segments

@@ -1,5 +1,6 @@
 //! Cache manager: a size cap with least-recently-used eviction at tile granularity, shared by the viewport cache
-//! (`viewport/t<ix>_<iy>.json`), the build cache (`dem/*.tif`, `osm/<class>.json`, `osm/parts/**`) and a status /
+//! (`viewport/t<ix>_<iy>.json`), the build cache (`dem/*.tif`, `osm/<class>.json`, `osm/parts/**`), the satellite-image
+//! cache (`imagery/stac/*.json` searches and `imagery/cog/**/*.bin` byte ranges) and a status /
 //! clear report that also counts the optional offline extract (`extract/`, never evicted automatically).
 //!
 //! Recency is the file's modification time, which every use refreshes (`touch`), so it survives between runs and
@@ -21,16 +22,18 @@ pub enum Kind {
     Dem,
     Osm,
     Viewport,
+    Imagery,
     Extract,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Dem, Kind::Osm, Kind::Viewport, Kind::Extract];
+    pub const ALL: [Kind; 5] = [Kind::Dem, Kind::Osm, Kind::Viewport, Kind::Imagery, Kind::Extract];
     pub fn name(self) -> &'static str {
         match self {
             Kind::Dem => "dem",
             Kind::Osm => "osm",
             Kind::Viewport => "viewport",
+            Kind::Imagery => "imagery",
             Kind::Extract => "extract",
         }
     }
@@ -91,6 +94,7 @@ impl CacheManager {
         walk(&self.root.join("dem"), Kind::Dem, &["tif"], &mut v);
         walk(&self.root.join("osm"), Kind::Osm, &["json"], &mut v);
         walk(&self.root.join("viewport"), Kind::Viewport, &["json"], &mut v);
+        walk(&self.root.join("imagery"), Kind::Imagery, &["json", "bin"], &mut v);
         walk(&self.root.join("extract"), Kind::Extract, &[], &mut v);
         v.sort_by(|a, b| a.path.cmp(&b.path));
         v
@@ -103,7 +107,7 @@ impl CacheManager {
         }
     }
 
-    /// Delete least-recently-used tiles until the evictable kinds (dem, osm, viewport) fit the cap. The extract is
+    /// Delete least-recently-used tiles until the evictable kinds (dem, osm, viewport, imagery) fit the cap. The extract is
     /// never evicted; `pinned` files and files used within `protect_recent` stay.
     pub fn enforce(&self, pinned: &HashSet<PathBuf>) -> Evicted {
         let mut ev = Evicted::default();

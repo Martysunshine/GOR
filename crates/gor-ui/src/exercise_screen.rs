@@ -128,6 +128,7 @@ fn left_panel(ui: &mut Ui, world: &World, snapshot: &gor_core::snapshot::WorldSn
     for (name, flag) in view.layers.entries_mut() {
         ui.checkbox(flag, name);
     }
+    crate::map_layers::map_layer_panel(ui, world, view);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         if ui.button("Fit whole road").on_hover_text("Show the whole exercise in the 2D map.").clicked() {
@@ -268,6 +269,7 @@ mod tests {
                 height: 480,
                 render_ms: 3.0,
             }),
+            ground: crate::view3d_panel::GroundChoice::default(),
         }
     }
 

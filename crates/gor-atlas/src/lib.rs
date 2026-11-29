@@ -70,3 +70,11 @@ pub const OBLASTS_LAYER: &str = "oblasts_ukr";
 pub const ROADS_LAYER: &str = "roads_ukr";
 /// Feature id of Ukraine in the country layers (`ADM0_A3`).
 pub const UKRAINE_ID: &str = "UKR";
+
+/// Triangulates one polygon with holes (earcut, the same triangulation the atlas layers use).
+/// `flat_xy` holds the outer ring and then each hole as `x, y` pairs, rings open (the first point
+/// not repeated); `hole_starts` is the vertex index at which each hole begins. Returns vertex
+/// indices, three per triangle. Shared with the 2D exercise map's land-cover fills.
+pub fn triangulate_polygon(flat_xy: &[f64], hole_starts: &[usize]) -> Result<Vec<usize>, String> {
+    earcutr::earcut(flat_xy, hole_starts, 2).map_err(|e| format!("cannot triangulate: {e:?}"))
+}

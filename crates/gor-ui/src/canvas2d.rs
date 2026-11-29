@@ -11,9 +11,12 @@
 //!
 //! Drawing is culled to the visible rectangle, relief textures are cached per
 //! chunk and kilometre labels are thinned when they would overlap, so an
-//! 80 km corridor stays cheap.
+//! 80 km corridor stays cheap. A real-terrain pack's map layers (land cover,
+//! water, roads, rail, power lines; [`crate::map_layers`]) are drawn between
+//! the relief and the exercise's own content.
 
 use crate::actions::UiAction;
+use crate::map_layers;
 use crate::pick::{DEFAULT_PICK_RADIUS_PT, entity_footprint_m, pick_2d};
 use crate::relief::{self, ReliefCache};
 use crate::theme;
@@ -93,12 +96,12 @@ pub fn followed_position_m(snapshot: &WorldSnapshot, selection: Option<&Selectio
 }
 
 /// Painting context for one frame.
-struct Draw<'a> {
-    painter: &'a Painter,
-    cam: Camera2d,
-    rect: Rect,
-    vmin: [f64; 2],
-    vmax: [f64; 2],
+pub(crate) struct Draw<'a> {
+    pub(crate) painter: &'a Painter,
+    pub(crate) cam: Camera2d,
+    pub(crate) rect: Rect,
+    pub(crate) vmin: [f64; 2],
+    pub(crate) vmax: [f64; 2],
     /// Labels queued this frame; placed by priority in [`Draw::flush_labels`] so none overlap.
     labels: RefCell<Vec<PendingLabel>>,
 }
@@ -113,7 +116,7 @@ struct PendingLabel {
 }
 
 impl Draw<'_> {
-    fn pt(&self, x_m: f64, y_m: f64) -> Pos2 {
+    pub(crate) fn pt(&self, x_m: f64, y_m: f64) -> Pos2 {
         self.cam.to_screen(self.rect, x_m, y_m)
     }
     fn pt_mm(&self, p: PointMm) -> Pos2 {
@@ -124,7 +127,7 @@ impl Draw<'_> {
         x_m + r_m >= self.vmin[0] && x_m - r_m <= self.vmax[0] && y_m + r_m >= self.vmin[1] && y_m - r_m <= self.vmax[1]
     }
     /// Margin (metres) equal to `pt` screen points.
-    fn margin(&self, pt: f32) -> f64 {
+    pub(crate) fn margin(&self, pt: f32) -> f64 {
         f64::from(pt) * self.cam.m_per_pt
     }
     /// Queue a text with a dark halo; lower `priority` wins when two labels would overlap.
@@ -261,6 +264,27 @@ pub fn canvas_2d(
         let r = Rect::from_two_pos(d.pt_mm(b.min), d.pt_mm(b.max));
         painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Outside);
     }
+    // The map layers of a real-terrain pack, beneath everything of the exercise. When they carry
+    // power lines, those are drawn instead of joining the towers by guesswork.
+    let mut layer_stats = map_layers::LayerDrawStats::default();
+    let mut mapped_power_lines = false;
+    let photo = match &world.imagery {
+        Some(img) if layers.satellite => map_layers::draw_photo(&d, ui.ctx(), id, img).then_some(img),
+        _ => None,
+    };
+    view.photo_shown = photo.is_some();
+    if !world.layers.is_empty() {
+        let geometry = map_layers::geometry_for(ui.ctx(), id, &world.layers);
+        mapped_power_lines = geometry.has_power_lines();
+        let show = map_layers::Show {
+            over_photo: photo.is_some(),
+            land_cover: layers.land_cover,
+            water: layers.water,
+            roads_rail: layers.roads_rail,
+            power_lines: layers.power_lines,
+        };
+        layer_stats = map_layers::draw_map_layers(&d, &geometry, show);
+    }
     if layers.air_paths {
         draw_air_paths(&d, world);
     }
@@ -274,7 +298,7 @@ pub fn canvas_2d(
         draw_km_markers(&d, world);
     }
     if layers.entities {
-        stats = draw_entities(&d, world, sel, layers.labels);
+        stats = draw_entities(&d, world, sel, layers.labels, !mapped_power_lines);
     }
     if layers.stops {
         draw_stops(&d, world, sel, layers.labels);
@@ -287,10 +311,15 @@ pub fn canvas_2d(
     }
     d.flush_labels();
     view.entity_stats = stats;
+    view.layer_stats = layer_stats;
     draw_scale_bar(&d);
     draw_north_arrow(&d);
     if let Some(h) = view.hover {
         d.boxed(rect.right_bottom() + vec2(-12.0, -12.0), Align2::RIGHT_BOTTOM, h.text(), theme::TEXT);
+    }
+    if let Some(img) = photo {
+        // The credit Copernicus asks for, whenever the photograph is on screen.
+        d.boxed(rect.center_bottom() + vec2(0.0, -12.0), Align2::CENTER_BOTTOM, img.meta.attribution(), theme::TEXT);
     }
     for (i, note) in notes.iter().enumerate() {
         d.boxed(rect.left_top() + vec2(12.0, 12.0 + 22.0 * i as f32), Align2::LEFT_TOP, (*note).to_string(), theme::TEXT_WEAK);
@@ -329,7 +358,7 @@ fn draw_relief(d: &Draw<'_>, ctx: &egui::Context, world: &World, cache: &mut Rel
 }
 
 /// Screen polylines of the visible parts of a polyline, decimated to ~1.5 pt.
-fn visible_runs(d: &Draw<'_>, vertices: &[PointMm]) -> Vec<Vec<Pos2>> {
+pub(crate) fn visible_runs(d: &Draw<'_>, vertices: &[PointMm]) -> Vec<Vec<Pos2>> {
     fn flush(run: &mut Vec<Pos2>, skipped: &mut Option<Pos2>, runs: &mut Vec<Vec<Pos2>>) {
         // Always end where the polyline ends, even if that vertex was too close to add.
         if let Some(p) = skipped.take() {
@@ -642,9 +671,13 @@ pub struct EntityDrawStats {
     pub supports: usize,
 }
 
-fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool) -> EntityDrawStats {
+/// `conductors`: join the towers by their likely conductors (when the map layers do not carry the
+/// real power lines).
+fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool, conductors: bool) -> EntityDrawStats {
     let mut stats = EntityDrawStats::default();
-    draw_power_lines(d, world);
+    if conductors {
+        draw_power_lines(d, world);
+    }
     let mpp = d.cam.m_per_pt;
     // Pass 1: supports and big footprints now; the small ones are collected for the density grid.
     let mut small: Vec<(&gor_core::entity::Entity, bool)> = Vec::new();

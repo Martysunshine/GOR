@@ -62,7 +62,9 @@ impl WorkerConfig {
             exe,
             hello_timeout: Duration::from_secs(60),
             ping_timeout: Duration::from_secs(3),
-            load_timeout: Duration::from_secs(10),
+            // A real-terrain city scene with map layers, trees and a photograph takes ~4 s to build in a
+            // debug build (the `dev` default) on the demo laptop; 30 s leaves room for a slower machine.
+            load_timeout: Duration::from_secs(30),
             render_timeout: Duration::from_secs(3),
             first_render_timeout: Duration::from_secs(10),
             env: Vec::new(),
@@ -490,7 +492,7 @@ fn run_session(config: &WorkerConfig, rx: &Receiver<Cmd>, shared: &Shared) -> En
 
 fn render(config: &WorkerConfig, session: &mut Session, shared: &Shared, job: &RenderJob) -> Result<(), FaultReport> {
     if session.loaded_revision != Some(job.scene.revision) {
-        let scene_json = serde_json::to_string(&*job.scene)
+        let scene_json = crate::scene_build::scene_json(&job.scene, &job.extras)
             .map_err(|e| FaultReport::new("The 3D scene could not be prepared", e.to_string(), "Retry, or keep using the 2D view"))?;
         match session.call(&Request::LoadScene { scene_json }, config.load_timeout, "the scene")? {
             Response::SceneLoaded(loaded) => {

@@ -29,6 +29,8 @@ pub mod entity;
 pub mod event;
 pub mod geom;
 pub mod ids;
+pub mod imagery;
+pub mod layers;
 pub mod pack;
 pub mod route;
 pub mod scene3d;
@@ -36,6 +38,9 @@ pub mod snapshot;
 pub mod terrain;
 pub mod units;
 pub mod world;
+
+pub use imagery::{Imagery, ImageryError, ImageryInfo, ImageryMeta};
+pub use layers::{AreaClass, LayerArea, LayerLine, LayersError, LineClass, MapLayers};
 
 /// Version of the simulation model (tick semantics, behaviours, units).
 /// Recorded in every run manifest and bundle. Bump on any change that can

@@ -108,6 +108,9 @@ pub enum Command {
     JumpKm(String),
     /// Set the 2D zoom in metres per point (the camera centre and the follow toggle are kept).
     Zoom(f64),
+    /// Set the 3D orbit camera's distance (metres), elevation and azimuth (degrees), keeping what
+    /// it looks at (view state only, like dragging and scrolling the 3D view).
+    Orbit { distance_m: f64, elevation_deg: f64, azimuth_deg: f64 },
     /// Click the first widget whose name or text contains the text (a list entry whose label is
     /// long, such as a saved run).
     ClickLabelContains(String),
@@ -295,6 +298,15 @@ fn parse_line(words: &[String]) -> Result<Command, String> {
         "zoom" => {
             argc(1)?;
             Command::Zoom(metres(&args[0]).map(|v| v.clamp(0.005, 1_000.0))?)
+        }
+        "orbit" => {
+            argc(3)?;
+            let number = |w: &String| w.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("'{w}' is not a number"));
+            Command::Orbit {
+                distance_m: number(&args[0])?.clamp(2.0, 200_000.0),
+                elevation_deg: number(&args[1])?.clamp(-89.0, 89.0),
+                azimuth_deg: number(&args[2])?,
+            }
         }
         "jump-km" => {
             argc(1)?;
@@ -566,6 +578,17 @@ impl ScriptRunner {
                 s.view.camera.m_per_pt = m_per_pt;
                 s.view.fit_pending = false;
                 s.view.fit_settle_frames = 0;
+                None
+            }
+            Command::Orbit { distance_m, elevation_deg, azimuth_deg } => {
+                let core = host.core();
+                let Some(s) = &mut core.session else {
+                    self.fail(line, "orbit needs an open exercise");
+                    return None;
+                };
+                s.view.orbit.distance_m = distance_m;
+                s.view.orbit.elevation_deg = elevation_deg;
+                s.view.orbit.azimuth_deg = azimuth_deg;
                 None
             }
             Command::JumpKm(km) => {
@@ -962,10 +985,12 @@ wait-3d 12
 expect-3d match
 dump-state state.json
 jump-km 41.5
+orbit 900 -40 90
 exit
 "#;
         let steps = parse_script(text).unwrap();
-        assert_eq!(steps.len(), 18);
+        assert_eq!(steps.len(), 19);
+        assert_eq!(steps[17].1, Command::Orbit { distance_m: 900.0, elevation_deg: -40.0, azimuth_deg: 90.0 });
         assert_eq!(steps[0], (3, Command::Wait(1.5)));
         assert_eq!(steps[1], (4, Command::ClickLabel("Open the regional atlas".into())));
         assert_eq!(steps[2].1, Command::Select(Selection::parse("vehicle:drone-1")));

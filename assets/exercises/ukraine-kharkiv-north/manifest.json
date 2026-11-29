@@ -1,0 +1,277 @@
+{
+  "assets": [
+    {
+      "bytes": 5846,
+      "path": "ATTRIBUTION.md",
+      "sha256": "90437d1ab2ea9aa2d384b37fd1911f21bf758f68ce010799d2ce866bd2fabd12"
+    },
+    {
+      "bytes": 1813859,
+      "path": "layers.json",
+      "sha256": "a0816936730a8237f96fbe51051f0079f37f685ee89636aee136b49d27115258"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0000.i16le",
+      "sha256": "ceb5d6b5082b1dde33e113031f8a2c5b1b95971fdccf32e1c2e3ad1d10c84e2f"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0001.i16le",
+      "sha256": "c1824c9537e82817f1ffa8e2dafa6e55d9c34c8e085e62fe304e2d10ee742b8c"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0002.i16le",
+      "sha256": "31d72f75c76e1fdff0bd653ab196fe33f1ff4fe18a608175496538f0f87c7999"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0003.i16le",
+      "sha256": "fded6574c0d1cbd461f51d2a7fa43d38572867519e6db2a14d531f2c0dc4b634"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_-0001.i16le",
+      "sha256": "d4b20e48f3126d77148de57292e44ccc35cf58f0c893c6f6257d6a0bfda439ed"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0000.i16le",
+      "sha256": "a7892c215044c0f8d07df1e598b35b41d0cf474ca0c59176b5a767806eb250b5"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0001.i16le",
+      "sha256": "da685b7f3d5cd1198fae17b7f23dc3105573f2878833115214522a23571ca789"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0002.i16le",
+      "sha256": "0694f5761fdfcfed725b670252920e989eb05f1518a27dd1c960748db83cf08c"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0003.i16le",
+      "sha256": "61c36b1182538c2f96d4cbf2b59f4b4a4268a90aa6bcf7e7c24e13fff0b0e17f"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_-0001.i16le",
+      "sha256": "0faa2f3a8d388ee45368e42e3f3270267211fbae4789cc998fbc1a4c9e551d6b"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0000.i16le",
+      "sha256": "7305f43c778e569bcd5697866152fa7befd899c39a65d3c5dd36f38c71818817"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0001.i16le",
+      "sha256": "f2002e4d0c79d7caa3c8cc30513d2ff99ba47adb9799325cd408eefb6394aeb7"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0002.i16le",
+      "sha256": "0e0db7a6e73e7edacb7a44a01a88f8d8e65ff802408dbe6aec055b1ed1e72a0d"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0003.i16le",
+      "sha256": "61a5b19192302e7a043d114107f59e93b592c393b6f248a1cd0a3203922f1391"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_-0001.i16le",
+      "sha256": "7c892eab8255ed99fe1e81f8e90ad15c6898bf129339909babdd149ed44eda19"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0000.i16le",
+      "sha256": "70fe1938a3919d1861c95297aa2ac798dcf625695e61d949ac40ad39df7b505c"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0001.i16le",
+      "sha256": "c01f9c10625ec71b3562f6138e3d49131b25538bbd118a2fd5c7c3560f6599be"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0002.i16le",
+      "sha256": "33ddadc252cd66bc6e08e8a008c1418250dbb03710aff7310720bec72d850780"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0003.i16le",
+      "sha256": "0358b0e380c85306b3156f1e27a7c050b88047c96bf6120a5e7c68ce0a302f27"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_-0001.i16le",
+      "sha256": "8de0971396fb29e47650e43bda3858a6728bbeb68c1b635080607fca5f55efaa"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c-0001_+0000.i16le",
+      "sha256": "6fa228b16a5df8325c2f2fbee4145f5073fd5c3af87a0da3778c44887c7c5967"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c-0001_+0001.i16le",
+      "sha256": "c37166852e7752a16b5caf1603aacf00d8cb8f5f5fd62c5c3d1340d7013c7a4a"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c-0001_+0002.i16le",
+      "sha256": "233755849a0b6cfe57686eed22b99b3cfff775c8d43d75ff4de0f773e11b93e6"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c-0001_+0003.i16le",
+      "sha256": "3c6a8e44a2424faa3dd475e468247b4cc7cab7a945820731e1ee9906fc48cda5"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c-0001_-0001.i16le",
+      "sha256": "71242b46e0dab95e30963ac786d6181046476cd5f7c2470472d3bdde9b1be22f"
+    },
+    {
+      "bytes": 2460458,
+      "path": "world.json",
+      "sha256": "617341a2cccdc316524d13c5470a6c6af71661f68b9060a4ba48f9561b797bd3"
+    }
+  ],
+  "chunk_spec": {
+    "cell_mm": 30000,
+    "cells_per_side": 64,
+    "z_max_mm": 3000000,
+    "z_min_mm": -100000,
+    "z_quantum_mm": 100
+  },
+  "chunks": [
+    {
+      "cx": -1,
+      "cy": -1
+    },
+    {
+      "cx": -1,
+      "cy": 0
+    },
+    {
+      "cx": -1,
+      "cy": 1
+    },
+    {
+      "cx": -1,
+      "cy": 2
+    },
+    {
+      "cx": -1,
+      "cy": 3
+    },
+    {
+      "cx": 0,
+      "cy": -1
+    },
+    {
+      "cx": 0,
+      "cy": 0
+    },
+    {
+      "cx": 0,
+      "cy": 1
+    },
+    {
+      "cx": 0,
+      "cy": 2
+    },
+    {
+      "cx": 0,
+      "cy": 3
+    },
+    {
+      "cx": 1,
+      "cy": -1
+    },
+    {
+      "cx": 1,
+      "cy": 0
+    },
+    {
+      "cx": 1,
+      "cy": 1
+    },
+    {
+      "cx": 1,
+      "cy": 2
+    },
+    {
+      "cx": 1,
+      "cy": 3
+    },
+    {
+      "cx": 2,
+      "cy": -1
+    },
+    {
+      "cx": 2,
+      "cy": 0
+    },
+    {
+      "cx": 2,
+      "cy": 1
+    },
+    {
+      "cx": 2,
+      "cy": 2
+    },
+    {
+      "cx": 2,
+      "cy": 3
+    },
+    {
+      "cx": 3,
+      "cy": -1
+    },
+    {
+      "cx": 3,
+      "cy": 0
+    },
+    {
+      "cx": 3,
+      "cy": 1
+    },
+    {
+      "cx": 3,
+      "cy": 2
+    },
+    {
+      "cx": 3,
+      "cy": 3
+    }
+  ],
+  "content_hash": "c301b30845f1780a1d3c1a5d20947253858a5a62a83cc4b24f087a2b5f1ea9cb",
+  "coordinate_precision_mm": 1,
+  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning.",
+  "exercise_id": "ukraine-kharkiv-north",
+  "frame": "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse Mercator (PROJ: +proj=tmerc +lat_0=50.0530507 +lon_0=36.1230044 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs) with its origin at lon 36.1230044, lat 50.0530507 (WGS84 degrees) at local (0,0); sample (i,j) is at x = i*30 m, y = j*30 m; terrain heights are bilinear samples of GLO-30 at the sample's longitude/latitude.",
+  "generator": "gor-area v0.1.0",
+  "geo_source": {
+    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0). Extract: Geofabrik GmbH, 2026-11-27",
+    "buildings_source": "OpenStreetMap contributors, ODbL 1.0, extract retrieved 2026-11-29 (OSM data as of 2026-11-27T21:21:21Z)",
+    "east_e7": 362303959,
+    "elevation_source": "Copernicus DEM GLO-30 (COP-DEM_GLO-30, 1 arc-second posts, about 30 m; digital surface model incl. vegetation and buildings; AWS Open Data bucket copernicus-dem-30m; tiles Copernicus_DSM_COG_10_N50_00_E036_00_DEM)",
+    "north_e7": 501220964,
+    "origin_lat_e7": 500530507,
+    "origin_lon_e7": 361230044,
+    "retrieved": "2026-11-29",
+    "south_e7": 500357396,
+    "west_e7": 360961565
+  },
+  "kind": "real_terrain",
+  "pack_type": "exercise",
+  "pack_version": "2026.11.29",
+  "route_length_tolerance_um": 1000,
+  "schema_version": 1,
+  "title": "Kharkiv north-west outskirts (Ukraine, real terrain)"
+}

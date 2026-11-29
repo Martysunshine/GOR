@@ -1,0 +1,224 @@
+{
+  "air_path": {
+    "id": "power-line-flight",
+    "length_m": 9437.8,
+    "osm_way": 173023053,
+    "required_clearance_m": 42.0,
+    "waypoints": 40,
+    "waypoints_with_stop": 3
+  },
+  "bbox_e7": {
+    "east": 365631116,
+    "north": 499120989,
+    "south": 498257393,
+    "west": 364561872
+  },
+  "buildings_cap": {
+    "dropped_by_cap": 0,
+    "kept": 4493,
+    "max": null,
+    "rule": "no cap by default: every usable footprint is kept. With --max-buildings N, when more footprints are usable than N, the ones nearest the route and the flight line (or the centre of the area when there is neither) are kept, ties by id",
+    "usable": 4493
+  },
+  "buildings_dropped": {
+    "degenerate": 1,
+    "outside": 159,
+    "too_large": 21,
+    "too_small": 59
+  },
+  "buildings_height": {
+    "height_source": {
+      "default": 4338,
+      "dsm_estimate": 92,
+      "levels": 63,
+      "mapped": 0
+    },
+    "rule": "height: the mapped `height` tag (mapped), else `building:levels` x 3 m plus `roof:height` or `roof:levels` x 1.5 m (levels), else an estimate from the Copernicus GLO-30 surface model (dsm_estimate: the 90th percentile, over the footprint's centroid and a 3 m grid inside it, of the surface model minus the bare-earth corrected ground of the pack, which was interpolated from the open ground in a ring just outside the footprint; used only for footprints of at least 150 m2 and estimates of 3 to 150 m, clamped to 120 m), else the class default (default: 3 m for garages, sheds, kiosks and similar, 6 m otherwise, plus a mapped roof). Stored heights are clamped to 2.5-120 m in 0.1 m steps."
+  },
+  "chunks": 20,
+  "content_hash": "0a3939da7faf7ea37f90b38c1cdd26895bcdf7a179a00ead110990d1a30620af",
+  "counts": {
+    "buildings_kept": 4493,
+    "buildings_usable_footprints": 4493,
+    "depots": 7,
+    "entities": 4784,
+    "landmarks": 3,
+    "poles_after_thinning": 0,
+    "poles_in_area": 0,
+    "poles_kept": 0,
+    "stops": 3,
+    "substations_in_area": 5,
+    "substations_kept": 5,
+    "towers": 286
+  },
+  "dem_height_range_m": [
+    88.1,
+    176.7
+  ],
+  "dem_tiles": [
+    {
+      "bytes": 43410010,
+      "name": "Copernicus_DSM_COG_10_N49_00_E036_00_DEM",
+      "sha256": "cfa29750973324d57fe36f8e0d73f05fc4599b09cb7445f54c515689591d4423"
+    }
+  ],
+  "excluded": {
+    "counts_by_class": {},
+    "military_features_in_area": 0,
+    "osm_ids_by_class": {},
+    "rule": "military=*, landuse=military, building=bunker|military|barracks, and a 150 m buffer round those features"
+  },
+  "generator": "gor-area v0.1.0",
+  "imagery": {
+    "acquired": "2026-08-23",
+    "attribution": "Contains modified Copernicus Sentinel data 2026",
+    "candidates": 100,
+    "cloud_cover_pct": 0.0,
+    "covering_field": 47,
+    "date_range": [
+      "2024-11-29",
+      "2026-11-29"
+    ],
+    "datetime": "2026-08-23T08:46:12.714000Z",
+    "downloaded_bytes": 7928694,
+    "epsg": 32636,
+    "growing_season": true,
+    "gsd_m": 10.0,
+    "height_px": 960,
+    "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/TCI.tif",
+    "json_bytes": 415,
+    "max_cloud_pct": 10.0,
+    "nodata_px": 0,
+    "png_bytes": 1185461,
+    "qualifying": 47,
+    "resampling": "inverse mapping per output pixel (local transverse Mercator -> lon/lat -> scene UTM zone), bilinear",
+    "retrieved": "2026-11-29",
+    "rule": "among the scenes whose valid-data footprint holds the whole field and whose scene cloud cover is at most the ceiling: growing-season (May to September) scenes first, then the least cloud cover, then the most recent, then the scene id",
+    "scene_id": "S2B_36UYA_20260823_0_L2A",
+    "source": "Copernicus Sentinel-2 Level-2A true colour (TCI: bands 4, 3, 2 at 10 m), Cloud Optimized GeoTIFF from the AWS Open Data registry (sentinel-cogs), found through Element 84 Earth Search",
+    "source_window_px": [
+      817,
+      1001
+    ],
+    "stac_collection": "sentinel-2-l2a",
+    "width_px": 768
+  },
+  "layers": {
+    "areas": 487,
+    "areas_by_class": {
+      "cemetery": 8,
+      "commercial": 1,
+      "farmland": 95,
+      "forest": 176,
+      "grass": 46,
+      "industrial": 5,
+      "orchard": 32,
+      "park": 1,
+      "railway": 0,
+      "residential": 12,
+      "sand": 3,
+      "scrub": 10,
+      "water": 57,
+      "wetland": 41
+    },
+    "bytes": 675085,
+    "dropped": {
+      "outside_field": 54,
+      "underground": 7
+    },
+    "holes": 0,
+    "line_km_by_class": {
+      "canal": 0.0,
+      "minor_power_line": 0.0,
+      "motorway": 0.0,
+      "path": 22.85,
+      "power_line": 80.03,
+      "primary": 0.0,
+      "railway": 23.02,
+      "residential": 113.64,
+      "river": 6.11,
+      "secondary": 0.0,
+      "service": 34.05,
+      "stream": 5.6,
+      "tertiary": 26.13,
+      "track": 149.9,
+      "tram": 0.0,
+      "trunk": 13.09
+    },
+    "lines": 1123,
+    "lines_by_class": {
+      "canal": 0,
+      "minor_power_line": 0,
+      "motorway": 0,
+      "path": 149,
+      "power_line": 19,
+      "primary": 0,
+      "railway": 38,
+      "residential": 319,
+      "river": 6,
+      "secondary": 0,
+      "service": 143,
+      "stream": 12,
+      "tertiary": 52,
+      "track": 366,
+      "tram": 0,
+      "trunk": 19
+    },
+    "rule": "map layers from OpenStreetMap: land cover (landuse, natural, leisure and water areas, ways and multipolygon relations with holes), roads and paths (highway), railways and tram lines (subways only outside tunnels), rivers, streams and canals, power lines and natural=tree nodes. Projected with the pack frame, clipped to the field rectangle, simplified with Douglas-Peucker (tolerances below), rounded to whole millimetres and sorted by id. Lines in tunnels or culverts are left out. Line widths are the mapped `width`, else `lanes` x 3.5 m for roads, else a per-class default. Names are kept for roads, waterways, railways and natural or leisure areas, never for power lines, and never an operator. Military features and anything within 150 m of them are excluded: areas by the centroid of their clipped outline, lines are cut where they pass within the buffer, trees by position.",
+    "simplify_tolerance_m": {
+      "areas": 0.5,
+      "lines": 0.5,
+      "paths_and_tracks": 1.5
+    },
+    "trees": 0,
+    "vertices": 17951
+  },
+  "layers_bytes": 675085,
+  "notes": [
+    "longest connected road chain: 26559 m, 466 OSM nodes",
+    "power line: OSM way 173023053, 40 mapped towers in a row",
+    "route window starts 16450 m into the 26559 m chain (6 flight towers within 400 m, 204 buildings within 100 m)",
+    "route: 8000 m, 76 vertices, 9 segments",
+    "buildings: 4493 usable footprints, 4493 kept",
+    "building heights: 0 mapped, 63 levels, 92 dsm_estimate, 4338 default"
+  ],
+  "origin_e7": {
+    "lat": 498430507,
+    "lon": 364561872
+  },
+  "osm_data_timestamp": "2026-11-27T21:21:21Z",
+  "osm_extract": {
+    "attribution": "Extract: Geofabrik GmbH, 2026-11-27",
+    "timestamp": "2026-11-27T21:21:21Z"
+  },
+  "osm_retrieved": "2026-11-29",
+  "osm_source": "extract",
+  "pack_bytes": 3002536,
+  "pack_files": 26,
+  "pack_id": "ukraine-kharkiv-southeast",
+  "requested_bbox_deg": [
+    36.45618723116792,
+    49.843050664750265,
+    36.53981276883208,
+    49.89694933524973
+  ],
+  "route": {
+    "id": "main-road",
+    "length_m": 7999.7,
+    "segments": 9,
+    "vertices": 76
+  },
+  "selection_note": "South-east belt of Kharkiv between Rohan and Zelenyi Kolodiaz (49.8700 N, 36.4980 E), 6 km field. Chosen for its long high-voltage corridor (286 mapped towers) across villages and fields outside the city. The route is an 8 km window of the longest connected road chain (starting 16.5 km into the 26.6 km chain) and the air path follows the power=line way with the most mapped towers (OSM way 173023053, 40 towers); all 4493 usable building footprints are kept. OSM data from the Geofabrik Ukraine extract of 2026-11-27, with map layers over bare-earth corrected terrain.",
+  "size_m": {
+    "east": 7680,
+    "north": 9600
+  },
+  "terrain_correction": {
+    "footprints_flattened": 4493,
+    "max_change_m": 24.1,
+    "polygons_flattened": 203,
+    "rule": "bare-earth correction of the GLO-30 surface model before the lattice is quantised: samples inside or within 30 m of every usable building footprint, and samples inside every forest, park or orchard polygon of the map layers plus one neighbouring sample, are replaced by a harmonic (Laplace) fill from the unchanged samples just outside them (successive over-relaxation to 1 mm), never above the surface model; open ground, roads, rail and water are not changed. Military features are not used as masks. Building heights use the surface model minus this corrected ground.",
+    "samples_changed": 18302
+  },
+  "title": "Kharkiv south-east belt (Ukraine, real terrain)"
+}

@@ -19,6 +19,7 @@ pub fn layers_panel(ui: &mut Ui, view: &mut ViewState, ev: &EditorView, st: &mut
     for (name, flag) in view.layers.entries_mut() {
         ui.checkbox(flag, name);
     }
+    crate::map_layers::map_layer_panel(ui, ev.world, view);
     ui.separator();
     ui.label(RichText::new("Editor overlays").small().color(theme::TEXT_WEAK));
     ui.checkbox(&mut st.show_changed, CHANGED_LAYER)

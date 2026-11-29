@@ -15,6 +15,7 @@ use gor_core::ids::VehicleId;
 use gor_core::scene3d::{RoutePolyline, SceneNeighbourhood, VehicleBody};
 use gor_core::snapshot::MotionKind;
 use gor_core::terrain::{HeightPatch, MISSING_Q};
+use std::sync::Arc;
 
 /// Hard bounds on what one scene accepts. A scene is a neighbourhood, never the corridor.
 pub mod limits {
@@ -62,6 +63,10 @@ pub(crate) struct Spec {
     pub entities: Vec<Entity>,
     pub routes: Vec<RoutePolyline>,
     pub vehicles: Vec<VehicleBody>,
+    /// Map layers of a real-terrain pack, checked and with the painted land cover and the tree
+    /// sites derived once; `None` without layers (the scene is then exactly what it was before
+    /// layers existed).
+    pub layers: Option<Arc<crate::maplayers::SceneLayers>>,
 }
 
 /// The height field's placement in the scene frame.
@@ -109,6 +114,19 @@ pub(crate) struct RoutePiece {
     pub closed: bool,
 }
 
+/// One tree on the ground (decoration only: a visual mesh, never collision, never hit by a ray).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TreePlacement {
+    pub name: String,
+    /// Base of the tree in the scene frame: on the ground, or set into it by the site's sink.
+    pub base_um: Um3,
+    /// Index into `maplayers::TREE_SHAPES`.
+    pub shape: usize,
+    pub rgba: &'static str,
+    /// Draw a separate brown trunk.
+    pub trunk: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VehiclePlacement {
     pub id: String,
@@ -127,6 +145,8 @@ pub(crate) struct Layout {
     /// Conductors between towers, decorative; their number depends on the entities only.
     pub wires: Vec<RoutePiece>,
     pub vehicles: Vec<VehiclePlacement>,
+    /// Trees from the map layers (empty without layers); their number depends on the layers only.
+    pub trees: Vec<TreePlacement>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -291,8 +311,9 @@ pub(crate) fn validate_grid(
     })
 }
 
-/// Validate a whole neighbourhood and return a sorted, owned copy.
-pub(crate) fn validate(n: &SceneNeighbourhood) -> Result<Spec, PhysicsError> {
+/// Validate a whole neighbourhood (and its map layers, which may be empty) and return a sorted,
+/// owned copy.
+pub(crate) fn validate(n: &SceneNeighbourhood, extras: &crate::maplayers::SceneExtras) -> Result<Spec, PhysicsError> {
     check_coord("origin.x_mm", n.origin.x_mm)?;
     check_coord("origin.y_mm", n.origin.y_mm)?;
     let grid = validate_grid(
@@ -413,12 +434,14 @@ pub(crate) fn validate(n: &SceneNeighbourhood) -> Result<Spec, PhysicsError> {
         }
     }
 
+    let layers = crate::maplayers::prepare(extras, &grid, n.origin, &entities)?.map(Arc::new);
     Ok(Spec {
         origin: n.origin,
         grid,
         entities,
         routes,
         vehicles,
+        layers,
     })
 }
 
@@ -706,6 +729,24 @@ impl Layout {
             })
             .collect();
 
+        let trees = spec.layers.as_ref().map_or_else(Vec::new, |l| {
+            l.trees
+                .iter()
+                .enumerate()
+                .map(|(k, t)| TreePlacement {
+                    name: format!("tree:{k}"),
+                    base_um: [
+                        um(t.x_mm - ox),
+                        um(t.y_mm - oy),
+                        um(g.ground_mm(t.x_mm, t.y_mm)) - t.sink_um,
+                    ],
+                    shape: t.shape,
+                    rgba: t.rgba,
+                    trunk: t.trunk,
+                })
+                .collect()
+        });
+
         Ok(Layout {
             terrain,
             entities,
@@ -713,6 +754,7 @@ impl Layout {
             ribbons,
             wires,
             vehicles,
+            trees,
         })
     }
 }

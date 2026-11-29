@@ -58,6 +58,8 @@ are escapes). File names are plain names (no folders); they are written inside `
 | `expect-3d ready\|unavailable\|match` | `match`: the picture is of the current snapshot and every vehicle's MuJoCo read-back is within 1 mm of it |
 | `dump-state <name>.json` | write the state dump below |
 | `jump-km <km>` | centre the 2D map on that chainage (what "Jump to km" does); timed in `perf.json` |
+| `zoom <m_per_pt>` | set the 2D zoom in metres per point, keeping the centre |
+| `orbit <distance_m> <elevation_deg> <azimuth_deg>` | set the 3D camera's distance and angles, keeping what it looks at (what dragging and scrolling the 3D view do) |
 | `click-label-contains "<text>"` | click the widget whose name or text contains `<text>` (long list entries, such as a saved run) |
 | `type-label "<field>" "<text>"` | click the text field named `<field>`, select its content and type `<text>`; checks the field now holds it and retries up to 3 times |
 | `click-map <x_m> <y_m>` | centre the 2D map on the point (zoom in to at most 1 m per point) and click it with the pointer |
@@ -134,7 +136,8 @@ version), Run setup (drone with the authored loop, outage [200, 420), rover 36 t
 After storm and on the Baseline to the end, Save run, Compare (expects `seg-041`, tick `838` and the three
 answers), Export bundle, Import, Rerun (expects `Reproduced`).
 
-`scriptsun_full_story.ps1 [-NoBuild] [-Worker <gor-view3d.exe>]` builds if needed, runs the script with a fresh
+`scripts
+un_full_story.ps1 [-NoBuild] [-Worker <gor-view3d.exe>]` builds if needed, runs the script with a fresh
 temporary profile folder, collects `out/full-story/*.png`, the `dump-state` JSON files, `gor.log` and the exit
 code, and then runs `gor-headless --profile-dir <that folder> run-manifest <the manifest the UI wrote> --no-store`
 for the Baseline and After storm runs and compares the event digest with the UI's (both are printed).

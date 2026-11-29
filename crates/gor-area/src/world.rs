@@ -5,6 +5,7 @@
 //! Scope: civilian infrastructure inspection only. Military features are excluded with a buffer,
 //! operator names are never copied, nothing is ranked or targeted.
 
+use crate::dem::Dem;
 use crate::error::AreaError;
 use crate::geo::{self, BufferedSet, Pt, Shape};
 use crate::osm::{Element, LatLon, OsmDoc, name_of, parse_metres};
@@ -24,8 +25,26 @@ pub const CHUNK_MM: i64 = CELL_MM * CELLS_PER_SIDE;
 pub const MIN_BUILDING_M2: f64 = 12.0;
 pub const MAX_BUILDING_M2: f64 = 2000.0;
 pub const DEFAULT_BUILDING_H_M: f64 = 6.0;
+/// Class default of garages, sheds, kiosks and other single-storey structures.
+pub const SMALL_BUILDING_H_M: f64 = 3.0;
+const SMALL_BUILDINGS: [&str; 9] = ["garage", "garages", "shed", "carport", "kiosk", "hut", "roof", "container", "toilets"];
 pub const LEVEL_H_M: f64 = 3.0;
 pub const ROOF_LEVEL_H_M: f64 = 1.5;
+/// Stored building heights are clamped to this range (metres).
+pub const BUILDING_H_RANGE_M: (f64, f64) = (2.5, 120.0);
+// Height estimate from the Copernicus surface model (see `dsm_height_estimate`).
+/// Footprints smaller than this are not resolved by a 30 m surface model: class default instead.
+pub const DSM_MIN_FOOTPRINT_M2: f64 = 150.0;
+/// Inside samples: a grid of this spacing (or finer for large footprints: at most ~64 cells), plus the centroid.
+pub const DSM_INSIDE_STEP_M: f64 = 3.0;
+/// Ground samples: rings this far beyond half the footprint's long side, 24 directions each.
+pub const DSM_RING_OFFSETS_M: [f64; 4] = [15.0, 30.0, 45.0, 60.0];
+pub const DSM_HIGH_PERCENTILE: f64 = 0.9;
+pub const DSM_LOW_PERCENTILE: f64 = 0.1;
+/// Estimates outside this range are below confidence (class default instead).
+pub const DSM_ESTIMATE_RANGE_M: (f64, f64) = (3.0, 120.0);
+/// Above this the difference is a surface-model artefact or terrain, not a building.
+pub const DSM_IMPLAUSIBLE_M: f64 = 150.0;
 pub const TOWER_DEFAULT_H_M: f64 = 30.0;
 pub const POLE_DEFAULT_H_M: f64 = 9.0;
 pub const TOWER_RADIUS_MM: i64 = 400;
@@ -35,7 +54,6 @@ pub const POLE_SPACING_M: f64 = 100.0;
 pub const SHORT_LINE_POLES: usize = 5;
 pub const MAX_POLES: usize = 300;
 pub const MAX_SUBSTATIONS: usize = 200;
-pub const DEFAULT_MAX_BUILDINGS: usize = 4000;
 pub const MILITARY_BUFFER_M: f64 = 150.0;
 pub const SUBSTATION_BOX_MM: (i64, i64, i64) = (20_000, 12_000, 6_000);
 
@@ -120,18 +138,26 @@ pub struct OsmSet {
     pub roads: OsmDoc,
     pub places: OsmDoc,
     pub military: OsmDoc,
+    // Map layers only (empty when the build has no layers).
+    pub landcover: OsmDoc,
+    pub streets: OsmDoc,
+    pub rail_water: OsmDoc,
+    pub trees: OsmDoc,
 }
 
 impl OsmSet {
     /// The newest `timestamp_osm_base` of all classes.
     pub fn base_timestamp(&self) -> String {
-        [&self.towers, &self.poles, &self.lines, &self.substations, &self.buildings, &self.roads, &self.places, &self.military]
-            .iter()
-            .map(|d| d.timestamp.as_str())
-            .filter(|s| !s.is_empty())
-            .max()
-            .unwrap_or("unknown")
-            .to_string()
+        [
+            &self.towers, &self.poles, &self.lines, &self.substations, &self.buildings, &self.roads, &self.places, &self.military,
+            &self.landcover, &self.streets, &self.rail_water, &self.trees,
+        ]
+        .iter()
+        .map(|d| d.timestamp.as_str())
+        .filter(|s| !s.is_empty())
+        .max()
+        .unwrap_or("unknown")
+        .to_string()
     }
 }
 
@@ -139,9 +165,58 @@ pub struct WorldInput<'a> {
     pub frame: &'a Frame,
     /// Covered rectangle in local metres: `(x0, y0, x1, y1)`.
     pub rect: (f64, f64, f64, f64),
+    /// The stored terrain (bare-earth corrected in a normal build): entities stand on it, building heights are
+    /// measured from it.
     pub terrain: &'a TerrainGrid,
+    /// The uncorrected surface model on the same lattice (buildings and canopy included), used for the air path's
+    /// clearance; `None` uses `terrain`.
+    pub surface: Option<&'a TerrainGrid>,
     pub osm: &'a OsmSet,
-    pub max_buildings: usize,
+    /// Optional ceiling on the number of buildings; `None` keeps every usable footprint.
+    pub max_buildings: Option<usize>,
+    /// The Copernicus surface model, for building heights that are not mapped (`None`: class defaults).
+    pub dem: Option<&'a Dem>,
+}
+
+/// The military features of a build as a buffered set (tags `military=*`, `landuse=military`,
+/// `building=bunker|military|barracks`, plus [`MILITARY_BUFFER_M`]), and how many features there were.
+pub fn military_set(frame: &Frame, military: &OsmDoc) -> (BufferedSet, usize) {
+    let mut mil = BufferedSet::new(MILITARY_BUFFER_M);
+    let mut mil_features = 0usize;
+    for el in &military.elements {
+        mil_features += 1;
+        match el.kind.as_str() {
+            "node" => {
+                if let Some(p) = el.position() {
+                    mil.push(Shape::Point(frame.to_local(p.lon, p.lat)));
+                }
+            }
+            "way" => {
+                if let Some(g) = &el.geometry {
+                    let pts: Vec<Pt> = project(frame, g).into_iter().flatten().collect();
+                    if pts.len() >= 3 && pts.first() == pts.last() {
+                        mil.push(Shape::Area(pts));
+                    } else if pts.len() >= 2 {
+                        mil.push(Shape::Line(pts));
+                    }
+                }
+            }
+            "relation" => {
+                for m in &el.members {
+                    if let Some(g) = &m.geometry {
+                        let pts: Vec<Pt> = project(frame, g).into_iter().flatten().collect();
+                        if pts.len() >= 4 && pts.first() == pts.last() {
+                            mil.push(Shape::Area(pts));
+                        } else if pts.len() >= 2 {
+                            mil.push(Shape::Line(pts));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (mil, mil_features)
 }
 
 #[derive(Debug)]
@@ -173,7 +248,37 @@ struct Building {
     long: f64,
     short: f64,
     yaw_deg: f64,
-    h_m: f64,
+    /// Height from the tags, when they give one.
+    tagged: Option<(f64, HeightSource)>,
+    /// Class default (plus any mapped roof).
+    default_h_m: f64,
+    /// Footprint ring without the closing point (for the surface-model estimate).
+    ring: Vec<Pt>,
+}
+
+/// Which rule gave a building its height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HeightSource {
+    /// The `height` tag.
+    Mapped,
+    /// `building:levels` (and roof tags).
+    Levels,
+    /// Estimated from the Copernicus surface model ([`dsm_height_estimate`]).
+    DsmEstimate,
+    /// The class default.
+    Default,
+}
+
+impl HeightSource {
+    pub const ALL: [HeightSource; 4] = [HeightSource::Mapped, HeightSource::Levels, HeightSource::DsmEstimate, HeightSource::Default];
+    pub fn name(self) -> &'static str {
+        match self {
+            HeightSource::Mapped => "mapped",
+            HeightSource::Levels => "levels",
+            HeightSource::DsmEstimate => "dsm_estimate",
+            HeightSource::Default => "default",
+        }
+    }
 }
 
 pub(crate) fn is_military_tags(tags: &BTreeMap<String, String>) -> bool {
@@ -187,20 +292,153 @@ fn inside(rect: (f64, f64, f64, f64), p: Pt) -> bool {
 }
 
 /// Project a geometry list; `None` entries stay `None`.
-fn project(frame: &Frame, geom: &[Option<LatLon>]) -> Vec<Option<Pt>> {
+pub(crate) fn project(frame: &Frame, geom: &[Option<LatLon>]) -> Vec<Option<Pt>> {
     geom.iter().map(|g| g.map(|g| frame.to_local(g.lon, g.lat))).collect()
 }
 
-fn building_height_m(tags: &BTreeMap<String, String>) -> f64 {
+fn roof_m(tags: &BTreeMap<String, String>) -> f64 {
     let get = |k: &str| tags.get(k).map(String::as_str);
-    if let Some(h) = parse_metres(get("height")) {
-        return h;
-    }
     let levels = |k: &str| get(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|l| *l > 0.0 && l.is_finite());
-    let base = levels("building:levels").map_or(DEFAULT_BUILDING_H_M, |l| l * LEVEL_H_M);
-    let roof = parse_metres(get("roof:height")).or_else(|| levels("roof:levels").map(|l| l * ROOF_LEVEL_H_M)).unwrap_or(0.0);
-    base + roof
+    parse_metres(get("roof:height")).or_else(|| levels("roof:levels").map(|l| l * ROOF_LEVEL_H_M)).unwrap_or(0.0)
 }
+
+/// Height from the tags: `height` (already includes the roof), else `building:levels` x 3 m plus the roof.
+fn tagged_height_m(tags: &BTreeMap<String, String>) -> Option<(f64, HeightSource)> {
+    let get = |k: &str| tags.get(k).map(String::as_str);
+    if let Some(h) = parse_metres(get("height")).filter(|h| *h > 0.0) {
+        return Some((h, HeightSource::Mapped));
+    }
+    let levels = get("building:levels").and_then(|v| v.trim().parse::<f64>().ok()).filter(|l| *l > 0.0 && l.is_finite())?;
+    Some((levels * LEVEL_H_M + roof_m(tags), HeightSource::Levels))
+}
+
+/// The class default: 3 m for garages, sheds, kiosks and the like, else 6 m; plus a mapped roof.
+fn default_height_m(tags: &BTreeMap<String, String>) -> f64 {
+    let small = tags.get("building").is_some_and(|b| SMALL_BUILDINGS.contains(&b.as_str()));
+    (if small { SMALL_BUILDING_H_M } else { DEFAULT_BUILDING_H_M }) + roof_m(tags)
+}
+
+/// Height and its source from the tags alone (no surface model).
+#[cfg(test)]
+fn building_height_m(tags: &BTreeMap<String, String>) -> (f64, HeightSource) {
+    tagged_height_m(tags).unwrap_or((default_height_m(tags), HeightSource::Default))
+}
+
+/// `p`-quantile (nearest rank) of `v`; sorts `v`.
+fn percentile(v: &mut [f64], p: f64) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[((v.len() - 1) as f64 * p).round() as usize]
+}
+
+/// Least-squares plane `h = a + b dx + c dy` through `(point, height)` samples, relative to `o`.
+fn fit_plane(samples: &[(Pt, f64)], o: Pt) -> impl Fn(Pt) -> f64 {
+    let (mut n, mut sx, mut sy, mut sxx, mut syy, mut sxy, mut sh, mut sxh, mut syh) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for ((x, y), h) in samples {
+        let (dx, dy) = (x - o.0, y - o.1);
+        n += 1.0;
+        sx += dx;
+        sy += dy;
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+        sh += h;
+        sxh += dx * h;
+        syh += dy * h;
+    }
+    let det3 = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let a = [[n, sx, sy], [sx, sxx, sxy], [sy, sxy, syy]];
+    let rhs = [sh, sxh, syh];
+    let d = det3(a);
+    let mean = if n > 0.0 { sh / n } else { 0.0 };
+    let coef = if d.abs() > 1e-9 {
+        let col = |k: usize| {
+            let mut m = a;
+            for r in 0..3 {
+                m[r][k] = rhs[r];
+            }
+            det3(m) / d
+        };
+        [col(0), col(1), col(2)]
+    } else {
+        [mean, 0.0, 0.0]
+    };
+    move |(x, y): Pt| coef[0] + coef[1] * (x - o.0) + coef[2] * (y - o.1)
+}
+
+/// A building's height from the Copernicus surface model, or `None` below confidence.
+///
+/// With the bare-earth `ground` of the build (see `crate::bare`), the estimate is the high
+/// ([`DSM_HIGH_PERCENTILE`]) value of surface minus ground over the inside samples. Without it:
+///
+/// Inside samples: the surface model (bilinear, at the sample's longitude/latitude) at the footprint centroid and
+/// on a [`DSM_INSIDE_STEP_M`] grid inside the footprint. Ground samples: 24 directions on rings
+/// [`DSM_RING_OFFSETS_M`] beyond half the long side (out to about 60 m). A plane fitted to the ground samples
+/// removes the slope; the estimate is the high ([`DSM_HIGH_PERCENTILE`]) inside residual minus the low
+/// ([`DSM_LOW_PERCENTILE`]) ground residual. Below confidence (`None`): a footprint under
+/// [`DSM_MIN_FOOTPRINT_M2`] (too small for 30 m posts), any sample without data, or an estimate outside
+/// [`DSM_ESTIMATE_RANGE_M`] (larger than [`DSM_IMPLAUSIBLE_M`] is an artefact; up to that it is clamped).
+pub fn dsm_height_estimate(frame: &Frame, dem: &Dem, ring: &[Pt], long_m: f64, ground: Option<&TerrainGrid>) -> Option<f64> {
+    let area = geo::ring_area(ring);
+    if area < DSM_MIN_FOOTPRINT_M2 || ring.len() < 3 {
+        return None;
+    }
+    let sample = |p: Pt| -> Option<(Pt, f64)> {
+        let (lon, lat) = frame.to_lonlat(p.0, p.1);
+        dem.sample(lon, lat).ok().map(|h| (p, h))
+    };
+    let c = geo::ring_centroid(ring);
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in ring {
+        (x0, y0, x1, y1) = (x0.min(p.0), y0.min(p.1), x1.max(p.0), y1.max(p.1));
+    }
+    let step = DSM_INSIDE_STEP_M.max(area.sqrt() / 8.0);
+    let mut inside = vec![sample(c)?];
+    let mut y = y0 + step / 2.0;
+    while y < y1 {
+        let mut x = x0 + step / 2.0;
+        while x < x1 {
+            if geo::point_in_ring((x, y), ring) {
+                inside.push(sample((x, y))?);
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if let Some(g) = ground {
+        // Bare-earth ground known: the surface above it.
+        let mut above: Vec<f64> = inside.iter().map(|(p, h)| h - g.height_mm_at(mm(p.0), mm(p.1)) as f64 / 1000.0).collect();
+        let est = percentile(&mut above, DSM_HIGH_PERCENTILE);
+        return (est.is_finite() && (DSM_ESTIMATE_RANGE_M.0..=DSM_IMPLAUSIBLE_M).contains(&est)).then(|| est.min(DSM_ESTIMATE_RANGE_M.1));
+    }
+    let mut ground = Vec::with_capacity(DSM_RING_OFFSETS_M.len() * 24);
+    for off in DSM_RING_OFFSETS_M {
+        let r = long_m / 2.0 + off;
+        for k in 0..24 {
+            let a = f64::from(k) * std::f64::consts::TAU / 24.0;
+            ground.push(sample((c.0 + r * a.cos(), c.1 + r * a.sin()))?);
+        }
+    }
+    let plane = fit_plane(&ground, c);
+    let mut ins: Vec<f64> = inside.iter().map(|(p, h)| h - plane(*p)).collect();
+    let mut gr: Vec<f64> = ground.iter().map(|(p, h)| h - plane(*p)).collect();
+    let est = percentile(&mut ins, DSM_HIGH_PERCENTILE) - percentile(&mut gr, DSM_LOW_PERCENTILE);
+    if !est.is_finite() || est < DSM_ESTIMATE_RANGE_M.0 || est > DSM_IMPLAUSIBLE_M {
+        return None;
+    }
+    Some(est.min(DSM_ESTIMATE_RANGE_M.1))
+}
+
+/// The text written to the summary next to the height counts.
+pub const BUILDING_HEIGHT_RULE: &str = "height: the mapped `height` tag (mapped), else `building:levels` x 3 m plus \
+`roof:height` or `roof:levels` x 1.5 m (levels), else an estimate from the Copernicus GLO-30 surface model \
+(dsm_estimate: the 90th percentile, over the footprint's centroid and a 3 m grid inside it, of the surface model \
+minus the bare-earth corrected ground of the pack, which was interpolated from the open ground in a ring just \
+outside the footprint; used only for footprints of at least 150 m2 and estimates of 3 to 150 m, clamped to 120 m), \
+else the class default (default: 3 m for garages, sheds, kiosks and similar, 6 m \
+otherwise, plus a mapped roof). Stored heights are clamped to 2.5-120 m in 0.1 m steps.";
 
 /// Join the outer member ways of a multipolygon into closed rings.
 pub(crate) fn assemble_rings(mut parts: Vec<Vec<Pt>>) -> (Vec<Vec<Pt>>, usize) {
@@ -247,6 +485,126 @@ struct Window {
     key: (usize, usize),
 }
 
+/// Every usable building footprint (12-2000 m2, centroid in the field, not military, not in the military buffer, not
+/// degenerate) with its tags' height, and the counts of the ones that were not usable.
+fn building_candidates(
+    frame: &Frame,
+    rect: (f64, f64, f64, f64),
+    buildings: &OsmDoc,
+    mil: &BufferedSet,
+    excluded: &mut Excluded,
+) -> (Vec<Building>, BTreeMap<&'static str, usize>) {
+    let mut b_stats: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut candidates: Vec<Building> = Vec::new();
+    let footprint = |id: String,
+                      ring: &[Pt],
+                      tags: &BTreeMap<String, String>,
+                      excluded: &mut Excluded,
+                      osm_id: i64,
+                      stats: &mut BTreeMap<&'static str, usize>,
+                      out: &mut Vec<Building>| {
+        let area = geo::ring_area(&ring[..ring.len().saturating_sub(1)]);
+        if area <= 0.0 {
+            *stats.entry("invalid").or_default() += 1;
+            return;
+        }
+        if area < MIN_BUILDING_M2 {
+            *stats.entry("too_small").or_default() += 1;
+            return;
+        }
+        if area > MAX_BUILDING_M2 {
+            *stats.entry("too_large").or_default() += 1;
+            return;
+        }
+        let c = geo::ring_centroid(&ring[..ring.len() - 1]);
+        if !inside(rect, c) {
+            *stats.entry("outside").or_default() += 1;
+            return;
+        }
+        if mil.contains(c) {
+            excluded.add("buildings", osm_id);
+            return;
+        }
+        let Some(r) = geo::min_rotated_rect(ring) else {
+            *stats.entry("invalid").or_default() += 1;
+            return;
+        };
+        if r.short < 1.5 {
+            *stats.entry("degenerate").or_default() += 1;
+            return;
+        }
+        // The entity sits at the box centre, which can lie a metre or so from the ring centroid: it must be on
+        // the terrain as well.
+        if !inside(rect, r.centre) {
+            *stats.entry("outside").or_default() += 1;
+            return;
+        }
+        let btype = tags.get("building").map(String::as_str).unwrap_or("");
+        out.push(Building {
+            id,
+            kind: if DEPOT_BUILDINGS.contains(&btype) { "depot" } else { "building" },
+            name: name_of(tags, &["name", "name:en"]),
+            centre: r.centre,
+            long: r.long,
+            short: r.short,
+            yaw_deg: r.yaw_deg,
+            tagged: tagged_height_m(tags),
+            default_h_m: default_height_m(tags),
+            ring: ring[..ring.len() - 1].to_vec(),
+        });
+    };
+    for el in &buildings.elements {
+        if is_military_tags(&el.tags) {
+            excluded.add("buildings", el.id);
+            continue;
+        }
+        match el.kind.as_str() {
+            "way" => {
+                let Some(g) = &el.geometry else { continue };
+                let pts = project(frame, g);
+                if pts.iter().any(Option::is_none) || pts.len() < 4 || pts.first() != pts.last() {
+                    *b_stats.entry("open_or_clipped").or_default() += 1;
+                    continue;
+                }
+                let ring: Vec<Pt> = pts.into_iter().flatten().collect();
+                footprint(format!("bldg-{}", el.id), &ring, &el.tags, excluded, el.id, &mut b_stats, &mut candidates);
+            }
+            "relation" => {
+                if el.tag("type") != Some("multipolygon") {
+                    continue;
+                }
+                let mut parts: Vec<Vec<Pt>> = Vec::new();
+                let mut clipped = false;
+                for m in el.members.iter().filter(|m| m.kind == "way" && (m.role == "outer" || m.role.is_empty())) {
+                    let Some(g) = &m.geometry else { clipped = true; continue };
+                    let pts = project(frame, g);
+                    if pts.iter().any(Option::is_none) {
+                        clipped = true;
+                        continue;
+                    }
+                    parts.push(pts.into_iter().flatten().collect());
+                }
+                let (rings, open) = assemble_rings(parts);
+                if clipped || open > 0 {
+                    *b_stats.entry("multipolygon_unassembled").or_default() += 1;
+                }
+                let many = rings.len() > 1;
+                for (k, ring) in rings.iter().enumerate() {
+                    let id = if many { format!("bldg-r{}-{k}", el.id) } else { format!("bldg-r{}", el.id) };
+                    footprint(id, ring, &el.tags, excluded, el.id, &mut b_stats, &mut candidates);
+                }
+            }
+            _ => {}
+        }
+    }
+    (candidates, b_stats)
+}
+
+/// The footprint rings (metres, no closing point) of every usable building, for the bare-earth correction.
+pub fn usable_footprints(frame: &Frame, rect: (f64, f64, f64, f64), buildings: &OsmDoc, mil: &BufferedSet) -> Vec<Vec<Pt>> {
+    building_candidates(frame, rect, buildings, mil, &mut Excluded::default()).0.into_iter().map(|b| b.ring).collect()
+}
+
 pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
     let frame = inp.frame;
     let rect = inp.rect;
@@ -255,41 +613,7 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
     let local = |lat: f64, lon: f64| frame.to_local(lon, lat);
 
     // ---- military exclusion ------------------------------------------------------------
-    let mut mil = BufferedSet::new(MILITARY_BUFFER_M);
-    let mut mil_features = 0usize;
-    for el in &inp.osm.military.elements {
-        mil_features += 1;
-        match el.kind.as_str() {
-            "node" => {
-                if let Some(p) = el.position() {
-                    mil.push(Shape::Point(local(p.lat, p.lon)));
-                }
-            }
-            "way" => {
-                if let Some(g) = &el.geometry {
-                    let pts: Vec<Pt> = project(frame, g).into_iter().flatten().collect();
-                    if pts.len() >= 3 && pts.first() == pts.last() {
-                        mil.push(Shape::Area(pts));
-                    } else if pts.len() >= 2 {
-                        mil.push(Shape::Line(pts));
-                    }
-                }
-            }
-            "relation" => {
-                for m in &el.members {
-                    if let Some(g) = &m.geometry {
-                        let pts: Vec<Pt> = project(frame, g).into_iter().flatten().collect();
-                        if pts.len() >= 4 && pts.first() == pts.last() {
-                            mil.push(Shape::Area(pts));
-                        } else if pts.len() >= 2 {
-                            mil.push(Shape::Line(pts));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    let (mil, mil_features) = military_set(frame, &inp.osm.military);
     let is_military = |tags: &BTreeMap<String, String>, p: Option<Pt>| -> bool {
         is_military_tags(tags) || p.is_some_and(|p| mil.contains(p))
     };
@@ -504,101 +828,7 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
     }
 
     // ---- buildings -----------------------------------------------------------------------
-    let mut b_stats: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut candidates: Vec<Building> = Vec::new();
-    let footprint = |id: String,
-                      ring: &[Pt],
-                      tags: &BTreeMap<String, String>,
-                      excluded: &mut Excluded,
-                      osm_id: i64,
-                      stats: &mut BTreeMap<&'static str, usize>,
-                      out: &mut Vec<Building>| {
-        let area = geo::ring_area(&ring[..ring.len().saturating_sub(1)]);
-        if area <= 0.0 {
-            *stats.entry("invalid").or_default() += 1;
-            return;
-        }
-        if area < MIN_BUILDING_M2 {
-            *stats.entry("too_small").or_default() += 1;
-            return;
-        }
-        if area > MAX_BUILDING_M2 {
-            *stats.entry("too_large").or_default() += 1;
-            return;
-        }
-        let c = geo::ring_centroid(&ring[..ring.len() - 1]);
-        if !inside(rect, c) {
-            *stats.entry("outside").or_default() += 1;
-            return;
-        }
-        if mil.contains(c) {
-            excluded.add("buildings", osm_id);
-            return;
-        }
-        let Some(r) = geo::min_rotated_rect(ring) else {
-            *stats.entry("invalid").or_default() += 1;
-            return;
-        };
-        if r.short < 1.5 {
-            *stats.entry("degenerate").or_default() += 1;
-            return;
-        }
-        let btype = tags.get("building").map(String::as_str).unwrap_or("");
-        out.push(Building {
-            id,
-            kind: if DEPOT_BUILDINGS.contains(&btype) { "depot" } else { "building" },
-            name: name_of(tags, &["name", "name:en"]),
-            centre: r.centre,
-            long: r.long,
-            short: r.short,
-            yaw_deg: r.yaw_deg,
-            h_m: building_height_m(tags),
-        });
-    };
-    for el in &inp.osm.buildings.elements {
-        if is_military_tags(&el.tags) {
-            excluded.add("buildings", el.id);
-            continue;
-        }
-        match el.kind.as_str() {
-            "way" => {
-                let Some(g) = &el.geometry else { continue };
-                let pts = project(frame, g);
-                if pts.iter().any(Option::is_none) || pts.len() < 4 || pts.first() != pts.last() {
-                    *b_stats.entry("open_or_clipped").or_default() += 1;
-                    continue;
-                }
-                let ring: Vec<Pt> = pts.into_iter().flatten().collect();
-                footprint(format!("bldg-{}", el.id), &ring, &el.tags, &mut excluded, el.id, &mut b_stats, &mut candidates);
-            }
-            "relation" => {
-                if el.tag("type") != Some("multipolygon") {
-                    continue;
-                }
-                let mut parts: Vec<Vec<Pt>> = Vec::new();
-                let mut clipped = false;
-                for m in el.members.iter().filter(|m| m.kind == "way" && (m.role == "outer" || m.role.is_empty())) {
-                    let Some(g) = &m.geometry else { clipped = true; continue };
-                    let pts = project(frame, g);
-                    if pts.iter().any(Option::is_none) {
-                        clipped = true;
-                        continue;
-                    }
-                    parts.push(pts.into_iter().flatten().collect());
-                }
-                let (rings, open) = assemble_rings(parts);
-                if clipped || open > 0 {
-                    *b_stats.entry("multipolygon_unassembled").or_default() += 1;
-                }
-                let many = rings.len() > 1;
-                for (k, ring) in rings.iter().enumerate() {
-                    let id = if many { format!("bldg-r{}-{k}", el.id) } else { format!("bldg-r{}", el.id) };
-                    footprint(id, ring, &el.tags, &mut excluded, el.id, &mut b_stats, &mut candidates);
-                }
-            }
-            _ => {}
-        }
-    }
+    let (candidates, b_stats) = building_candidates(frame, rect, &inp.osm.buildings, &mil, &mut excluded);
     let usable_footprints = candidates.len();
 
     // ---- the route: best window of the longest chain ------------------------------------------
@@ -624,12 +854,14 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
     // ---- air path heights ---------------------------------------------------------------------
     let wp_xy: Vec<(i64, i64)> = air_towers.iter().map(|t| (mm(t.x), mm(t.y))).collect();
     let mut wp_z: Vec<i64> = Vec::new();
+    // Clearance is measured over the surface model (roofs and canopy), not the corrected ground.
+    let clearance_grid = inp.surface.unwrap_or(inp.terrain);
     if !air_towers.is_empty() {
         wp_z = air_towers
             .iter()
             .zip(&wp_xy)
             .map(|(t, (x, y))| {
-                let g = inp.terrain.height_mm_at(*x, *y);
+                let g = clearance_grid.height_mm_at(*x, *y);
                 let z = g + ((AIR_CLEARANCE_M * 1000.0) as i64).max(t.h_mm + 12_000);
                 (z as f64 / 100.0).ceil() as i64 * 100
             })
@@ -646,7 +878,7 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
                 for s in 0..=steps {
                     let f = s as f64 / steps as f64;
                     let z = wp_z[k] as f64 + (wp_z[k + 1] - wp_z[k]) as f64 * f;
-                    let g = inp.terrain.height_mm_at(
+                    let g = clearance_grid.height_mm_at(
                         rte(x0 as f64 + (x1 - x0) as f64 * f),
                         rte(y0 as f64 + (y1 - y0) as f64 * f),
                     );
@@ -751,13 +983,33 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
     };
     let mut ordered: Vec<(f64, Building)> = candidates.into_iter().map(|b| (focus_dist(b.centre), b)).collect();
     ordered.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.as_bytes().cmp(b.1.id.as_bytes())));
-    let dropped_by_cap = ordered.len().saturating_sub(inp.max_buildings);
-    ordered.truncate(inp.max_buildings);
+    let cap = inp.max_buildings.unwrap_or(usize::MAX);
+    let dropped_by_cap = ordered.len().saturating_sub(cap);
+    ordered.truncate(cap);
     let buildings: Vec<Building> = ordered.into_iter().map(|(_, b)| b).collect();
     notes.push(format!(
         "buildings: {usable_footprints} usable footprints, {} kept{}",
         buildings.len(),
-        if dropped_by_cap > 0 { format!(", {dropped_by_cap} dropped by the cap of {}", inp.max_buildings) } else { String::new() }
+        if dropped_by_cap > 0 { format!(", {dropped_by_cap} dropped by the cap of {cap}") } else { String::new() }
+    ));
+    // Heights: tags first, else the surface model, else the class default.
+    let mut height_sources: BTreeMap<HeightSource, usize> = HeightSource::ALL.iter().map(|s| (*s, 0)).collect();
+    let heights: Vec<f64> = buildings
+        .iter()
+        .map(|b| {
+            let (h, src) = b.tagged.or_else(|| {
+                inp.dem
+                    .and_then(|dem| dsm_height_estimate(frame, dem, &b.ring, b.long, inp.surface.map(|_| inp.terrain)))
+                    .map(|h| (h, HeightSource::DsmEstimate))
+            })
+            .unwrap_or((b.default_h_m, HeightSource::Default));
+            *height_sources.entry(src).or_default() += 1;
+            h
+        })
+        .collect();
+    notes.push(format!(
+        "building heights: {}",
+        height_sources.iter().map(|(s, n)| format!("{n} {}", s.name())).collect::<Vec<_>>().join(", ")
     ));
 
     // ---- entities -----------------------------------------------------------------------------------
@@ -800,7 +1052,7 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
             "status": "intact",
         }));
     }
-    for b in &buildings {
+    for (b, h_m) in buildings.iter().zip(&heights) {
         entities.push(json!({
             "id": b.id, "kind": b.kind, "name": b.name,
             "pos": {"x_mm": mm(b.centre.0), "y_mm": mm(b.centre.1)},
@@ -809,7 +1061,7 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
                 "type": "box",
                 "length_mm": mm(b.long).clamp(3_000, 150_000),
                 "width_mm": mm(b.short).clamp(2_500, 100_000),
-                "height_mm": quantise_mm(b.h_m, 2.5, 80.0),
+                "height_mm": quantise_mm(*h_m, BUILDING_H_RANGE_M.0, BUILDING_H_RANGE_M.1),
             },
             "status": "intact",
         }));
@@ -901,7 +1153,11 @@ pub fn build_world(inp: &WorldInput) -> Result<WorldResult, AreaError> {
         },
         "buildings_cap": {
             "max": inp.max_buildings, "usable": usable_footprints, "kept": n_bldg, "dropped_by_cap": dropped_by_cap,
-            "rule": "when more footprints are usable than the cap, the ones nearest the route and the flight line (or the centre of the area when there is neither) are kept, ties by id",
+            "rule": "no cap by default: every usable footprint is kept. With --max-buildings N, when more footprints are usable than N, the ones nearest the route and the flight line (or the centre of the area when there is neither) are kept, ties by id",
+        },
+        "buildings_height": {
+            "height_source": height_sources.iter().map(|(s, n)| (s.name().to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
+            "rule": BUILDING_HEIGHT_RULE,
         },
         "route": route.as_ref().map(|r| json!({"id": "main-road", "length_m": (route_len_m.unwrap() * 10.0).round() / 10.0, "segments": r.segments.len(), "vertices": r.vertices.len()})),
         "air_path": if waypoints.is_empty() { Value::Null } else { json!({
@@ -1184,16 +1440,66 @@ mod tests {
 
     #[test]
     fn building_heights_follow_the_tag_rules() {
+        use HeightSource::*;
         let t = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect::<BTreeMap<_, _>>();
-        assert_eq!(building_height_m(&t(&[("height", "12,5 m")])), 12.5);
-        assert_eq!(building_height_m(&t(&[("building:levels", "4")])), 12.0);
-        assert_eq!(building_height_m(&t(&[("building:levels", "2"), ("roof:height", "3")])), 9.0);
-        assert_eq!(building_height_m(&t(&[("building:levels", "2"), ("roof:levels", "2")])), 9.0);
-        assert_eq!(building_height_m(&t(&[("height", "10"), ("roof:height", "3")])), 10.0, "height already includes the roof");
-        assert_eq!(building_height_m(&t(&[("building:levels", "x")])), 6.0);
-        assert_eq!(building_height_m(&t(&[])), 6.0);
-        assert_eq!(quantise_mm(1.0, 2.5, 80.0), 2500);
-        assert_eq!(quantise_mm(200.0, 2.5, 80.0), 80_000);
+        assert_eq!(building_height_m(&t(&[("height", "12,5 m")])), (12.5, Mapped));
+        assert_eq!(building_height_m(&t(&[("building:levels", "4")])), (12.0, Levels));
+        assert_eq!(building_height_m(&t(&[("building:levels", "2"), ("roof:height", "3")])), (9.0, Levels));
+        assert_eq!(building_height_m(&t(&[("building:levels", "2"), ("roof:levels", "2")])), (9.0, Levels));
+        assert_eq!(building_height_m(&t(&[("height", "10"), ("roof:height", "3")])), (10.0, Mapped), "height already includes the roof");
+        assert_eq!(building_height_m(&t(&[("building:levels", "x")])), (6.0, Default));
+        assert_eq!(building_height_m(&t(&[])), (6.0, Default));
+        assert_eq!(building_height_m(&t(&[("height", "0")])), (6.0, Default), "a zero height is not a height");
+        assert_eq!(building_height_m(&t(&[("building", "garages")])), (3.0, Default), "class default of garages");
+        assert_eq!(building_height_m(&t(&[("building", "shed"), ("roof:height", "1")])), (4.0, Default));
+        assert_eq!(quantise_mm(1.0, 2.5, 120.0), 2500);
+        assert_eq!(quantise_mm(200.0, BUILDING_H_RANGE_M.0, BUILDING_H_RANGE_M.1), 120_000);
+    }
+
+    /// A synthetic surface model in the local frame: 1" x 1.5" posts (about 31 x 30 m, like GLO-30 at 50 N)
+    /// over a 3 km box, with `h(x, y)` sampled at each post.
+    fn synthetic_dsm(frame: &Frame, h: impl Fn(f64, f64) -> f64) -> crate::dem::Dem {
+        let (lon0, lat0) = frame.to_lonlat(-1500.0, -1500.0);
+        let (lon1, lat1) = frame.to_lonlat(1500.0, 1500.0);
+        let (dx, dy) = (1.5 / 3600.0, 1.0 / 3600.0);
+        let (w, hh) = (((lon1 - lon0) / dx).ceil() as usize, ((lat1 - lat0) / dy).ceil() as usize);
+        let (left, top) = (lon0 - dx / 2.0, lat1 + dy / 2.0);
+        let mut data = Vec::with_capacity(w * hh);
+        for r in 0..hh {
+            for c in 0..w {
+                let (lon, lat) = (left + (c as f64 + 0.5) * dx, top - (r as f64 + 0.5) * dy);
+                let (x, y) = frame.to_local(lon, lat);
+                data.push(h(x, y) as f32);
+            }
+        }
+        crate::dem::Dem::new(vec![crate::dem::Tile::whole("synthetic", left, top, dx, dy, w, hh, data)])
+    }
+
+    fn square(cx: f64, cy: f64, side: f64) -> Vec<Pt> {
+        let s = side / 2.0;
+        vec![(cx - s, cy - s), (cx + s, cy - s), (cx + s, cy + s), (cx - s, cy + s)]
+    }
+
+    #[test]
+    fn the_surface_model_estimate_finds_a_tall_block_on_a_slope_and_declines_below_confidence() {
+        let frame = Frame::new(362_300_000, 499_900_000);
+        // Ground: a 4 % slope rising east. A 90 x 90 m block 30 m tall centred at (300, 200); a small
+        // 6 m bump of 20 x 20 m at (-600, -400) that a 30 m model cannot resolve as a building.
+        let ground = |x: f64, _y: f64| 120.0 + 0.04 * x;
+        let dsm = synthetic_dsm(&frame, |x, y| {
+            let block = (x - 300.0).abs() <= 45.0 && (y - 200.0).abs() <= 45.0;
+            ground(x, y) + if block { 30.0 } else { 0.0 }
+        });
+        let fp = square(300.0, 200.0, 40.0); // 1600 m2 footprint in the middle of the block
+        let est = dsm_height_estimate(&frame, &dsm, &fp, 40.0, None).expect("a large tall block is confident");
+        assert!((24.0..=32.0).contains(&est), "estimate {est} m for a 30 m block (slope removed)");
+        // Too small a footprint: below confidence.
+        assert_eq!(dsm_height_estimate(&frame, &dsm, &square(300.0, 200.0, 10.0), 10.0, None), None);
+        // A large footprint on bare sloping ground: no building in the model, below 3 m, so no estimate.
+        assert_eq!(dsm_height_estimate(&frame, &dsm, &square(-600.0, -400.0, 30.0), 30.0, None), None);
+        // A model without data there: no estimate rather than an error.
+        let nodata = synthetic_dsm(&frame, |_, _| f64::NAN);
+        assert_eq!(dsm_height_estimate(&frame, &nodata, &fp, 40.0, None), None);
     }
 
     #[test]

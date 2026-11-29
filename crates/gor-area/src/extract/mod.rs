@@ -51,6 +51,8 @@ pub struct Manifest {
     pub stats: Value,
     /// Area the extract covers: west, south, east, north in 1e-7 degree.
     pub coverage_e7: Option<(i64, i64, i64, i64)>,
+    /// Index format version (1 has no map-layer elements).
+    pub version: u32,
 }
 
 /// An opened index (`<cache>/extract/`).
@@ -81,8 +83,13 @@ impl ExtractIndex {
             )
         })?;
         let v: Value = serde_json::from_str(&text).map_err(|e| bad("extract", &dir, format!("manifest.json is damaged ({e})")))?;
-        if v["version"] != json!(index::INDEX_VERSION) {
-            return Err(bad("extract", &dir, format!("it has version {}, this tool reads version {}", v["version"], index::INDEX_VERSION)));
+        let version = v["version"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        if !(index::MIN_INDEX_VERSION..=index::INDEX_VERSION).contains(&version) {
+            return Err(bad(
+                "extract",
+                &dir,
+                format!("it has version {}, this tool reads versions {} to {}", v["version"], index::MIN_INDEX_VERSION, index::INDEX_VERSION),
+            ));
         }
         if v["complete"] != json!(true) {
             return Err(bad("extract", &dir, "the index run did not finish"));
@@ -96,9 +103,10 @@ impl ExtractIndex {
             let mut it = first.split('_').filter_map(|x| x.parse::<i64>().ok());
             if let (Some(ix), Some(iy)) = (it.next(), it.next()) {
                 let counts = &v["tile_counts"][first.as_str()];
-                for (k, f) in [0u8, 1, 2].iter().enumerate() {
-                    if counts[k].as_u64().unwrap_or(0) > 0 && !index::tile_path(&dir, ix, iy, *f).exists() {
-                        return Err(bad("extract", &dir, format!("tile file {} is missing", index::tile_path(&dir, ix, iy, *f).display())));
+                let kinds = counts.as_array().map_or(0, Vec::len).min(model::FILE_LETTER.len());
+                for f in 0..kinds as u8 {
+                    if counts[f as usize].as_u64().unwrap_or(0) > 0 && !index::tile_path(&dir, ix, iy, f).exists() {
+                        return Err(bad("extract", &dir, format!("tile file {} is missing", index::tile_path(&dir, ix, iy, f).display())));
                     }
                 }
             }
@@ -118,6 +126,7 @@ impl ExtractIndex {
                     let c = v["coverage_e7"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect::<Vec<_>>());
                     c.filter(|c| c.len() == 4).map(|c| (c[0], c[1], c[2], c[3]))
                 },
+                version,
             },
         })
     }
@@ -219,6 +228,17 @@ impl ExtractIndex {
     /// The Overpass-shaped document of one query class (`osm::CLASSES`) for a box.
     pub fn class_doc(&self, class: &str, bbox: BBox) -> Result<Value, AreaError> {
         let step = crate::osm::step_of(class);
+        if crate::osm::is_layer_class(class) && self.manifest.version < 2 {
+            return Err(AreaError::new(
+                step,
+                format!(
+                    "the extract index in {} (version {}) was built before map layers were supported, so it cannot answer '{class}'",
+                    self.dir.display(),
+                    self.manifest.version
+                ),
+                "run `gor-area extract index --pbf <file> --cache-dir <dir>` again, use --source overpass, or pass --no-layers",
+            ));
+        }
         let recs = self.collect(step, class, (bbox.west, bbox.south, bbox.east, bbox.north))?;
         Ok(self.doc(recs, class))
     }

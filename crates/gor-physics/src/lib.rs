@@ -9,6 +9,9 @@
 //! * [`PhysicsScene::build`] validates it, writes the MJCF ([`PhysicsScene::model_xml`], a pure
 //!   function of the input) and compiles it.
 //! * [`PhysicsScene::update_terrain`] swaps height samples in place for brush edits.
+//! * [`layers_for`] cuts a real-terrain pack's map layers for a neighbourhood and
+//!   [`PhysicsScene::build_layered`] paints them into the terrain texture and adds trees
+//!   (display only: no collision, no ray hits).
 //!
 //! Frame: x east, y north, z up. Scene coordinates are exercise-wide millimetres minus the
 //! neighbourhood origin (x and y only; z is absolute), in metres.
@@ -43,6 +46,7 @@ mod error;
 mod grid;
 mod layout;
 mod lines;
+mod maplayers;
 mod mjcf;
 mod models;
 mod neighbourhood;
@@ -51,9 +55,13 @@ mod texture;
 
 pub use error::PhysicsError;
 pub use layout::limits;
+pub use maplayers::{
+    GroundLook, LAYER_TEXEL_MM, MAX_IMAGERY_SIDE, MAX_LAYER_TEXTURE_SIDE, MAX_TREES, SceneExtras, SceneImagery,
+    TREE_GROUP, layers_for, scene_input_from_json,
+};
 pub use mjcf::SceneOptions;
 pub use neighbourhood::neighbourhood_for;
-pub use scene::{PhysicsScene, RayHit, RayTarget, SceneData, SceneStats};
+pub use scene::{LayerStats, PhysicsScene, RayHit, RayTarget, SceneData, SceneStats};
 
 /// Where `build.rs` found the `mujoco.dll` it copied (Windows), for error messages.
 pub const MUJOCO_DLL_SOURCE: Option<&str> = option_env!("GOR_MUJOCO_DLL_SOURCE");

@@ -7,6 +7,8 @@ use crate::layout::{self, Layout, RoutePiece, Spec, Um3};
 use crate::mjcf::{self, SceneOptions};
 use crate::texture;
 use gor_core::geom::{PointMm, PosMm, RectMm};
+use crate::maplayers::SceneExtras;
+use gor_core::layers::MapLayers;
 use gor_core::scene3d::SceneNeighbourhood;
 use gor_core::terrain::HeightPatch;
 use mujoco_rs::prelude::*;
@@ -38,6 +40,22 @@ pub struct SceneStats {
     pub vehicle_count: usize,
     /// Size of the compiled `mjModel`, bytes.
     pub mjmodel_bytes: usize,
+}
+
+/// What the map layers of a real-terrain pack added to a scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerStats {
+    /// Areas and lines the terrain texture was painted from.
+    pub areas: usize,
+    pub lines: usize,
+    /// Width and height of the layered terrain texture, texels (0 x 0 without layers).
+    pub texture_size: [u32; 2],
+    /// Individually mapped trees.
+    pub mapped_trees: usize,
+    /// Trees placed for illustration inside woods, parks, orchards, cemeteries and scrub.
+    pub placed_trees: usize,
+    /// The ground is the satellite photograph (else the land-cover painting).
+    pub satellite: bool,
 }
 
 /// What a ray hit.
@@ -80,6 +98,8 @@ struct Ids {
     wire_geoms: Vec<usize>,
     /// The body that holds the wires, when there are any.
     wires_body: Option<usize>,
+    /// Parallel to `Layout::trees`: the crown geom and the trunk geom, if any.
+    tree_geoms: Vec<(usize, Option<usize>)>,
     vehicles: BTreeMap<String, VehicleSlot>,
 }
 
@@ -165,6 +185,19 @@ impl Ids {
         } else {
             Some(find(MjtObjBase::mjOBJ_BODY, mjcf::WIRES_BODY)?)
         };
+        let tree_geoms = layout
+            .trees
+            .iter()
+            .map(|t| {
+                let crown = find(MjtObjBase::mjOBJ_GEOM, &t.name)?;
+                let trunk = if t.trunk {
+                    Some(find(MjtObjBase::mjOBJ_GEOM, &format!("{}:trunk", t.name))?)
+                } else {
+                    None
+                };
+                Ok((crown, trunk))
+            })
+            .collect::<Result<Vec<_>, PhysicsError>>()?;
         let mut vehicles = BTreeMap::new();
         for v in &layout.vehicles {
             let body = find(MjtObjBase::mjOBJ_BODY, &format!("vehicle:{}", v.id))?;
@@ -191,6 +224,7 @@ impl Ids {
             ribbon_geoms,
             wire_geoms,
             wires_body,
+            tree_geoms,
             vehicles,
         })
     }
@@ -219,12 +253,16 @@ fn write_hfield_block(
 /// Name of the terrain colour texture declared (empty) in the MJCF.
 const TERRAIN_TEXTURE: &str = "terrain_tex";
 
-/// Bakes the colour map of `grid` into the compiled model's terrain texture.
-fn write_terrain_texture(model: &mut MjModel, grid: &Grid) -> Result<(), PhysicsError> {
+/// Bakes the colour map of the scene's terrain into the compiled model's terrain texture: the
+/// painted map layers shaded by the relief when there are layers, the relief tint otherwise.
+fn write_terrain_texture(model: &mut MjModel, spec: &Spec) -> Result<(), PhysicsError> {
     let id = model
         .name_to_id(MjtObjBase::mjOBJ_TEXTURE, TERRAIN_TEXTURE)
         .ok_or_else(|| PhysicsError::Internal("compiled model has no terrain texture".into()))?;
-    let (w, h, px) = texture::bake(grid);
+    let (w, h, px) = match &spec.layers {
+        Some(l) => (l.cover.w, l.cover.h, texture::bake_layered(&spec.grid, &l.cover)),
+        None => texture::bake(&spec.grid),
+    };
     let size_ok = model.tex_width()[id] as u32 == w
         && model.tex_height()[id] as u32 == h
         && model.tex_nchannel()[id] == 3;
@@ -285,8 +323,9 @@ fn capsule_params(piece: &RoutePiece) -> CapsuleParams {
     }
 }
 
-/// Moves entity bodies and route pieces onto the current ground.
-fn reseat(model: &mut MjModel, ids: &Ids, layout: &Layout) {
+/// Moves entity bodies, route pieces and trees onto the current ground (`old` is the layout the
+/// model was last seated with).
+fn reseat(model: &mut MjModel, ids: &Ids, layout: &Layout, old: &Layout) {
     for (placement, &body) in layout.entities.iter().zip(&ids.entity_bodies) {
         model.body_pos_mut()[body][2] = um_to_m(placement.body_pos_um[2]);
     }
@@ -302,6 +341,18 @@ fn reseat(model: &mut MjModel, ids: &Ids, layout: &Layout) {
             model.geom_size_mut()[geom] = p.size;
             model.geom_rbound_mut()[geom] = p.rbound;
             model.geom_aabb_mut()[geom] = p.aabb;
+        }
+    }
+    // A tree only moves up or down with the ground. MuJoCo keeps a mesh geom's frame at the
+    // mesh's centre, so the crown is shifted by the change rather than set from the base.
+    for ((tree, was), &(crown, trunk)) in layout.trees.iter().zip(&old.trees).zip(&ids.tree_geoms) {
+        let dz = um_to_m(tree.base_um[2]) - um_to_m(was.base_um[2]);
+        if dz != 0.0 {
+            model.geom_pos_mut()[crown][2] += dz;
+        }
+        if let Some(trunk) = trunk {
+            let (_, height) = crate::maplayers::trunk_box(tree.shape);
+            model.geom_pos_mut()[trunk][2] = um_to_m(tree.base_um[2] + height / 2);
         }
     }
 }
@@ -323,8 +374,34 @@ impl PhysicsScene {
         n: &SceneNeighbourhood,
         opts: &SceneOptions,
     ) -> Result<PhysicsScene, PhysicsError> {
+        Self::build_with_extras(n, &SceneExtras::default(), opts)
+    }
+
+    /// [`build_with`](Self::build_with) plus the map layers of a real-terrain pack around the
+    /// neighbourhood (see [`crate::layers_for`]): the terrain texture is painted from the land
+    /// cover, roads, rail and water, and trees are added. Layers are display only: nothing from
+    /// them collides, is hit by [`cast_ray`](Self::cast_ray) or changes a read-back. Empty layers
+    /// give exactly the scene [`build_with`](Self::build_with) gives.
+    pub fn build_layered(
+        n: &SceneNeighbourhood,
+        layers: &MapLayers,
+        opts: &SceneOptions,
+    ) -> Result<PhysicsScene, PhysicsError> {
+        let extras = SceneExtras { layers: layers.clone(), ..SceneExtras::default() };
+        Self::build_with_extras(n, &extras, opts)
+    }
+
+    /// [`build_layered`](Self::build_layered) with a window of the pack's satellite photograph and
+    /// the choice of ground ([`GroundLook`](crate::GroundLook)): with `satellite` the terrain
+    /// texture is the photograph (roads, rail and waterways lightly over it with
+    /// `roads_over_photo`), otherwise the land-cover painting. Trees are the same either way.
+    pub fn build_with_extras(
+        n: &SceneNeighbourhood,
+        extras: &SceneExtras,
+        opts: &SceneOptions,
+    ) -> Result<PhysicsScene, PhysicsError> {
         opts.validate()?;
-        let spec = layout::validate(n)?;
+        let spec = layout::validate(n, extras)?;
         let layout = Layout::compute(&spec)?;
         let xml = mjcf::render(&spec, &layout, opts);
 
@@ -339,7 +416,7 @@ impl PhysicsScene {
             spec.grid.cols,
             spec.grid.rows,
         );
-        write_terrain_texture(&mut model, &spec.grid)?;
+        write_terrain_texture(&mut model, &spec)?;
         let mut data =
             MjData::try_new(Box::new(model)).map_err(|e| PhysicsError::Data(e.to_string()))?;
         data.forward_kinematics();
@@ -464,10 +541,11 @@ impl PhysicsScene {
         let unit = [dir[0] / norm, dir[1] / norm, dir[2] / norm];
         let (x, y) = self.scene_xy(from.x_mm, from.y_mm);
         let start = [x, y, from.z_mm as f64 / 1000.0];
+        // Trees (group 3) are for looking at: no ray sees them.
         let groups: [u8; 6] = if solid_only {
             [1, 0, 0, 0, 0, 0]
         } else {
-            [1; 6]
+            [1, 1, 1, 0, 1, 1]
         };
         // The conductors between towers are for looking at: no ray stops on them.
         let (geom, dist) = self
@@ -618,6 +696,7 @@ impl PhysicsScene {
             || layout.ribbons.len() != self.layout.ribbons.len()
             || layout.wires.len() != self.layout.wires.len()
             || layout.entities.len() != self.layout.entities.len()
+            || layout.trees.len() != self.layout.trees.len()
         {
             return Err(PhysicsError::Internal(
                 "a terrain edit changed the number of drawn objects".into(),
@@ -634,8 +713,8 @@ impl PhysicsScene {
             cols,
             rows,
         );
-        write_terrain_texture(&mut model, &self.spec.grid)?;
-        reseat(&mut model, &self.ids, &layout);
+        write_terrain_texture(&mut model, &self.spec)?;
+        reseat(&mut model, &self.ids, &layout, &self.layout);
         self.data
             .try_swap_model(Box::new(model))
             .map_err(|e| PhysicsError::Internal(e.to_string()))?;
@@ -651,6 +730,21 @@ impl PhysicsScene {
         self.data
             .model()
             .name_to_id(MjtObjBase::mjOBJ_TEXTURE, TERRAIN_TEXTURE)
+    }
+
+    /// What the map layers added to the scene (all zero without layers).
+    pub fn layer_stats(&self) -> LayerStats {
+        match &self.spec.layers {
+            None => LayerStats::default(),
+            Some(l) => LayerStats {
+                areas: l.areas,
+                lines: l.lines,
+                texture_size: [l.cover.w, l.cover.h],
+                mapped_trees: l.mapped_trees,
+                placed_trees: l.trees.len() - l.mapped_trees,
+                satellite: l.satellite,
+            },
+        }
     }
 
     /// Size of the scene.

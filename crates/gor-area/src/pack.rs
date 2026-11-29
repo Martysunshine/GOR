@@ -43,6 +43,10 @@ pub struct PackParams<'a> {
     /// `terrain/<stem>.i16le` -> bytes, and `world.json`.
     pub terrain_files: &'a BTreeMap<String, Vec<u8>>,
     pub world_bytes: &'a [u8],
+    /// `layers.json` (canonical JSON), when the build made map layers.
+    pub layers_bytes: Option<&'a [u8]>,
+    /// The terrain had the bare-earth correction (buildings and vegetation brought down to the ground).
+    pub terrain_corrected: bool,
 }
 
 pub struct Assembled {
@@ -64,7 +68,24 @@ pub fn assemble(p: &PackParams) -> Assembled {
     for (k, v) in p.terrain_files {
         files.insert(k.clone(), v.clone());
     }
+    if let Some(layers) = p.layers_bytes {
+        files.insert(gor_core::pack::LAYERS_ASSET_PATH.into(), layers.to_vec());
+    }
     files.insert("ATTRIBUTION.md".into(), attribution(p).into_bytes());
+    let description = if p.layers_bytes.is_some() {
+        "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 \
+            elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, \
+            building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection \
+            flight and a road route, plus map layers for display (land cover, water, roads, railways, \
+            waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. \
+            Results are indicative and not validated for operational planning."
+    } else {
+        "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 \
+            elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, \
+            building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection \
+            flight and a road route. A civilian infrastructure-inspection exercise only. Results are indicative \
+            and not validated for operational planning."
+    };
 
     let mut assets: Vec<AssetEntry> = files
         .iter()
@@ -82,11 +103,7 @@ pub fn assemble(p: &PackParams) -> Assembled {
         "pack_version": p.retrieved.replace('-', "."),
         "title": p.title,
         "kind": "real_terrain",
-        "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 \
-            elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, \
-            building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection \
-            flight and a road route. A civilian infrastructure-inspection exercise only. Results are indicative \
-            and not validated for operational planning.",
+        "description": description,
         "frame": format!(
             "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse \
              Mercator (PROJ: {}) with its origin at lon {:.7}, lat {:.7} (WGS84 degrees) at local (0,0); \
@@ -142,6 +159,31 @@ fn attribution(p: &PackParams) -> String {
     };
     let proj = p.frame.proj_string();
     let (olon, olat) = (p.frame.lon0(), p.frame.lat0());
+    let layers_used = if p.layers_bytes.is_some() {
+        "\nFor the map layers (`layers.json`, display only): `landuse=forest|farmland|meadow|grass|orchard|vineyard|\
+allotments|residential|industrial|commercial|retail|cemetery|railway|recreation_ground|reservoir|basin`,
+`natural=wood|scrub|grassland|heath|wetland|water|sand|beach|tree`, `leisure=park|garden|pitch|golf_course`, `water=*`
+and `waterway=riverbank` areas (ways and multipolygon relations), all `highway=*` roads and paths,
+`railway=rail|light_rail|narrow_gauge|tram|subway`, `waterway=river|stream|canal` and `power=line|minor_line`."
+    } else {
+        ""
+    };
+    let layers_changes = if p.layers_bytes.is_some() {
+        " Map-layer features are projected to the local frame, clipped to the exercise area, simplified (about 0.5 m; \
+1.5 m for paths and tracks) and rounded to whole millimetres; lines in tunnels or culverts are left out; line widths \
+come from the `width` or `lanes` tag or a per-class default."
+    } else {
+        ""
+    };
+    let terrain_how = if p.terrain_corrected {
+        "
+Bare-earth correction: before rounding, samples under or within 30 m of building footprints and under forest,
+park and orchard areas were replaced by ground interpolated from the surrounding open ground (a harmonic fill, never
+above the surface model), so the stored terrain is approximately bare earth there."
+    } else {
+        ""
+    };
+    let layers_file = if p.layers_bytes.is_some() { " and `layers.json`" } else { "" };
     format!(
         "# Attribution: exercise pack `{id}`
 
@@ -182,7 +224,9 @@ provider, the licensor or any entity in charge of the Copernicus programme. Cope
 mark owned by the European Union; WorldDEM is a trade mark owned by Airbus Defence and Space GmbH.
 
 How the terrain was made: for each lattice sample (30 m spacing) the position in the local frame
-was converted to longitude/latitude and the DEM was sampled bilinearly, then rounded to 0.1 m.
+was converted to longitude/latitude and the DEM was sampled bilinearly, then rounded to 0.1 m.{terrain_how}
+Building heights that are not mapped in OpenStreetMap were estimated from the same surface model
+where the estimate is confident (the surface inside the footprint against the ground around it).
 
 ## 2. Infrastructure: OpenStreetMap
 
@@ -192,15 +236,16 @@ was converted to longitude/latitude and the DEM was sampled bilinearly, then rou
 
 Used: `power=tower`, `power=pole`, `power=line`, `power=substation`, `building=*` footprints (ways and
 `type=multipolygon` relations), `highway=trunk|primary|secondary|tertiary|unclassified|residential`, and
-`place=*` names.
+`place=*` names.{layers_used}
 Changes made: buildings are reduced to their minimum rotated rectangle with a height from the
-`height` or `building:levels` tag (default 6 m); substations become fixed-size depot boxes at their
-mapped position; poles are thinned to one per 100 m; features are
-clipped to the exercise area; operator tags are not copied. Features tagged `military=*`,
+`height` or `building:levels` tag, else estimated from the Copernicus surface model where that is
+confident, else a class default (6 m; 3 m for garages, sheds and kiosks); substations become fixed-size
+depot boxes at their mapped position; poles are thinned to one per 100 m; features are
+clipped to the exercise area; operator tags are not copied.{layers_changes} Features tagged `military=*`,
 `landuse=military` or `building=bunker|military|barracks` (and anything within 150 m of them) are excluded.
 
 The ODbL share-alike and attribution terms apply to the OpenStreetMap-derived content of
-`world.json`. Whether the pack as a whole is a \"Produced Work\" or a \"Derivative Database\" has not
+`world.json`{layers_file}. Whether the pack as a whole is a \"Produced Work\" or a \"Derivative Database\" has not
 been assessed by the tool's author; the owner should confirm before publishing the pack.
 
 ## 3. Coordinate frame
@@ -238,6 +283,10 @@ pub struct VerifyReport {
     pub routes: usize,
     pub air_paths: usize,
     pub stops: usize,
+    /// Map layers (`layers.json`): areas, lines and trees; all zero for a pack without layers.
+    pub layer_areas: usize,
+    pub layer_lines: usize,
+    pub layer_trees: usize,
 }
 
 /// Open, verify every asset hash, load the world and validate it, with the exercise loader the app uses.
@@ -257,6 +306,9 @@ pub fn verify_pack(dir: &Path) -> Result<VerifyReport, AreaError> {
         routes: world.routes.len(),
         air_paths: world.air_paths.len(),
         stops: world.stops.len(),
+        layer_areas: world.layers.areas.len(),
+        layer_lines: world.layers.lines.len(),
+        layer_trees: world.layers.trees.len(),
     })
 }
 

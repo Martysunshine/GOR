@@ -1,114 +1,129 @@
 {
   "assets": [
     {
-      "bytes": 4456,
+      "bytes": 7759,
       "path": "ATTRIBUTION.md",
-      "sha256": "1aa75c67af59c20317fed460e92697de92451190dd2f50c3b7b4c9b4ed598497"
+      "sha256": "6703de687a16d495380fab283ede12d982f14b0bae41e6e71990d09a2411ddad"
+    },
+    {
+      "bytes": 415,
+      "path": "imagery.json",
+      "sha256": "27395c9f97e6f98be89e2b6d4ce2e59cd8fc3e11e31d8c9115c2a0b0e55f0997"
+    },
+    {
+      "bytes": 1578233,
+      "path": "imagery.png",
+      "sha256": "665f37eb3114063d7470a1345caa1e0f51a58dd42f841db180197f532fbd87a1"
+    },
+    {
+      "bytes": 7295529,
+      "path": "layers.json",
+      "sha256": "60ed7bbe4de31f22c50073e239705f9f7d0588bd0e9947f1755d5369ea72f2c5"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0000_+0000.i16le",
-      "sha256": "3e91544dfd48b0a18dec88e8befc974c995bea9e59790f2b8882f2d553823239"
+      "sha256": "c7539db0479db10e08e1d8a386d37f01db53919f8ee88e559ad44780762f1455"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0000_+0001.i16le",
-      "sha256": "2080268f6c20b0f444844593e897bbac893f1343219ba9d3101d5fb363533f41"
+      "sha256": "45b4e03a4257d398f9d2aa530c644a80c99dededab507bc8e3851114991ba3f3"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0000_+0002.i16le",
-      "sha256": "d83c838bb60a536a17ce109c4b91180a235bc59554421cd125d3aa90fd511248"
+      "sha256": "4809a7aa2d705d64a3933e786b53214fe6c8125d3a6615be70a1762be306c75f"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0000_+0003.i16le",
-      "sha256": "25611ad749e07d9ab0703549ace593e9394776b4662f1e1ee4c6e8b9cb2c7bfa"
+      "sha256": "d0c5ea336a9b5381288e3abc305330cf6e533ca0579f1bc9ba3828984b42fe34"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0000_-0001.i16le",
-      "sha256": "b3cd7f0839522d5f0777508b61f3284efdde2b59ef5e41fb92322f7f5bbe5731"
+      "sha256": "0cfbf8384f7fce59be3e3ce814125729e1f423cc71a18354883cba5f06e46227"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0001_+0000.i16le",
-      "sha256": "073c91bd9ba03ee2bba2ba0b0c84e3ae0639467eb45989e51d498bb28d46da55"
+      "sha256": "11a0aab42713dc8ce4a7ce8126cc611c7da7a1c04ba0436288bc42dc76334b4b"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0001_+0001.i16le",
-      "sha256": "2f0e8ef8cf71ebcbc0620fcdfafe57299e7f56ca72d612c137fce91efffca5d5"
+      "sha256": "c5a38bc79a36aa3264182e533deca6bdfd67f051d56d5826c500372259411710"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0001_+0002.i16le",
-      "sha256": "a778564de9c15fb9d0b40bc9776b14a0c944507f2c6a06ea15ca482dabc0c09f"
+      "sha256": "82bb60933c60929ddd80026d4a5ccf83857cbe7be3135c7286ef0f5581d2f437"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0001_+0003.i16le",
-      "sha256": "396097a5c9657dc0a67ac408edd6d360f25ac5a0eccf30339d551b6bbc0c5ad2"
+      "sha256": "7a8b6bf2e624053b0225394f09782bc85582be3e7698d98821f0b654db951d31"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0001_-0001.i16le",
-      "sha256": "e7dff1c3aff5e3c05168c9907c161ead492481188fb0b65ed303aa2f06b8763e"
+      "sha256": "1f9850b25d512adc405ef0d26ed4622762dec5ef7f916e6477f47efe9a7b48a2"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0002_+0000.i16le",
-      "sha256": "7222e1a73bf1110bf4af719a4e67cf2171ed65e7d1f1165b41c5466199ba604b"
+      "sha256": "d9737892ad2e5a2afa1c316c953b8c4e7ca93a6f6d7cbc0644918ec15229b779"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0002_+0001.i16le",
-      "sha256": "55e66e30b8734a8516e305efd06a0d36a7128054f4e2a2d6a8e425cb1d11b62b"
+      "sha256": "b670b2808287ebe6fda2761e0119829f191dbd5c6f979785f0900e90cc96b086"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0002_+0002.i16le",
-      "sha256": "7aa9e3c6609adbf383e436c77dc75b79161e3ffbe3e34063057fed54ae17ab5f"
+      "sha256": "939baddb13faf3d1c250d80657915fd2166fc768a2be071ad532737f091ca403"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0002_+0003.i16le",
-      "sha256": "e59c5ea6f7a6146619ca0f10c9657d09b3d9ae89ae6e2f42cc9ddf82b44860ad"
+      "sha256": "4af63d65da93860efab9d36d4aa2f082969dc8aec98dd9af85e4e1881b93c446"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0002_-0001.i16le",
-      "sha256": "2668293a5863223f34257aba620c6fcaca1a23a8ffbec6a2a8f4d3bc1a3d474d"
+      "sha256": "3ae93eaa3df90728bfcd3cc6e203bd9afbd32091e0924afec6ae9246b98dd5a8"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0003_+0000.i16le",
-      "sha256": "eea7e09b872a902beecabbd1188c60d53e817e5f454a8867dfa65246ae61ca11"
+      "sha256": "83c090d6caa7091ce4e94ef9ddc4adeea10c2666881acef62837d5ffd3a45ad9"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0003_+0001.i16le",
-      "sha256": "80eb00899c3eb09528cc12e113054aaad98e9dbd8cc1ce1fe048cc3845c28b0c"
+      "sha256": "aa17b2371009736637b015ade894090bd69ced73fcd1d40482084f59b45cf804"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0003_+0002.i16le",
-      "sha256": "abcc90ff9ce200c8135440c9003dcca5e4428ec1f058b415ec4d36a82729bc53"
+      "sha256": "c0f032fdb4d93d5779eb0ed317d26b7c4e6c279c9be5fd5f294ccfb7cf985f5c"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0003_+0003.i16le",
-      "sha256": "34448af80ab724148326d3051dbcebc775d286c3423cd52ff44f2c471d088c2f"
+      "sha256": "7e52cc46c2603c22e449b8b566a3586735167a76c9d1885ee7a2d1e6a0b642d2"
     },
     {
       "bytes": 8450,
       "path": "terrain/c+0003_-0001.i16le",
-      "sha256": "732922f20c719747d6badd0bebbd97b36ebeb50d423acc6daa9a7ea079fbcdf5"
+      "sha256": "69e3d6347b1b5a0eee4aca1bcd367cbe44f67b12f635869aa215494577c51055"
     },
     {
-      "bytes": 1497369,
+      "bytes": 5939325,
       "path": "world.json",
-      "sha256": "5f0847681324dce2c3e4739d22ddf59f3ae408e84506a03d17069e46b3396bb6"
+      "sha256": "26e213f65296ad4dfb23439c69c95cfeccade9ea7f31548ef8576c9d8859bbf2"
     }
   ],
   "chunk_spec": {
@@ -200,15 +215,15 @@
       "cy": 3
     }
   ],
-  "content_hash": "3dd7550ebd83d33311ab4a042d89d4d896107354bfd698744846074cb3b09ab3",
+  "content_hash": "3d74993bcade1a90b4b32a80b076b1bf4681f6b4fda55ff28941a4af961d6520",
   "coordinate_precision_mm": 1,
-  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route. A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning.",
+  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning. A Copernicus Sentinel-2 true-colour satellite image (10 m, acquired 2026-08-23) is included for display.",
   "exercise_id": "ukraine-kharkiv-centre",
   "frame": "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse Mercator (PROJ: +proj=tmerc +lat_0=49.9665507 +lon_0=36.1884799 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs) with its origin at lon 36.1884799, lat 49.9665507 (WGS84 degrees) at local (0,0); sample (i,j) is at x = i*30 m, y = j*30 m; terrain heights are bilinear samples of GLO-30 at the sample's longitude/latitude.",
   "generator": "gor-area v0.1.0",
   "geo_source": {
-    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0)",
-    "buildings_source": "OpenStreetMap contributors, ODbL 1.0, extract retrieved 2026-11-28 (OSM data as of 2026-11-29T00:46:18Z)",
+    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0). Extract: Geofabrik GmbH, 2026-11-27\nContains modified Copernicus Sentinel data 2026",
+    "buildings_source": "OpenStreetMap contributors, ODbL 1.0, extract retrieved 2026-11-28 (OSM data as of 2026-11-27T21:21:21Z)",
     "east_e7": 362956783,
     "elevation_source": "Copernicus DEM GLO-30 (COP-DEM_GLO-30, 1 arc-second posts, about 30 m; digital surface model incl. vegetation and buildings; AWS Open Data bucket copernicus-dem-30m; tiles Copernicus_DSM_COG_10_N49_00_E036_00_DEM, Copernicus_DSM_COG_10_N50_00_E036_00_DEM)",
     "north_e7": 500355974,

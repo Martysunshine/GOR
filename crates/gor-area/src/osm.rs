@@ -6,17 +6,51 @@ use std::collections::BTreeMap;
 
 pub const ROAD_CLASSES: [&str; 6] = ["trunk", "primary", "secondary", "tertiary", "unclassified", "residential"];
 
+// ---- map-layer selections (the Overpass bodies below and the extract rules use the same lists) ----------
+/// `landuse=*` values that become land-cover areas (`reservoir`/`basin` are water).
+pub const LAYER_LANDUSE: [&str; 16] = [
+    "forest", "farmland", "meadow", "grass", "orchard", "vineyard", "allotments", "residential", "industrial", "commercial",
+    "retail", "cemetery", "railway", "recreation_ground", "reservoir", "basin",
+];
+/// `natural=*` values that become land-cover areas.
+pub const LAYER_NATURAL: [&str; 8] = ["wood", "scrub", "grassland", "heath", "wetland", "water", "sand", "beach"];
+/// `leisure=*` values that become land-cover areas.
+pub const LAYER_LEISURE: [&str; 4] = ["park", "garden", "pitch", "golf_course"];
+/// `highway=*` values of the `streets` class: every drawn highway that is not one of [`ROAD_CLASSES`]
+/// (those come from the `roads` class, which the route also uses).
+pub const STREET_HIGHWAYS: [&str; 16] = [
+    "motorway", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link", "living_street", "road",
+    "service", "track", "footway", "path", "cycleway", "pedestrian", "steps", "bridleway",
+];
+/// `railway=*` values drawn as lines (subways only where they are not in a tunnel).
+pub const LAYER_RAILWAYS: [&str; 5] = ["rail", "light_rail", "narrow_gauge", "tram", "subway"];
+/// `waterway=*` values drawn as lines.
+pub const LAYER_WATERWAYS: [&str; 3] = ["river", "stream", "canal"];
+/// The classes that only feed the map layers (`layers.json`).
+pub const LAYER_CLASSES: [&str; 4] = ["landcover", "streets", "rail_water", "trees"];
+
 /// One Overpass query class: one combined query per class.
 pub struct ClassDef {
     pub name: &'static str,
-    /// Query body after the `[out:json][timeout:90][bbox:..];` prefix.
+    /// Query body after the `[out:json][timeout:90][bbox:..];` prefix. A body that contains `{bbox}` gets no
+    /// global bbox: each filter carries `({bbox})` instead, so `out geom` prints whole geometries (a global bbox
+    /// replaces the coordinates outside it with `null`, which cannot be clipped exactly as an area).
     pub body: &'static str,
     /// Large answers (many elements): tiled sooner.
     pub heavy: bool,
 }
 
+/// The complete Overpass query of a class for one box.
+pub fn query(class: &ClassDef, bbox: &BBox) -> String {
+    if class.body.contains("{bbox}") {
+        format!("[out:json][timeout:90];{}", class.body.replace("{bbox}", &bbox.overpass()))
+    } else {
+        format!("[out:json][timeout:90][bbox:{}];{}", bbox.overpass(), class.body)
+    }
+}
+
 /// All classes, in fetch order. File names in the cache are `osm/<name>.json`.
-pub const CLASSES: [ClassDef; 8] = [
+pub const CLASSES: [ClassDef; 12] = [
     ClassDef { name: "towers", body: r#"node["power"="tower"];out;"#, heavy: false },
     ClassDef { name: "poles", body: r#"node["power"="pole"];out;"#, heavy: false },
     ClassDef { name: "lines", body: r#"way["power"~"^(line|minor_line)$"];out geom;"#, heavy: false },
@@ -37,18 +71,75 @@ pub const CLASSES: [ClassDef; 8] = [
         body: r#"(nwr["military"];nwr["landuse"="military"];nwr["building"~"^(bunker|military|barracks)$"];);out geom tags;"#,
         heavy: false,
     },
+    // ---- map layers (layers.json); power lines come from `lines`, the six road classes from `roads` ----
+    ClassDef {
+        name: "landcover",
+        body: concat!(
+            r#"(way["landuse"~"^(forest|farmland|meadow|grass|orchard|vineyard|allotments|residential|industrial|commercial|retail|cemetery|railway|recreation_ground|reservoir|basin)$"]({bbox});"#,
+            r#"rel["landuse"~"^(forest|farmland|meadow|grass|orchard|vineyard|allotments|residential|industrial|commercial|retail|cemetery|railway|recreation_ground|reservoir|basin)$"]["type"="multipolygon"]({bbox});"#,
+            r#"way["natural"~"^(wood|scrub|grassland|heath|wetland|water|sand|beach)$"]({bbox});"#,
+            r#"rel["natural"~"^(wood|scrub|grassland|heath|wetland|water|sand|beach)$"]["type"="multipolygon"]({bbox});"#,
+            r#"way["leisure"~"^(park|garden|pitch|golf_course)$"]({bbox});"#,
+            r#"rel["leisure"~"^(park|garden|pitch|golf_course)$"]["type"="multipolygon"]({bbox});"#,
+            r#"way["water"]({bbox});rel["water"]["type"="multipolygon"]({bbox});way["waterway"="riverbank"]({bbox}););out geom;"#
+        ),
+        heavy: true,
+    },
+    ClassDef {
+        name: "streets",
+        body: r#"way["highway"~"^(motorway|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|living_street|road|service|track|footway|path|cycleway|pedestrian|steps|bridleway)$"]({bbox});out geom;"#,
+        heavy: true,
+    },
+    ClassDef {
+        name: "rail_water",
+        body: r#"(way["railway"~"^(rail|light_rail|narrow_gauge|tram|subway)$"]({bbox});way["waterway"~"^(river|stream|canal)$"]({bbox}););out geom;"#,
+        heavy: false,
+    },
+    ClassDef { name: "trees", body: r#"node["natural"="tree"];out;"#, heavy: false },
 ];
 
 pub fn class(name: &str) -> Option<&'static ClassDef> {
     CLASSES.iter().find(|c| c.name == name)
 }
 
-/// The progress step a class belongs to.
+/// Whether a class only feeds the map layers (and is skipped by `--no-layers`).
+pub fn is_layer_class(name: &str) -> bool {
+    LAYER_CLASSES.contains(&name)
+}
+
+/// The progress step a class belongs to. The map-layer classes report under `osm-roads` so the progress
+/// protocol keeps its documented set of steps.
 pub fn step_of(class: &str) -> &'static str {
     match class {
         "towers" | "poles" | "lines" | "substations" => "osm-power",
         "buildings" => "osm-buildings",
         _ => "osm-roads",
+    }
+}
+
+fn tag<'a>(tags: &'a BTreeMap<String, String>, k: &str) -> Option<&'a str> {
+    tags.get(k).map(String::as_str)
+}
+
+fn is_multipolygon(tags: &BTreeMap<String, String>) -> bool {
+    tag(tags, "type") == Some("multipolygon")
+}
+
+/// Would the Overpass query of layer class `class` return this element? `kind` is `node`, `way` or
+/// `relation`. The extract index answers with the same selection.
+pub fn in_layer_class(class: &str, kind: &str, tags: &BTreeMap<String, String>) -> bool {
+    let is = |k: &str, list: &[&str]| tag(tags, k).is_some_and(|v| list.contains(&v));
+    match class {
+        "landcover" => {
+            let way = kind == "way";
+            let rel = kind == "relation" && is_multipolygon(tags);
+            let selected = is("landuse", &LAYER_LANDUSE) || is("natural", &LAYER_NATURAL) || is("leisure", &LAYER_LEISURE) || tags.contains_key("water");
+            ((way || rel) && selected) || (way && tag(tags, "waterway") == Some("riverbank"))
+        }
+        "streets" => kind == "way" && is("highway", &STREET_HIGHWAYS),
+        "rail_water" => kind == "way" && (is("railway", &LAYER_RAILWAYS) || is("waterway", &LAYER_WATERWAYS)),
+        "trees" => kind == "node" && tag(tags, "natural") == Some("tree"),
+        _ => false,
     }
 }
 
@@ -293,6 +384,40 @@ pub fn name_of(tags: &BTreeMap<String, String>, keys: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_queries_match_the_shared_lists_and_carry_their_own_bbox() {
+        let body = |n: &str| class(n).unwrap().body;
+        for v in LAYER_LANDUSE {
+            assert!(body("landcover").contains(&format!("|{v}|")) || body("landcover").contains(&format!("^({v}|")) || body("landcover").contains(&format!("|{v})$")), "{v}");
+        }
+        for v in LAYER_NATURAL.iter().chain(&LAYER_LEISURE) {
+            assert!(body("landcover").contains(v), "{v}");
+        }
+        for v in STREET_HIGHWAYS {
+            assert!(body("streets").contains(&format!("{v}|")) || body("streets").contains(&format!("|{v})$")), "{v}");
+        }
+        for v in LAYER_RAILWAYS.iter().chain(&LAYER_WATERWAYS) {
+            assert!(body("rail_water").contains(v), "{v}");
+        }
+        assert!(STREET_HIGHWAYS.iter().all(|h| !ROAD_CLASSES.contains(h)), "streets and roads do not overlap");
+        let b = BBox { south: 50.0, west: 36.2, north: 50.01, east: 36.21 };
+        let q = query(class("landcover").unwrap(), &b);
+        assert!(q.starts_with("[out:json][timeout:90];(way[") && !q.contains("[bbox:") && !q.contains("{bbox}"), "{q}");
+        assert!(q.contains("(50.0000000,36.2000000,50.0100000,36.2100000)"), "{q}");
+        let q = query(class("trees").unwrap(), &b);
+        assert!(q.starts_with("[out:json][timeout:90][bbox:50.0000000,36.2000000,50.0100000,36.2100000];node["), "{q}");
+        let t = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect::<BTreeMap<_, _>>();
+        assert!(in_layer_class("landcover", "way", &t(&[("landuse", "forest")])));
+        assert!(in_layer_class("landcover", "relation", &t(&[("natural", "water"), ("type", "multipolygon")])));
+        assert!(!in_layer_class("landcover", "relation", &t(&[("natural", "water")])), "only multipolygon relations");
+        assert!(!in_layer_class("landcover", "way", &t(&[("landuse", "military")])));
+        assert!(in_layer_class("streets", "way", &t(&[("highway", "footway")])));
+        assert!(!in_layer_class("streets", "way", &t(&[("highway", "primary")])), "primary comes from `roads`");
+        assert!(in_layer_class("rail_water", "way", &t(&[("railway", "tram")])));
+        assert!(in_layer_class("trees", "node", &t(&[("natural", "tree")])));
+        assert!(is_layer_class("trees") && !is_layer_class("lines"));
+    }
 
     #[test]
     fn metre_values() {

@@ -77,6 +77,20 @@ pwsh scripts/setup.ps1          # fetch MuJoCo 3.17.0 (SHA-256 pinned) into thir
 cargo test -p gor-core          # the contract crate's test suite
 ```
 
+## Pinned versions
+
+Pinned model, fixture and asset versions (a test, `crates/gor-cli/tests/records.rs`, compares these with the files):
+
+| Item | Version |
+| --- | --- |
+| Rust toolchain | 1.99.1 (`rust-toolchain.toml`) |
+| MuJoCo | 3.17.0 (SHA-256 pinned in `scripts/setup.ps1`) |
+| Simulation model | `gor-model-1` (`MODEL_VERSION` in `gor-core`) |
+| Golden fixture | `stage3` (`fixtures/golden/stage3`, F1-F5 traces) |
+| Orientation fixture | `fixture_version` 1 (`fixtures/orientation/valley-yard.json`) |
+| Atlas pack | `ukraine-region` 2026.11.29 (Natural Earth 5.1.2, Copernicus DEM GLO-90 relief) |
+| Exercise packs | `ridge-road` 2026.11.28, `ukraine-fastiv-power` 2026.11.28 |
+
 ## Build, test, package, run
 
 All scripts are PowerShell 7, set `$ErrorActionPreference = 'Stop'`, print each command they run and exit
@@ -106,6 +120,8 @@ performance record: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 
 ## Key documents
 
+- [`docs/MAP_HANDOFF.md`](docs/MAP_HANDOFF.md) — the real-terrain Kharkiv fields (map layers, satellite imagery,
+  bare-earth terrain): what is committed, how to open them, how to rebuild the data.
 - [`docs/TICK_SEMANTICS.md`](docs/TICK_SEMANTICS.md) — how simulated time advances; the golden fixtures.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — values and readings the briefs left open.
 - [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) — every acceptance condition, its evidence and status.

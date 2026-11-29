@@ -3,6 +3,10 @@
 use crate::area::{self, Area};
 use crate::dem::{self, Dem, Tile};
 use crate::error::{AreaError, Event};
+use crate::bare;
+use crate::imagery::{self, AddOptions, ImageryParams};
+use crate::layers::{self, LayersInput};
+use gor_core::layers::AreaClass;
 use crate::net::{Cache, Net, NetStats};
 use crate::osm::{self, ClassDef, OsmDoc};
 use crate::pack::{self, PackParams, TileInfo};
@@ -24,10 +28,19 @@ pub struct BuildOptions {
     pub out: PathBuf,
     pub cache_dir: PathBuf,
     pub offline: bool,
-    pub max_buildings: usize,
+    /// Optional ceiling on the number of buildings; `None` (the default) keeps every usable footprint.
+    pub max_buildings: Option<usize>,
+    /// Build the map layers (`layers.json`): land cover, roads, rail, water, power lines, trees.
+    pub layers: bool,
+    /// Bare-earth correction of the terrain (buildings and vegetation down to the ground); off keeps the raw
+    /// surface model as terrain.
+    pub ground_correction: bool,
     pub replace: bool,
     /// ISO date baked into the manifest; default the date stored in the cache (`retrieved.json`), else today.
     pub retrieved: Option<String>,
+    /// Also add a Sentinel-2 satellite image (`imagery.png` + `imagery.json`) once the pack is written
+    /// ([`crate::imagery::add_to_pack`]); `None` builds without imagery.
+    pub imagery: Option<ImageryParams>,
 }
 
 #[derive(Debug)]
@@ -85,10 +98,17 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
     }
     let area: Area = area::plan_area(opts.bbox, opts.origin)?;
     let tiles = area.dem_tiles();
+    let wanted = |c: &ClassDef| opts.layers || !osm::is_layer_class(c.name);
     ev(
         net,
         "plan",
-        format!("{} x {} chunks, {} DEM tile(s), {} OSM classes", area.nx, area.ny, tiles.len(), osm::CLASSES.len()),
+        format!(
+            "{} x {} chunks, {} DEM tile(s), {} OSM classes",
+            area.nx,
+            area.ny,
+            tiles.len(),
+            osm::CLASSES.iter().filter(|c| wanted(c)).count()
+        ),
         1,
         1,
     );
@@ -119,12 +139,17 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
     let bbox = area.osm_bbox();
     let mut docs: BTreeMap<&'static str, OsmDoc> = BTreeMap::new();
     for step in ["osm-power", "osm-buildings", "osm-roads"] {
-        let classes: Vec<&ClassDef> = osm::CLASSES.iter().filter(|c| osm::step_of(c.name) == step).collect();
+        let classes: Vec<&ClassDef> = osm::CLASSES.iter().filter(|c| osm::step_of(c.name) == step && wanted(c)).collect();
         for (k, class) in classes.iter().enumerate() {
             cancel.check(step)?;
             ev(net, step, format!("{} (requesting)", class.name), k as u64, classes.len() as u64);
             let mut sub = |d: &str| ev(net, step, d.to_string(), k as u64, classes.len() as u64);
-            let value = net.osm_class(&cache, class, bbox, tile_rule(class, &bbox), &mut sub)?;
+            let value = net.osm_class(&cache, class, bbox, tile_rule(class, &bbox), &mut sub).map_err(|mut e| {
+                if osm::is_layer_class(class.name) && e.kind == crate::error::Kind::Failure {
+                    e.remedy = format!("{}; or pass --no-layers to build the pack without map layers", e.remedy);
+                }
+                e
+            })?;
             let doc = OsmDoc::from_value(&value).map_err(|e| {
                 AreaError::new(
                     step,
@@ -145,60 +170,116 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
         roads: docs.remove("roads").unwrap_or_default(),
         places: docs.remove("places").unwrap_or_default(),
         military: docs.remove("military").unwrap_or_default(),
+        landcover: docs.remove("landcover").unwrap_or_default(),
+        streets: docs.remove("streets").unwrap_or_default(),
+        rail_water: docs.remove("rail_water").unwrap_or_default(),
+        trees: docs.remove("trees").unwrap_or_default(),
     };
     let osm_base = osm_set.base_timestamp();
     let from_extract = net.stats().extract_served > 0;
     let extract_note = net.extract.filter(|_| from_extract).map(|x| x.source_note());
+
+    // ---- map layers (before the terrain: the vegetation polygons also mask the bare-earth correction) ----------
+    let (mil, _) = world::military_set(&area.frame, &osm_set.military);
+    let lr = if opts.layers {
+        cancel.check("build-terrain")?;
+        Some(layers::build_layers(&LayersInput { frame: &area.frame, rect: area.rect, osm: &osm_set, mil: &mil })?)
+    } else {
+        None
+    };
 
     // ---- terrain ---------------------------------------------------------------------------------
     let n_i = (area.nx * CELLS_PER_SIDE + 1) as usize;
     let n_j = (area.ny * CELLS_PER_SIDE + 1) as usize;
     let (i0, j0) = (area.cx0 * CELLS_PER_SIDE, area.cy0 * CELLS_PER_SIDE);
     let cell_m = CELL_MM as f64 / 1000.0;
-    let mut q: Vec<i64> = Vec::with_capacity(n_i * n_j);
+    let mut h_m: Vec<f64> = Vec::with_capacity(n_i * n_j);
     ev(net, "build-terrain", format!("{n_i} x {n_j} samples"), 0, n_j as u64);
     for j in 0..n_j {
         cancel.check("build-terrain")?;
         for i in 0..n_i {
             let (x, y) = ((i0 + i as i64) as f64 * cell_m, (j0 + j as i64) as f64 * cell_m);
             let (lon, lat) = area.frame.to_lonlat(x, y);
-            let h = dem.sample(lon, lat)?;
-            q.push((h * 10.0).round_ties_even() as i64);
+            h_m.push(dem.sample(lon, lat)?);
         }
         if j % 32 == 31 || j + 1 == n_j {
             ev(net, "build-terrain", format!("row {}", j + 1), j as u64 + 1, n_j as u64);
         }
     }
-    let (qmin, qmax) = (q.iter().copied().min().unwrap_or(0), q.iter().copied().max().unwrap_or(0));
-    if qmin * Z_QUANTUM_MM < Z_MIN_MM || qmax * Z_QUANTUM_MM > Z_MAX_MM {
+    let quantise = |h: &[f64]| -> Vec<i64> { h.iter().map(|v| (v * 10.0).round_ties_even() as i64).collect() };
+    let surface = TerrainGrid { q: quantise(&h_m), n_i, n_j, i0, j0 };
+    // Bare-earth correction before quantising: building footprints and vegetation polygons down to the ground.
+    cancel.check("build-terrain")?;
+    let footprints = world::usable_footprints(&area.frame, area.rect, &osm_set.buildings, &mil);
+    let m = |p: &gor_core::geom::PointMm| (p.x_mm as f64 / 1000.0, p.y_mm as f64 / 1000.0);
+    let vegetation: Vec<bare::Polygon> = lr
+        .iter()
+        .flat_map(|l| l.layers.areas.iter())
+        .filter(|a| matches!(a.class, AreaClass::Forest | AreaClass::Park | AreaClass::Orchard))
+        .map(|a| (a.outer.iter().map(m).collect(), a.holes.iter().map(|h| h.iter().map(m).collect()).collect()))
+        .collect();
+    let correction = if opts.ground_correction {
+        bare::correct_ground(&mut bare::Lattice { h: &mut h_m, n_i, n_j, i0, j0, cell_m }, &footprints, &vegetation)
+    } else {
+        bare::Correction::default()
+    };
+    let terrain = TerrainGrid { q: quantise(&h_m), n_i, n_j, i0, j0 };
+    let (qmin, qmax) = (surface.q.iter().copied().min().unwrap_or(0), surface.q.iter().copied().max().unwrap_or(0));
+    let gmin = terrain.q.iter().copied().min().unwrap_or(0);
+    if gmin.min(qmin) * Z_QUANTUM_MM < Z_MIN_MM || qmax * Z_QUANTUM_MM > Z_MAX_MM {
         return Err(AreaError::new(
             "build-terrain",
             format!("heights {:.1} .. {:.1} m do not fit the pack range (-100 .. 3000 m)", qmin as f64 / 10.0, qmax as f64 / 10.0),
             "choose another area",
         ));
     }
-    let terrain = TerrainGrid { q, n_i, n_j, i0, j0 };
     net.reporter.note(&format!(
-        "  heights {:.1} .. {:.1} m (surface, EGM2008), relief {:.1} m",
+        "  heights {:.1} .. {:.1} m (surface, EGM2008), relief {:.1} m; bare-earth correction: {} footprints and {} vegetation polygons, {} samples lowered, at most {:.1} m",
         qmin as f64 / 10.0,
         qmax as f64 / 10.0,
-        (qmax - qmin) as f64 / 10.0
+        (qmax - qmin) as f64 / 10.0,
+        correction.footprints_flattened,
+        correction.polygons_flattened,
+        correction.samples_changed,
+        correction.max_change_m
     ));
 
     // ---- world -------------------------------------------------------------------------------------
     cancel.check("build-world")?;
-    ev(net, "build-world", "towers, buildings, road, power line", 0, 1);
+    ev(net, "build-world", "towers, buildings, road, power line", 0, 2);
     let wr = world::build_world(&WorldInput {
         frame: &area.frame,
         rect: area.rect,
         terrain: &terrain,
+        surface: Some(&surface),
         osm: &osm_set,
         max_buildings: opts.max_buildings,
+        dem: Some(&dem),
     })?;
     for n in &wr.notes {
         net.reporter.note(&format!("  {n}"));
     }
-    ev(net, "build-world", format!("{} towers, {} buildings", wr.towers, wr.buildings_kept), 1, 1);
+    ev(net, "build-world", format!("{} towers, {} buildings", wr.towers, wr.buildings_kept), 1, 2);
+    if let Some(lr) = &lr {
+        net.reporter.note(&format!(
+            "  map layers: {} areas, {} lines, {} trees, {} vertices, {:.1} MB",
+            lr.layers.areas.len(),
+            lr.layers.lines.len(),
+            lr.layers.trees.len(),
+            lr.layers.vertex_count(),
+            lr.bytes.len() as f64 / 1e6
+        ));
+    }
+    ev(
+        net,
+        "build-world",
+        match &lr {
+            Some(lr) => format!("map layers: {} areas, {} lines, {} trees", lr.layers.areas.len(), lr.layers.lines.len(), lr.layers.trees.len()),
+            None => "no map layers (--no-layers)".to_string(),
+        },
+        2,
+        2,
+    );
 
     // ---- assemble and write ------------------------------------------------------------------------
     cancel.check("write")?;
@@ -232,6 +313,8 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
         chunk_ids: &chunk_ids,
         terrain_files: &terrain_files,
         world_bytes: &world_bytes,
+        layers_bytes: lr.as_ref().map(|l| l.bytes.as_slice()),
+        terrain_corrected: opts.ground_correction,
     });
     let total_bytes: usize = assembled.files.values().map(Vec::len).sum();
     let report = pack::write_atomic(&assembled.files, &opts.out, opts.replace, cancel, &mut |step| {
@@ -259,6 +342,13 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
         "osm_retrieved": retrieved,
         "osm_data_timestamp": osm_base,
         "osm_source": if from_extract { "extract" } else { "overpass" },
+        "terrain_correction": {
+            "rule": if opts.ground_correction { bare::CORRECTION_RULE } else { "off (--surface-terrain): the terrain is the raw surface model" },
+            "footprints_flattened": correction.footprints_flattened,
+            "polygons_flattened": correction.polygons_flattened,
+            "samples_changed": correction.samples_changed,
+            "max_change_m": (correction.max_change_m * 10.0).round() / 10.0,
+        },
     });
     if let (Some(note), Some(o)) = (&extract_note, summary.as_object_mut()) {
         o.insert("osm_extract".into(), json!({"attribution": note, "timestamp": osm_base}));
@@ -268,12 +358,58 @@ pub fn build(opts: &BuildOptions, net: &Net) -> Result<BuildOutcome, AreaError> 
             dst.insert(k.clone(), v.clone());
         }
     }
+    match &lr {
+        Some(lr) => {
+            summary["layers"] = lr.summary.clone();
+            summary["layers_bytes"] = json!(lr.bytes.len());
+            for (class, ids) in &lr.excluded {
+                summary["excluded"]["osm_ids_by_class"][*class] = json!(ids);
+                summary["excluded"]["counts_by_class"][*class] = json!(ids.len());
+            }
+        }
+        None => {
+            summary["layers"] = Value::Null;
+            summary["layers_bytes"] = json!(0);
+        }
+    }
+    summary["imagery"] = Value::Null;
     net.finish_cache(&cache);
     let summary_path = pack::write_summary(&opts.out, &opts.id, &summary)?;
+    let mut content_hash = assembled.content_hash;
+
+    // ---- satellite imagery (on the written pack, so that a failure here still leaves a usable pack) ------------
+    if let Some(params) = &opts.imagery {
+        let add = AddOptions {
+            pack: opts.out.clone(),
+            cache_dir: opts.cache_dir.clone(),
+            params: params.clone(),
+            summary: Some(summary_path.clone()),
+            retrieved: opts.retrieved.clone(),
+        };
+        let done = imagery::add_to_pack(&add, net).map_err(|mut e| {
+            if e.kind == crate::error::Kind::Failure {
+                e.remedy = format!(
+                    "{}; the pack itself was written without imagery at {} (add it later with `gor-area imagery --pack {}`)",
+                    e.remedy,
+                    opts.out.display(),
+                    opts.out.display()
+                );
+            }
+            e
+        })?;
+        content_hash = done.content_hash;
+        // The summary file now has the imagery block, the new content hash and file counts.
+        summary = std::fs::read(&summary_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| {
+            let mut s = summary.clone();
+            s["imagery"] = done.summary_block.clone();
+            s["content_hash"] = json!(content_hash);
+            s
+        });
+    }
     Ok(BuildOutcome {
         pack_dir: opts.out.clone(),
         summary_path,
-        content_hash: assembled.content_hash,
+        content_hash,
         summary,
         stats: net.stats(),
         notes: wr.notes,

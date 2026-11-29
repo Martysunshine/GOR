@@ -9,10 +9,13 @@ use crate::canon::digest_of;
 use crate::entity::{Entity, EntityError};
 use crate::geom::{MAX_COORD_MM, PointMm, PosMm, coord_in_range, isqrt_round_u128, mul_div_round};
 use crate::ids::{AirPathId, EntityId, ExerciseId, LandmarkId, RevisionId, RouteId, SegmentId, StopId};
+use crate::imagery::Imagery;
+use crate::layers::MapLayers;
 use crate::route::{Route, RouteData, RouteError};
 use crate::terrain::{ChunkIx, SampleIx, Terrain};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Which exercise, which immutable base, and which revision of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +286,17 @@ pub struct World {
     pub stops: BTreeMap<StopId, Stop>,
     pub landmarks: BTreeMap<LandmarkId, Landmark>,
     pub closed_segments: BTreeSet<SegmentId>,
+    /// Static map context (land cover, roads, rail, water, power lines,
+    /// trees) of a real-terrain pack; empty for packs without `layers.json`.
+    /// Display and 3D only: not in [`WorldData`], not in [`World::state_hash`],
+    /// never changed by edit commands (an edited world is a clone of its base
+    /// and shares this `Arc`).
+    pub layers: Arc<MapLayers>,
+    /// Satellite image (true colour) of a real-terrain pack; `None` for packs
+    /// without `imagery.png` / `imagery.json`. Display and 3D only, exactly like
+    /// [`World::layers`]: not in [`WorldData`], not in [`World::state_hash`],
+    /// never changed by edit commands (an edited world shares this `Arc`).
+    pub imagery: Option<Arc<Imagery>>,
 }
 
 #[derive(Serialize)]
@@ -313,6 +327,8 @@ impl World {
             stops: BTreeMap::new(),
             landmarks: BTreeMap::new(),
             closed_segments: BTreeSet::new(),
+            layers: Arc::default(),
+            imagery: None,
         };
         for r in data.routes {
             let route = Route::new(r)?;
@@ -643,6 +659,60 @@ mod tests {
 
         w.entities.get_mut(&EntityId::new("tower").unwrap()).unwrap().status = EntityStatus::Fallen;
         assert_ne!(w.state_hash(), h0);
+    }
+
+    #[test]
+    fn map_layers_are_outside_the_state_hash_and_world_data() {
+        use crate::layers::{LayerLine, LineClass};
+        let mut w = small_world();
+        assert!(w.layers.is_empty(), "from_parts starts with no layers");
+        let (h0, d0) = (w.state_hash(), w.to_data());
+        w.layers = Arc::new(MapLayers {
+            lines: vec![LayerLine {
+                id: "w1".into(),
+                class: LineClass::River,
+                name: "Lopan".into(),
+                points: vec![PointMm::from_m(0, 10), PointMm::from_m(400, 10)],
+                width_mm: 20_000,
+            }],
+            ..MapLayers::default()
+        });
+        w.layers.validate(w.terrain.bounds().unwrap()).unwrap();
+        assert_eq!(w.state_hash(), h0, "layers are display context, not state");
+        assert_eq!(w.to_data(), d0);
+        w.validate().unwrap();
+        // A clone (what an edit starts from) shares the same layers.
+        let edited = w.clone();
+        assert!(Arc::ptr_eq(&edited.layers, &w.layers));
+    }
+
+    #[test]
+    fn imagery_is_outside_the_state_hash_and_world_data() {
+        use crate::imagery::ImageryMeta;
+        let mut w = small_world();
+        assert!(w.imagery.is_none(), "from_parts starts with no imagery");
+        let (h0, d0) = (w.state_hash(), w.to_data());
+        let bounds = w.terrain.bounds().unwrap();
+        let (wp, hp) = (4u32, 2u32);
+        w.imagery = Some(Arc::new(Imagery {
+            bounds,
+            width_px: wp,
+            height_px: hp,
+            rgb: vec![90; (wp * hp * 3) as usize],
+            meta: ImageryMeta {
+                source: "test".into(),
+                scene_id: "S2A_TEST".into(),
+                acquired: "2025-07-01".into(),
+                cloud_cover_pct: 0,
+                gsd_mm: 10_000,
+            },
+        }));
+        w.imagery.as_ref().unwrap().validate(bounds).unwrap();
+        assert_eq!(w.state_hash(), h0, "imagery is display context, not state");
+        assert_eq!(w.to_data(), d0);
+        w.validate().unwrap();
+        let edited = w.clone();
+        assert!(Arc::ptr_eq(edited.imagery.as_ref().unwrap(), w.imagery.as_ref().unwrap()));
     }
 
     #[test]

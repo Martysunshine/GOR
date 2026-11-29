@@ -35,7 +35,8 @@ fn plan_prints_tiles_and_classes_without_network() {
     let (c, o, _) = run(&["plan", "--centre", "49.2330,28.4680", "--json"]);
     assert_eq!(c, 0);
     let v: serde_json::Value = serde_json::from_str(&o).unwrap();
-    assert_eq!(v["osm_classes"].as_array().unwrap().len(), 8);
+    assert_eq!(v["osm_classes"].as_array().unwrap().len(), 12, "8 pack classes and 4 map-layer classes");
+    assert!(v["osm_classes"].as_array().unwrap().iter().any(|c| c["class"] == "landcover"));
 }
 
 #[test]

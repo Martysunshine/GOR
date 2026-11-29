@@ -13,8 +13,14 @@
 //! * **Routes**: every route clipped to the patch (a route that leaves and re-enters becomes
 //!   several polylines `id`, `id#2`, ...); closed segments become `closed_spans`.
 //! * **Vehicles**: one body each.
+//! * **Map layers** ([`layers_for`]): every area and line of a real-terrain pack whose bounding box
+//!   comes within [`LAYER_CUT_MARGIN_MM`] of the patch, whole, and the mapped trees on the patch
+//!   (the rule of `gor_physics::layers_for`). They travel inside the same `LoadScene` text as a
+//!   `layers` member ([`scene_json`]); the worker paints the terrain texture and places trees from
+//!   them once per scene. A pack without layers sends exactly the text it sent before.
 
 use gor_core::geom::PointMm;
+use gor_core::layers::MapLayers;
 use gor_core::scene3d::{RoutePolyline, SceneNeighbourhood, VehicleBody};
 use gor_core::snapshot::{MotionKind, WorldSnapshot};
 use gor_core::terrain::SampleIx;
@@ -100,6 +106,128 @@ pub fn clip_segment(a: PointMm, b: PointMm, rect: (i64, i64, i64, i64)) -> Optio
     };
     let (p, q) = (at(t0), at(t1));
     (p != q).then_some((p, q))
+}
+
+/// A map-layer item this far outside the patch can still not reach it (half the widest line).
+pub const LAYER_CUT_MARGIN_MM: i64 = 100_000;
+
+fn bbox(points: &[PointMm]) -> (i64, i64, i64, i64) {
+    points.iter().fold((i64::MAX, i64::MAX, i64::MIN, i64::MIN), |(w, s, e, n), p| {
+        (w.min(p.x_mm), s.min(p.y_mm), e.max(p.x_mm), n.max(p.y_mm))
+    })
+}
+
+/// The rectangle `(west, south, east, north)` a neighbourhood's height field covers.
+fn patch_rect(n: &SceneNeighbourhood) -> (i64, i64, i64, i64) {
+    let cell = n.cell_mm;
+    let (i0, j0) = (n.terrain.origin.i, n.terrain.origin.j);
+    (
+        i0 * cell,
+        j0 * cell,
+        (i0 + i64::from(n.terrain.cols.max(1)) - 1) * cell,
+        (j0 + i64::from(n.terrain.rows.max(1)) - 1) * cell,
+    )
+}
+
+/// The part of the world's map layers a neighbourhood shows: areas and lines whose bounding box
+/// comes within [`LAYER_CUT_MARGIN_MM`] of the patch (whole: the worker clips while painting) and
+/// the mapped trees on the patch, in the pack's order. Empty for a pack without layers.
+pub fn layers_for(world: &World, n: &SceneNeighbourhood) -> MapLayers {
+    let (w, s, e, no) = patch_rect(n);
+    let m = LAYER_CUT_MARGIN_MM;
+    let near = |b: (i64, i64, i64, i64)| b.0 <= e + m && b.2 >= w - m && b.1 <= no + m && b.3 >= s - m;
+    let l = &world.layers;
+    MapLayers {
+        areas: l.areas.iter().filter(|a| near(bbox(&a.outer))).cloned().collect(),
+        lines: l.lines.iter().filter(|x| near(bbox(&x.points))).cloned().collect(),
+        trees: l.trees.iter().filter(|p| (w..=e).contains(&p.x_mm) && (s..=no).contains(&p.y_mm)).copied().collect(),
+    }
+}
+
+/// A window of the pack's satellite photograph around a scene, as the worker reads it
+/// (`gor_physics::SceneImagery`): north row first, RGB8.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ImageryWindow {
+    pub bounds: gor_core::geom::RectMm,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub rgb: Vec<u8>,
+}
+
+/// How the worker colours the ground (`gor_physics::GroundLook`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct GroundLook {
+    pub satellite: bool,
+    pub roads_over_photo: bool,
+}
+
+/// What a real-terrain pack adds to a scene: map layers, a photograph window and the ground look.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneExtras {
+    pub layers: MapLayers,
+    pub imagery: Option<ImageryWindow>,
+    /// Sent only with a photograph.
+    pub ground: Option<GroundLook>,
+}
+
+/// The pixels of the world's photograph that cover a neighbourhood's patch (one pixel to spare on
+/// each side), with the bounds of exactly those pixels. `None` without imagery or overlap.
+pub fn imagery_for(world: &World, n: &SceneNeighbourhood) -> Option<ImageryWindow> {
+    let img = world.imagery.as_ref()?;
+    let b = img.bounds;
+    let (w, h) = (i64::from(img.width_px), i64::from(img.height_px));
+    let (bw, bh) = (b.max.x_mm - b.min.x_mm, b.max.y_mm - b.min.y_mm);
+    if w == 0 || h == 0 || bw <= 0 || bh <= 0 || img.rgb.len() as i64 != w * h * 3 {
+        return None;
+    }
+    let (west, south, east, north) = patch_rect(n);
+    // Columns from the west, rows from the north.
+    let col = |x: i64| (i128::from(x - b.min.x_mm) * i128::from(w)).div_euclid(i128::from(bw)) as i64;
+    let row = |y: i64| (i128::from(b.max.y_mm - y) * i128::from(h)).div_euclid(i128::from(bh)) as i64;
+    let (c0, c1) = ((col(west) - 1).max(0), (col(east) + 1).min(w - 1));
+    let (r0, r1) = ((row(north) - 1).max(0), (row(south) + 1).min(h - 1));
+    if c0 > c1 || r0 > r1 {
+        return None;
+    }
+    let (cw, rh) = (c1 - c0 + 1, r1 - r0 + 1);
+    let mut rgb = Vec::with_capacity((cw * rh * 3) as usize);
+    for r in r0..=r1 {
+        let start = ((r * w + c0) * 3) as usize;
+        rgb.extend_from_slice(&img.rgb[start..start + (cw * 3) as usize]);
+    }
+    let x_at = |c: i64| b.min.x_mm + (i128::from(c) * i128::from(bw) / i128::from(w)) as i64;
+    let y_at = |r: i64| b.max.y_mm - (i128::from(r) * i128::from(bh) / i128::from(h)) as i64;
+    Some(ImageryWindow {
+        bounds: gor_core::geom::RectMm { min: PointMm::new(x_at(c0), y_at(r1 + 1)), max: PointMm::new(x_at(c1 + 1), y_at(r0)) },
+        width_px: cw as u32,
+        height_px: rh as u32,
+        rgb,
+    })
+}
+
+/// The `LoadScene` text of a scene: the neighbourhood object, with `layers`, `imagery` and `ground`
+/// members appended when there are any (without them, byte for byte what was sent before).
+pub fn scene_json(n: &SceneNeighbourhood, extras: &SceneExtras) -> serde_json::Result<String> {
+    let mut text = serde_json::to_string(n)?;
+    let mut members = Vec::new();
+    if !extras.layers.is_empty() {
+        members.push(format!("\"layers\":{}", serde_json::to_string(&extras.layers)?));
+    }
+    if let Some(i) = &extras.imagery {
+        members.push(format!("\"imagery\":{}", serde_json::to_string(i)?));
+    }
+    if let Some(g) = &extras.ground {
+        members.push(format!("\"ground\":{}", serde_json::to_string(g)?));
+    }
+    if !members.is_empty() && text.ends_with('}') {
+        text.pop();
+        for m in members {
+            text.push(',');
+            text.push_str(&m);
+        }
+        text.push('}');
+    }
+    Ok(text)
 }
 
 /// The vehicles a snapshot needs bodies for.
@@ -300,6 +428,109 @@ mod tests {
                 assert!((rect.0..=rect.2).contains(&p.x_mm) && (rect.1..=rect.3).contains(&p.y_mm), "{p:?} is outside the square");
             }
         }
+    }
+
+    #[test]
+    fn ridge_road_sends_the_same_scene_text_and_no_layers() {
+        let world = ridge_road();
+        let n = neighbourhood_for(&world, snap_centre(29_647_192, 17_976_818), SCENE_HALF_SIZE_MM, 3, &[]);
+        let layers = layers_for(&world, &n);
+        assert!(layers.is_empty());
+        assert!(imagery_for(&world, &n).is_none());
+        let extras = SceneExtras { layers, ..SceneExtras::default() };
+        assert_eq!(scene_json(&n, &extras).unwrap(), serde_json::to_string(&n).unwrap());
+    }
+
+    #[test]
+    fn layers_near_the_scene_travel_whole_inside_the_scene_text() {
+        use gor_core::layers::{AreaClass, LayerArea, LayerLine, LineClass};
+        use std::sync::Arc;
+        let mut world = ridge_road();
+        let centre = snap_centre(29_647_192, 17_976_818);
+        let at = |dx: i64, dy: i64| PointMm::new(centre.x_mm + dx, centre.y_mm + dy);
+        let square = |x: i64, y: i64, side: i64| vec![at(x, y), at(x + side, y), at(x + side, y + side), at(x, y + side)];
+        world.layers = Arc::new(MapLayers {
+            areas: vec![
+                LayerArea { id: "w1".into(), class: AreaClass::Forest, name: String::new(), outer: square(0, 0, 200_000), holes: vec![] },
+                LayerArea { id: "w2".into(), class: AreaClass::Water, name: String::new(), outer: square(9_000_000, 0, 100_000), holes: vec![] },
+            ],
+            lines: vec![LayerLine {
+                id: "w3".into(),
+                class: LineClass::Primary,
+                name: String::new(),
+                points: vec![at(-5_000_000, 0), at(5_000_000, 0)],
+                width_mm: 12_000,
+            }],
+            trees: vec![at(10, 10), at(8_000_000, 0)],
+        });
+        let n = neighbourhood_for(&world, centre, SCENE_HALF_SIZE_MM, 4, &[]);
+        let layers = layers_for(&world, &n);
+        assert_eq!(layers.areas.len(), 1, "the lake 9 km away is left out");
+        assert_eq!(layers.areas[0], world.layers.areas[0]);
+        assert_eq!(layers.lines.len(), 1, "a road crossing the patch is kept whole");
+        assert_eq!(layers.lines[0].points.len(), 2);
+        assert_eq!(layers.trees, vec![at(10, 10)]);
+        // One JSON object: the neighbourhood as before plus a `layers` member.
+        let text = scene_json(&n, &SceneExtras { layers: layers.clone(), ..SceneExtras::default() }).unwrap();
+        let back: SceneNeighbourhood = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, n);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let back: MapLayers = serde_json::from_value(v["layers"].clone()).unwrap();
+        assert_eq!(back, layers);
+    }
+
+    #[test]
+    fn the_photograph_window_covers_the_scene_and_travels_with_it() {
+        use gor_core::imagery::{Imagery, ImageryMeta};
+        use std::sync::Arc;
+        let mut world = ridge_road();
+        let centre = snap_centre(29_647_192, 17_976_818);
+        let n = neighbourhood_for(&world, centre, SCENE_HALF_SIZE_MM, 5, &[]);
+        let (west, south, east, north) = patch_rect(&n);
+        // A 10 m photograph of 8 x 8 km around the scene; pixel colours encode (col, row).
+        let b = gor_core::geom::RectMm {
+            min: PointMm::new(centre.x_mm - 4_000_000, centre.y_mm - 4_000_000),
+            max: PointMm::new(centre.x_mm + 4_000_000, centre.y_mm + 4_000_000),
+        };
+        let (w, h) = (800u32, 800u32);
+        let mut rgb = Vec::new();
+        for r in 0..h {
+            for c in 0..w {
+                rgb.extend_from_slice(&[(c % 256) as u8, (r % 256) as u8, 7]);
+            }
+        }
+        world.imagery = Some(Arc::new(Imagery {
+            bounds: b,
+            width_px: w,
+            height_px: h,
+            rgb,
+            meta: ImageryMeta {
+                source: "test".into(),
+                scene_id: "x".into(),
+                acquired: "2025-08-17".into(),
+                cloud_cover_pct: 1,
+                gsd_mm: 10_000,
+            },
+        }));
+        let win = imagery_for(&world, &n).unwrap();
+        assert!(win.bounds.min.x_mm <= west && win.bounds.max.x_mm >= east);
+        assert!(win.bounds.min.y_mm <= south && win.bounds.max.y_mm >= north);
+        assert_eq!(win.rgb.len(), (win.width_px * win.height_px * 3) as usize);
+        assert!(win.width_px < 330 && win.height_px < 330, "about 3 km at 10 m: {} x {}", win.width_px, win.height_px);
+        // The first pixel of the window is the one at its north-west corner in the full image.
+        let c0 = ((win.bounds.min.x_mm - b.min.x_mm) / 10_000) as u8;
+        let r0 = ((b.max.y_mm - win.bounds.max.y_mm) / 10_000) as u8;
+        assert_eq!(&win.rgb[..3], &[c0, r0, 7]);
+        let extras = SceneExtras {
+            layers: MapLayers::default(),
+            imagery: Some(win.clone()),
+            ground: Some(GroundLook { satellite: true, roads_over_photo: false }),
+        };
+        let text = scene_json(&n, &extras).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["imagery"]["width_px"], win.width_px);
+        assert_eq!(v["ground"]["roads_over_photo"], false);
+        assert!(v.get("layers").is_none());
     }
 
     #[test]

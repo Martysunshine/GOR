@@ -1,0 +1,242 @@
+{
+  "assets": [
+    {
+      "bytes": 7620,
+      "path": "ATTRIBUTION.md",
+      "sha256": "a7a13b97bd0fc72e90fd800865335266919be829b41b4ce19ce5b12b9e8373bd"
+    },
+    {
+      "bytes": 415,
+      "path": "imagery.json",
+      "sha256": "27395c9f97e6f98be89e2b6d4ce2e59cd8fc3e11e31d8c9115c2a0b0e55f0997"
+    },
+    {
+      "bytes": 1185461,
+      "path": "imagery.png",
+      "sha256": "2f8764dec066149bec7b6adcb836a3f81dfd0818aa7ba15b30387b304b195327"
+    },
+    {
+      "bytes": 675085,
+      "path": "layers.json",
+      "sha256": "1b9fa23b164163cc71ee9327c02d5128249902f4b91ffebe40cd366353fcc6c5"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0000.i16le",
+      "sha256": "b7bf829142e72891958bee54d7a8ead6eef4dea8561447d1736eb884a42d63a7"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0001.i16le",
+      "sha256": "e4c3a339e22bc67cca6f02bef6d80bdefec4e4b266577c312eead80c7e1d5834"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0002.i16le",
+      "sha256": "8b8b064b01ca0205fc2b5fb3ab8c6f476d47aee114a1f493329078338d9cd2a8"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_+0003.i16le",
+      "sha256": "8e5eb5aaa94b0cc5c5f11af800ad59a2aa67299360e10db9128dd2226562032a"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0000_-0001.i16le",
+      "sha256": "446d54080083287364a52d467bdab8592fc989d2e0b917d854117218aa8e7fcb"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0000.i16le",
+      "sha256": "6cdab4fdd29656726625cb0c925268fca24d6aa252fff06b974c9c9568c743e8"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0001.i16le",
+      "sha256": "4d1dba17b0c1ef5b87ac8f1913fa8f9a2da38c08cdf16970fe11ecf44f182333"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0002.i16le",
+      "sha256": "6467111a281ff76d5400caca30332dcf3edf38689951d12500b0ad106512ec75"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_+0003.i16le",
+      "sha256": "74cb9ee104922798cc7bfd6eb3bf24d7fb67bdf7591c8e81d03a2ea13f4c4edf"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0001_-0001.i16le",
+      "sha256": "ff793f213b66cdfad978deab818a64e4ad348656a761361c3f573d2ac8e9bed0"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0000.i16le",
+      "sha256": "579c63e97e804bd87249ebf5f25c58cd16cd0c8eb2e69af98e4ae3610d1ad903"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0001.i16le",
+      "sha256": "4075e5e23110113b6743a8b72adf5d510a5eb32c8ef06e8e6fa6700b96928b22"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0002.i16le",
+      "sha256": "742b2d98e9b6efd5d0193cf306da7ee4ca66298bec455084ee5c893a350d51a8"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_+0003.i16le",
+      "sha256": "3649062c380231de9e3a4774b1144a14a1c9403f6e19a746c6b72e637c089d5d"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0002_-0001.i16le",
+      "sha256": "3ebd9543adad0a60e8f50053f944fcce206c2324abd14a1d591acd55f848782e"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0000.i16le",
+      "sha256": "ee338a81d494ba7e4e948c18f3df6e9b2c0473c4fd933e76cee9eb2943743ae6"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0001.i16le",
+      "sha256": "f572d9c7723e988491d729c3ede4c6901aae07b3715d6623e23a925279a34b95"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0002.i16le",
+      "sha256": "affb701d4cf7e958f0d03ee80c6dc5d1ad28565f8d56a773017f73a136fc426f"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_+0003.i16le",
+      "sha256": "8b32243d41296e6972e944bd3a5db3b57b106624dc27cd3e4d94efcbb165f603"
+    },
+    {
+      "bytes": 8450,
+      "path": "terrain/c+0003_-0001.i16le",
+      "sha256": "1c8d2e80d20ae0a97aa1af39e366a926ed4eae72fcba3eeaefac8800048bc55e"
+    },
+    {
+      "bytes": 957375,
+      "path": "world.json",
+      "sha256": "5b248e88e18b2e4cff24d1ef5a15c8a451871b9f82f1bf9de96de029584855c8"
+    }
+  ],
+  "chunk_spec": {
+    "cell_mm": 30000,
+    "cells_per_side": 64,
+    "z_max_mm": 3000000,
+    "z_min_mm": -100000,
+    "z_quantum_mm": 100
+  },
+  "chunks": [
+    {
+      "cx": 0,
+      "cy": -1
+    },
+    {
+      "cx": 0,
+      "cy": 0
+    },
+    {
+      "cx": 0,
+      "cy": 1
+    },
+    {
+      "cx": 0,
+      "cy": 2
+    },
+    {
+      "cx": 0,
+      "cy": 3
+    },
+    {
+      "cx": 1,
+      "cy": -1
+    },
+    {
+      "cx": 1,
+      "cy": 0
+    },
+    {
+      "cx": 1,
+      "cy": 1
+    },
+    {
+      "cx": 1,
+      "cy": 2
+    },
+    {
+      "cx": 1,
+      "cy": 3
+    },
+    {
+      "cx": 2,
+      "cy": -1
+    },
+    {
+      "cx": 2,
+      "cy": 0
+    },
+    {
+      "cx": 2,
+      "cy": 1
+    },
+    {
+      "cx": 2,
+      "cy": 2
+    },
+    {
+      "cx": 2,
+      "cy": 3
+    },
+    {
+      "cx": 3,
+      "cy": -1
+    },
+    {
+      "cx": 3,
+      "cy": 0
+    },
+    {
+      "cx": 3,
+      "cy": 1
+    },
+    {
+      "cx": 3,
+      "cy": 2
+    },
+    {
+      "cx": 3,
+      "cy": 3
+    }
+  ],
+  "content_hash": "0a3939da7faf7ea37f90b38c1cdd26895bcdf7a179a00ead110990d1a30620af",
+  "coordinate_precision_mm": 1,
+  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning. A Copernicus Sentinel-2 true-colour satellite image (10 m, acquired 2026-08-23) is included for display.",
+  "exercise_id": "ukraine-kharkiv-southeast",
+  "frame": "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse Mercator (PROJ: +proj=tmerc +lat_0=49.8430507 +lon_0=36.4561872 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs) with its origin at lon 36.4561872, lat 49.8430507 (WGS84 degrees) at local (0,0); sample (i,j) is at x = i*30 m, y = j*30 m; terrain heights are bilinear samples of GLO-30 at the sample's longitude/latitude.",
+  "generator": "gor-area v0.1.0",
+  "geo_source": {
+    "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.\nThe organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.\n© OpenStreetMap contributors (ODbL 1.0). Extract: Geofabrik GmbH, 2026-11-27\nContains modified Copernicus Sentinel data 2026",
+    "buildings_source": "OpenStreetMap contributors, ODbL 1.0, extract retrieved 2026-11-29 (OSM data as of 2026-11-27T21:21:21Z)",
+    "east_e7": 365631116,
+    "elevation_source": "Copernicus DEM GLO-30 (COP-DEM_GLO-30, 1 arc-second posts, about 30 m; digital surface model incl. vegetation and buildings; AWS Open Data bucket copernicus-dem-30m; tiles Copernicus_DSM_COG_10_N49_00_E036_00_DEM)",
+    "north_e7": 499120989,
+    "origin_lat_e7": 498430507,
+    "origin_lon_e7": 364561872,
+    "retrieved": "2026-11-29",
+    "south_e7": 498257393,
+    "west_e7": 364561872
+  },
+  "kind": "real_terrain",
+  "pack_type": "exercise",
+  "pack_version": "2026.11.29",
+  "route_length_tolerance_um": 1000,
+  "schema_version": 1,
+  "title": "Kharkiv south-east belt (Ukraine, real terrain)"
+}

@@ -175,8 +175,7 @@ impl Worker {
 
     fn load_scene(&mut self, json: &str) -> Result<SceneLoaded, FaultReport> {
         let t = Instant::now();
-        let n: SceneNeighbourhood =
-            serde_json::from_str(json).map_err(|e| request::unreadable("scene description", &e))?;
+        let (n, extras) = parse_scene(json).map_err(|e| request::unreadable("scene description", &e))?;
         if let Some(scene) = &self.scene
             && scene.revision() == n.revision
             && self.renderer.has_model()
@@ -184,7 +183,8 @@ impl Worker {
             return Ok(Self::loaded(scene, false, 0.0, 0.0));
         }
         // Build the new scene first: a failure leaves the old one showing.
-        let scene = PhysicsScene::build_with(&n, &scene_options()).map_err(|e| request::scene_build(&e))?;
+        let scene = PhysicsScene::build_with_extras(&n, &extras, &scene_options())
+            .map_err(|e| request::scene_build(&e))?;
         let build_ms = ms(t);
         let t = Instant::now();
         self.renderer
@@ -382,6 +382,12 @@ impl Worker {
     }
 }
 
+/// A `LoadScene` scene description: a `SceneNeighbourhood` object that may also carry `layers`,
+/// `imagery` and `ground` members (a real-terrain pack's map context, see `PROTOCOL.md`).
+pub fn parse_scene(json: &str) -> Result<(SceneNeighbourhood, gor_physics::SceneExtras), serde_json::Error> {
+    gor_physics::scene_input_from_json(json)
+}
+
 /// `"vehicle:drone-1"` -> the id of body `vehicle:drone-1`. Other selection kinds (stops,
 /// segments, landmarks) have no body of their own and are not highlighted.
 fn selected_body(model: &MjModel, key: &str) -> Option<usize> {
@@ -417,6 +423,37 @@ pub fn classify(body_name: &str, geom_name: &str) -> (PickKind, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_description_may_carry_layers() {
+        let n = SceneNeighbourhood {
+            revision: 3,
+            origin: gor_core::geom::PointMm::new(0, 0),
+            cell_mm: 1000,
+            z_quantum_mm: 100,
+            z_min_mm: 0,
+            z_max_mm: 1000,
+            terrain: HeightPatch { origin: gor_core::terrain::SampleIx::new(0, 0), cols: 2, rows: 2, heights_q: vec![0; 4] },
+            entities: Vec::new(),
+            routes: Vec::new(),
+            vehicles: Vec::new(),
+        };
+        // Without a `layers` member: no layers.
+        let plain = serde_json::to_string(&n).unwrap();
+        let (back, extras) = parse_scene(&plain).unwrap();
+        assert_eq!(back, n);
+        assert!(extras.is_empty());
+        // With one: the neighbourhood is unchanged and the layers come along.
+        let with = format!(
+            "{},\"layers\":{{\"trees\":[{{\"x_mm\":5,\"y_mm\":6}}]}}}}",
+            plain.trim_end_matches('}')
+        );
+        let (back, extras) = parse_scene(&with).unwrap();
+        assert_eq!(back, n);
+        assert_eq!(extras.layers.trees, vec![gor_core::geom::PointMm::new(5, 6)]);
+        assert!(extras.imagery.is_none() && extras.ground.satellite);
+        assert!(parse_scene("{\"layers\":{}}").is_err(), "the neighbourhood is required");
+    }
 
     #[test]
     fn hits_are_named_from_body_and_geom_names() {

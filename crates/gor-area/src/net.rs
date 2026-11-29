@@ -25,6 +25,10 @@ pub const DEFAULT_MIRRORS: [&str; 4] = [
 /// The credential-free AWS Open Data bucket of Copernicus GLO-30.
 pub const DEM_BASE_URL: &str = "https://copernicus-dem-30m.s3.amazonaws.com/";
 
+/// Item search of the Element 84 Earth Search STAC API (Sentinel-2 L2A Cloud Optimized GeoTIFFs on AWS Open Data;
+/// no credentials).
+pub const STAC_SEARCH_URL: &str = "https://earth-search.aws.element84.com/v1/search";
+
 /// The polite, anonymous user agent.
 pub fn user_agent() -> String {
     format!("gor-area/{}", env!("CARGO_PKG_VERSION"))
@@ -59,6 +63,11 @@ pub trait Fetcher: Send + Sync {
     fn get(&self, url: &str, timeout: Duration) -> Result<HttpReply, NetError>;
     /// POST `application/x-www-form-urlencoded`.
     fn post_form(&self, url: &str, body: &str, timeout: Duration) -> Result<HttpReply, NetError>;
+    /// POST `application/json` (the STAC item search).
+    fn post_json(&self, url: &str, body: &str, timeout: Duration) -> Result<HttpReply, NetError>;
+    /// GET bytes `start..start + len` of a file (`Range: bytes=start-end`). A server answers 206 with at most
+    /// `len` bytes (fewer at the end of the file) or 416 when `start` is past the end.
+    fn get_range(&self, url: &str, start: u64, len: u64, timeout: Duration) -> Result<HttpReply, NetError>;
 }
 
 /// The real HTTP client (rustls).
@@ -80,6 +89,11 @@ impl UreqFetcher {
     }
 
     fn finish(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<HttpReply, NetError> {
+        Self::finish_limited(resp, 512 * 1024 * 1024)
+    }
+
+    /// Read the reply body, at most `limit` bytes (more is an error, never a silent truncation).
+    fn finish_limited(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit: u64) -> Result<HttpReply, NetError> {
         match resp {
             Ok(mut r) => {
                 let status = r.status().as_u16();
@@ -89,12 +103,7 @@ impl UreqFetcher {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|s| s.trim().parse::<u64>().ok())
                     .map(Duration::from_secs);
-                let body = r
-                    .body_mut()
-                    .with_config()
-                    .limit(512 * 1024 * 1024)
-                    .read_to_vec()
-                    .map_err(|e| Self::map_err(&e))?;
+                let body = r.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| Self::map_err(&e))?;
                 Ok(HttpReply { status, body, retry_after })
             }
             Err(e) => Err(Self::map_err(&e)),
@@ -133,6 +142,34 @@ impl Fetcher for UreqFetcher {
                 .send(body),
         )
     }
+
+    fn post_json(&self, url: &str, body: &str, timeout: Duration) -> Result<HttpReply, NetError> {
+        Self::finish(
+            self.agent
+                .post(url)
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/geo+json, application/json")
+                .send(body),
+        )
+    }
+
+    fn get_range(&self, url: &str, start: u64, len: u64, timeout: Duration) -> Result<HttpReply, NetError> {
+        let end = start + len.max(1) - 1;
+        // A server that ignores the range would send the whole file: the limit stops that early.
+        Self::finish_limited(
+            self.agent
+                .get(url)
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
+                .header("Range", format!("bytes={start}-{end}"))
+                .call(),
+            len + 64 * 1024,
+        )
+    }
 }
 
 /// Percent-encode a form value.
@@ -166,6 +203,10 @@ pub struct NetConfig {
     pub politeness: Duration,
     /// Cache size cap in MiB for dem + osm + viewport tiles (0 = unlimited); least recently used tiles go first.
     pub cache_max_mb: u64,
+    /// STAC item search endpoint for the satellite imagery.
+    pub stac_url: String,
+    /// Per STAC search and per image range request.
+    pub imagery_timeout: Duration,
 }
 
 impl Default for NetConfig {
@@ -181,6 +222,8 @@ impl Default for NetConfig {
             max_backoff: Duration::from_secs(90),
             politeness: Duration::from_millis(1500),
             cache_max_mb: DEFAULT_CACHE_MAX_MB,
+            stac_url: STAC_SEARCH_URL.to_string(),
+            imagery_timeout: Duration::from_secs(120),
         }
     }
 }
@@ -193,6 +236,8 @@ pub struct NetStats {
     pub bytes_down: u64,
     pub dem_bytes: u64,
     pub osm_bytes: u64,
+    /// STAC search answers and satellite-image byte ranges.
+    pub imagery_bytes: u64,
     /// The mirror that answered each class (or each part of a tiled class, last one wins).
     pub mirror_by_class: BTreeMap<String, String>,
     /// One line per retry, for the report.
@@ -228,6 +273,14 @@ impl Cache {
     /// One map-viewport tile: `viewport/t<ix>_<iy>.json`.
     pub fn viewport_path(&self, ix: i64, iy: i64) -> PathBuf {
         self.dir.join("viewport").join(format!("t{ix}_{iy}.json"))
+    }
+    /// One cached STAC search answer: `imagery/stac/<key>.json`.
+    pub fn stac_path(&self, key: &str) -> PathBuf {
+        self.dir.join("imagery").join("stac").join(format!("{key}.json"))
+    }
+    /// The cached byte ranges of one remote image file: `imagery/cog/<scene>/<asset>/`.
+    pub fn cog_dir(&self, scene: &str, asset: &str) -> PathBuf {
+        self.dir.join("imagery").join("cog").join(scene).join(asset)
     }
     pub fn cancel_path(&self) -> PathBuf {
         self.dir.join("cancel")
@@ -646,7 +699,7 @@ impl<'a> Net<'a> {
                     self.used(cache, &part);
                     return Ok(RawDoc { raw: bytes, value });
                 }
-        let query = format!("[out:json][timeout:90][bbox:{}];{}", bbox.overpass(), class.body);
+        let query = osm::query(class, &bbox);
         match self.overpass_request(class.name, &query, depth < 2)? {
             Reply::Body(raw) => {
                 let value: serde_json::Value = serde_json::from_slice(&raw)
@@ -732,6 +785,161 @@ impl<'a> Net<'a> {
             "check the internet connection and run the same command again; nothing partial is kept",
         ))
     }
+
+    fn note_retry(&self, what: &str, attempt: u32, last: &str) {
+        {
+            let mut st = self.stats.lock().unwrap();
+            st.retries += 1;
+            st.retry_log.push(format!("{what}: attempt {}: {last}", attempt + 1));
+        }
+        self.reporter.note(&format!("  {what}: attempt {} failed ({last})", attempt + 1));
+    }
+
+    fn count_imagery_bytes(&self, n: usize) {
+        let mut st = self.stats.lock().unwrap();
+        st.bytes_down += n as u64;
+        st.imagery_bytes += n as u64;
+    }
+
+    /// One STAC item search (`POST` of `body` to [`NetConfig::stac_url`]), cache first: the answer is kept as
+    /// `imagery/stac/<key>.json`, the key being a hash of the endpoint and the request, so the same request is
+    /// answered from the cache (and `--offline` works). Timeouts, 429 and 5xx are retried with back-off; any other
+    /// 4xx is a bug in the query. Returns the item collection and whether it came from the cache.
+    pub fn stac_search(&self, cache: &Cache, body: &str) -> Result<(serde_json::Value, bool), AreaError> {
+        const STEP: &str = "imagery-search";
+        let url = self.cfg.stac_url.clone();
+        let key: String = gor_core::canon::sha256_hex(format!("{url}\n{body}").as_bytes()).chars().take(20).collect();
+        let path = cache.stac_path(&key);
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && v.get("features").is_some_and(serde_json::Value::is_array)
+        {
+            self.hit(cache, &path);
+            return Ok((v, true));
+        }
+        if self.offline {
+            return Err(AreaError::new(
+                STEP,
+                format!("--offline: this satellite scene search is not in the cache ({})", path.display()),
+                "run once without --offline (with the same --date-range and --max-cloud), or point --cache-dir at a cache that has it",
+            ));
+        }
+        let mut last = String::from("no attempt made");
+        for attempt in 0..6u32 {
+            self.cancel.check(STEP)?;
+            if self.wall_exceeded() {
+                return Err(self.wall_error(STEP, "the satellite scene search", &last));
+            }
+            self.stats.lock().unwrap().requests += 1;
+            let mut hint = None;
+            match self.fetcher.post_json(&url, body, self.cfg.imagery_timeout) {
+                Ok(rep) if rep.status == 200 => {
+                    self.count_imagery_bytes(rep.body.len());
+                    match serde_json::from_slice::<serde_json::Value>(&rep.body) {
+                        Ok(v) if v.get("features").is_some_and(serde_json::Value::is_array) => {
+                            write_bytes(STEP, &path, &rep.body)?;
+                            self.downloaded(cache, &path);
+                            return Ok((v, false));
+                        }
+                        _ => last = format!("{url}: HTTP 200 but not a STAC item collection"),
+                    }
+                }
+                Ok(rep) if (400..500).contains(&rep.status) && !matches!(rep.status, 408 | 429) => {
+                    let head = String::from_utf8_lossy(&rep.body[..rep.body.len().min(300)]).replace('\n', " ");
+                    return Err(AreaError::new(
+                        STEP,
+                        format!("the STAC search at {url} rejected the query (HTTP {}): {head}", rep.status),
+                        "this is a bug in the query (or the service changed); report it with the message above",
+                    ));
+                }
+                Ok(rep) => {
+                    last = format!("{url}: HTTP {}", rep.status);
+                    hint = rep.retry_after;
+                }
+                Err(e) => last = format!("{url}: {e}"),
+            }
+            self.note_retry("imagery search", attempt, &last);
+            if !self.wait(attempt, true, hint) {
+                return Err(AreaError::cancelled(STEP));
+            }
+        }
+        Err(AreaError::new(
+            STEP,
+            format!("the satellite scene search failed after 6 attempts; last problem: {last}"),
+            "check the internet connection and run the same command again later",
+        ))
+    }
+
+    /// Bytes `start..start + len` of a remote file, with retries (timeouts, 429, 5xx). Fewer bytes come back at the
+    /// end of the file and none past it. Never cached here: [`crate::imagery::RemoteFile`] keeps the ranges.
+    pub fn range(&self, step: &'static str, url: &str, start: u64, len: u64) -> Result<Vec<u8>, AreaError> {
+        if self.offline {
+            return Err(AreaError::new(
+                step,
+                format!("--offline: bytes {start}..{} of {url} are not in the cache", start + len),
+                "run once without --offline, or point --cache-dir at a cache that has this scene",
+            ));
+        }
+        let mut last = String::from("no attempt made");
+        for attempt in 0..6u32 {
+            self.cancel.check(step)?;
+            if self.wall_exceeded() {
+                return Err(self.wall_error(step, &format!("the satellite image {url}"), &last));
+            }
+            self.stats.lock().unwrap().requests += 1;
+            let mut hint = None;
+            match self.fetcher.get_range(url, start, len, self.cfg.imagery_timeout) {
+                Ok(rep) if rep.status == 206 && rep.body.len() as u64 <= len => {
+                    self.count_imagery_bytes(rep.body.len());
+                    return Ok(rep.body);
+                }
+                Ok(rep) if rep.status == 416 => return Ok(Vec::new()),
+                // A small file sent whole is the same bytes.
+                Ok(rep) if rep.status == 200 && start == 0 && rep.body.len() as u64 <= len => {
+                    self.count_imagery_bytes(rep.body.len());
+                    return Ok(rep.body);
+                }
+                Ok(rep) if matches!(rep.status, 200 | 206) => {
+                    return Err(AreaError::new(
+                        step,
+                        format!("{url} did not honour the byte-range request (HTTP {}, {} bytes for {len} asked)", rep.status, rep.body.len()),
+                        "the image server does not support range requests; report this with the message above",
+                    ));
+                }
+                Ok(rep) if matches!(rep.status, 403 | 404 | 410) => {
+                    return Err(AreaError::new(
+                        step,
+                        format!("the satellite image {url} is not available (HTTP {})", rep.status),
+                        "run again later; if it persists, pick another scene with --date-range",
+                    ));
+                }
+                Ok(rep) => {
+                    last = format!("HTTP {}", rep.status);
+                    hint = rep.retry_after;
+                }
+                Err(e) => last = e.to_string(),
+            }
+            self.note_retry("imagery range", attempt, &last);
+            if !self.wait(attempt, true, hint) {
+                return Err(AreaError::cancelled(step));
+            }
+        }
+        Err(AreaError::new(
+            step,
+            format!("could not read bytes {start}..{} of {url}; last problem: {last}", start + len),
+            "check the internet connection and run the same command again; ranges already read are cached",
+        ))
+    }
+
+    /// Record a satellite-image range served from the cache (it stays safe from eviction for this run).
+    pub fn imagery_cache_hit(&self, cache: &Cache, path: &Path) {
+        self.hit(cache, path);
+    }
+
+    /// Record a satellite-image range just written to the cache.
+    pub fn imagery_cache_write(&self, cache: &Cache, path: &Path) {
+        self.downloaded(cache, path);
+    }
 }
 
 struct RawDoc {
@@ -762,10 +970,31 @@ pub mod testing {
     #[derive(Default)]
     pub struct FakeFetcher {
         script: Mutex<Script>,
+        /// Files served to range requests: `(url part, bytes)`.
+        files: Mutex<Vec<(String, Vec<u8>)>>,
         pub log: Mutex<Vec<(String, String)>>,
     }
 
     impl FakeFetcher {
+        /// Serve `bytes` to range requests for URLs containing `url_part` (206, or 416 past the end). A scripted
+        /// reply for the same URL (see [`FakeFetcher::on`]) is used instead while its queue has more than one entry,
+        /// so a test can make the first attempts fail.
+        pub fn serve(&self, url_part: &str, bytes: Vec<u8>) {
+            self.files.lock().unwrap().push((url_part.to_string(), bytes));
+        }
+        /// Range requests made so far (logged with a body `range <start>+<len>`).
+        pub fn range_calls(&self) -> usize {
+            self.log.lock().unwrap().iter().filter(|(_, b)| b.starts_with("range ")).count()
+        }
+        fn scripted_first(&self, url: &str) -> Option<Result<HttpReply, NetError>> {
+            let mut s = self.script.lock().unwrap();
+            for (part, _, q) in s.iter_mut() {
+                if url.contains(part.as_str()) && q.len() > 1 {
+                    return Some(q.remove(0));
+                }
+            }
+            None
+        }
         /// Replies for URLs containing `url_part`.
         pub fn on(&self, url_part: &str, replies: Vec<Result<HttpReply, NetError>>) {
             self.on_body(url_part, "", replies);
@@ -795,6 +1024,29 @@ pub mod testing {
         }
         fn post_form(&self, url: &str, body: &str, _: Duration) -> Result<HttpReply, NetError> {
             self.answer(url, body)
+        }
+        fn post_json(&self, url: &str, body: &str, _: Duration) -> Result<HttpReply, NetError> {
+            self.answer(url, body)
+        }
+        fn get_range(&self, url: &str, start: u64, len: u64, _: Duration) -> Result<HttpReply, NetError> {
+            let tag = format!("range {start}+{len}");
+            if let Some(r) = self.scripted_first(url) {
+                self.log.lock().unwrap().push((url.to_string(), tag));
+                return r;
+            }
+            let file = self.files.lock().unwrap().iter().find(|(p, _)| url.contains(p.as_str())).map(|(_, b)| b.clone());
+            match file {
+                Some(bytes) => {
+                    self.log.lock().unwrap().push((url.to_string(), tag));
+                    let n = bytes.len() as u64;
+                    if start >= n {
+                        return Ok(HttpReply { status: 416, body: Vec::new(), retry_after: None });
+                    }
+                    let end = (start + len).min(n);
+                    Ok(HttpReply { status: 206, body: bytes[start as usize..end as usize].to_vec(), retry_after: None })
+                }
+                None => self.answer(url, &tag),
+            }
         }
     }
 

@@ -10,7 +10,8 @@ use common::*;
 use gor_core::geom::PosMm;
 use gor_core::terrain::HeightPatch;
 use gor_view3d::testscene::{
-    DRONE_ID, DRONE_POS, SIDE, demo_neighbourhood, demo_patch, demo_snapshot, ground_m,
+    DRONE_ID, DRONE_POS, SIDE, demo_neighbourhood, demo_patch, demo_scene_json_with_layers,
+    demo_scene_json_with_photo, demo_snapshot, ground_m,
 };
 use gor_wire::fault::{EXIT_INIT_FAILED, EXIT_PROTOCOL, STATUS_FAIL_FAST};
 use gor_wire::shm::Shm;
@@ -94,6 +95,126 @@ fn hello_load_render_pick_and_shutdown() {
         .wait(Duration::from_secs(5))
         .expect("worker exits after Shutdown");
     assert_eq!(status.code(), Some(0));
+}
+
+#[test]
+fn a_scene_with_map_layers_paints_the_ground_adds_trees_and_still_reads_back_exactly() {
+    let _gate = gate();
+    let mut client = Client::spawn(&[]);
+    client.hello();
+    let plain = client.load(1);
+    let overview = Camera {
+        lookat: [256.0, 256.0, 35.0],
+        distance: 520.0,
+        azimuth: 90.0,
+        elevation: -50.0,
+    };
+    let before = client.frame(960, 600, overview, 5);
+
+    let t0 = Instant::now();
+    let loaded = match client.call(&Request::LoadScene {
+        scene_json: demo_scene_json_with_layers(2),
+    }) {
+        Response::SceneLoaded(s) => s,
+        other => panic!("{other:?}
+stderr:
+{}", client.stderr_text()),
+    };
+    println!(
+        "layered scene: {} geoms (plain {}), build {:.1} ms, GL {:.1} ms, round trip {:.0} ms",
+        loaded.n_geoms,
+        plain.n_geoms,
+        loaded.build_ms,
+        loaded.upload_ms,
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    assert!(loaded.rebuilt && loaded.revision == 2);
+    assert_eq!(loaded.hfield_samples, plain.hfield_samples);
+    assert!(
+        loaded.n_geoms > plain.n_geoms + 100,
+        "trees in the wood and the park"
+    );
+
+    let frame = client.frame(960, 600, overview, 5);
+    assert_frame_ok(&frame, 960, 600);
+    save_png("layers_overview_960x600.png", 960, 600, frame.pixels());
+    save_png("layers_before_960x600.png", 960, 600, before.pixels());
+    assert!(
+        count_differing(frame.pixels(), before.pixels()) > 960 * 600 / 4,
+        "the painted ground looks different"
+    );
+    // The snapshot digest and MuJoCo's read-back are untouched by the layers.
+    assert_eq!(frame.head.snapshot_digest, demo_snapshot(5).digest());
+    let v = &frame.head.vehicles[0];
+    assert_eq!(
+        (v.id.as_str(), v.x_mm, v.y_mm, v.z_mm),
+        (DRONE_ID, DRONE_POS.x_mm, DRONE_POS.y_mm, DRONE_POS.z_mm)
+    );
+    // A close look at the trees by the road.
+    let trees = Camera {
+        lookat: [230.0, 300.0, 40.0],
+        distance: 70.0,
+        azimuth: 60.0,
+        elevation: -20.0,
+    };
+    let close = client.frame(960, 600, trees, 5);
+    assert_frame_ok(&close, 960, 600);
+    save_png("layers_trees_960x600.png", 960, 600, close.pixels());
+
+    assert_eq!(client.call(&Request::Shutdown), Response::Bye);
+}
+
+#[test]
+fn the_satellite_ground_lies_north_up_and_the_map_ground_replaces_it() {
+    let _gate = gate();
+    let mut client = Client::spawn(&[]);
+    client.hello();
+    let load = |client: &mut Client, json: String| match client.call(&Request::LoadScene { scene_json: json }) {
+        Response::SceneLoaded(s) => s,
+        other => panic!("{other:?}\nstderr:\n{}", client.stderr_text()),
+    };
+    // Straight down onto the middle of the patch, north at the top of the picture.
+    let down = Camera {
+        lookat: [256.0, 256.0, 35.0],
+        distance: 380.0,
+        azimuth: 90.0,
+        elevation: -89.0,
+    };
+    let sat = load(&mut client, demo_scene_json_with_photo(3, true));
+    let frame = client.frame(640, 640, down, 5);
+    // A flat three-colour photograph seen from above has few distinct colours: no blank check.
+    assert_eq!((frame.head.width, frame.head.height, frame.pixels().len()), (640, 640, 640 * 640 * 3));
+    save_png("satellite_top_640.png", 640, 640, frame.pixels());
+    // Mean colour of a square of the picture (x0, y0 from the top-left, side s).
+    let mean = |px: &[u8], x0: usize, y0: usize, s: usize| {
+        let mut sum = [0f64; 3];
+        for y in y0..y0 + s {
+            for x in x0..x0 + s {
+                for k in 0..3 {
+                    sum[k] += f64::from(px[(y * 640 + x) * 3 + k]);
+                }
+            }
+        }
+        sum.map(|v| v / (s * s) as f64)
+    };
+    let (sw, se) = (mean(frame.pixels(), 130, 250, 30), mean(frame.pixels(), 430, 330, 30));
+    assert!(sw[0] > sw[2] + 30.0, "red in the west: {sw:?}");
+    assert!(se[2] > se[0] + 30.0, "blue in the east: {se:?}");
+    // The read-back is untouched by the ground.
+    let v = &frame.head.vehicles[0];
+    assert_eq!((v.x_mm, v.y_mm, v.z_mm), (DRONE_POS.x_mm, DRONE_POS.y_mm, DRONE_POS.z_mm));
+    // The Map ground of the same scene: the same geometry, another texture.
+    let map = load(&mut client, demo_scene_json_with_photo(4, false));
+    assert_eq!(map.n_geoms, sat.n_geoms, "the trees do not depend on the ground");
+    let painted = client.frame(640, 640, down, 5);
+    save_png("satellite_map_top_640.png", 640, 640, painted.pixels());
+    let sw_map = mean(painted.pixels(), 130, 250, 30);
+    assert!((sw_map[0] - sw[0]).abs() > 20.0, "{sw_map:?} vs {sw:?}");
+    let oblique = Camera { lookat: [256.0, 256.0, 35.0], distance: 520.0, azimuth: 90.0, elevation: -45.0 };
+    load(&mut client, demo_scene_json_with_photo(5, true));
+    let f = client.frame(960, 600, oblique, 5);
+    save_png("satellite_oblique_960x600.png", 960, 600, f.pixels());
+    assert_eq!(client.call(&Request::Shutdown), Response::Bye);
 }
 
 #[test]
@@ -869,4 +990,18 @@ fn throughput_at_1280x800() {
         readback / f64::from(n)
     );
     assert!(fps > 5.0, "{fps:.1} FPS");
+}
+
+/// Times `LoadScene` of a scene file (`GOR_SCENE_JSON`) in the real worker.
+#[test]
+#[ignore = "needs GOR_SCENE_JSON; measures"]
+fn time_loading_a_scene_file() {
+    let Some(path) = std::env::var_os("GOR_SCENE_JSON") else { return };
+    let scene_json = std::fs::read_to_string(path).unwrap();
+    let _gate = gate();
+    let mut client = Client::spawn(&[]);
+    client.hello();
+    let t0 = Instant::now();
+    let r = client.call(&Request::LoadScene { scene_json });
+    println!("{r:?} in {:.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
 }

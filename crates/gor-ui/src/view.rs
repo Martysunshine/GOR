@@ -62,6 +62,13 @@ pub struct Layers {
     pub air_paths: bool,
     pub vehicles: bool,
     pub labels: bool,
+    /// Map layers of a real-terrain pack (shown in the panel only when the world has layers).
+    pub land_cover: bool,
+    pub water: bool,
+    pub roads_rail: bool,
+    pub power_lines: bool,
+    /// The satellite photograph under the map layers (shown only when the pack has imagery).
+    pub satellite: bool,
 }
 
 impl Default for Layers {
@@ -76,6 +83,11 @@ impl Default for Layers {
             air_paths: true,
             vehicles: true,
             labels: true,
+            land_cover: true,
+            water: true,
+            roads_rail: true,
+            power_lines: true,
+            satellite: true,
         }
     }
 }
@@ -94,6 +106,32 @@ impl Layers {
             ("Vehicles", &mut self.vehicles),
             ("Labels", &mut self.labels),
         ]
+    }
+
+    /// The map-layer toggles of a real-terrain pack, in panel order.
+    pub fn map_entries_mut(&mut self) -> [(&'static str, &mut bool); 4] {
+        [
+            (crate::map_layers::LAND_COVER_LABEL, &mut self.land_cover),
+            (crate::map_layers::WATER_LABEL, &mut self.water),
+            (crate::map_layers::ROADS_RAIL_LABEL, &mut self.roads_rail),
+            (crate::map_layers::POWER_LINES_LABEL, &mut self.power_lines),
+        ]
+    }
+}
+
+/// How the 3D view colours the ground of a real-terrain pack. View state: the host sends it with
+/// the scene and the worker repaints the terrain texture when it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ground3d {
+    /// The satellite photograph (when the pack has imagery); otherwise the land-cover painting.
+    pub satellite: bool,
+    /// Roads, rail and water drawn lightly over the photograph.
+    pub roads_over_photo: bool,
+}
+
+impl Default for Ground3d {
+    fn default() -> Self {
+        Self { satellite: true, roads_over_photo: true }
     }
 }
 
@@ -269,6 +307,8 @@ pub struct ViewState {
     pub camera: Camera2d,
     /// The 3D camera; the host copies it into each `Scene3dRequest`.
     pub orbit: OrbitCamera,
+    /// How the 3D view colours the ground (satellite photograph or map).
+    pub ground3d: Ground3d,
     /// Shared by both views. Changed by the host applying [`UiAction::Select`]
     /// (see [`ViewState::apply`]); screens only emit the action.
     pub selection: Option<Selection>,
@@ -304,6 +344,10 @@ pub struct ViewState {
     pub trails: std::collections::BTreeMap<gor_core::ids::VehicleId, Vec<(u64, PointMm)>>,
     /// What the canvas drew for objects last frame (footprints, markers, density cells).
     pub entity_stats: crate::canvas2d::EntityDrawStats,
+    /// What the canvas drew of the map layers last frame.
+    pub layer_stats: crate::map_layers::LayerDrawStats,
+    /// The canvas drew the satellite photograph last frame (with its attribution).
+    pub photo_shown: bool,
 }
 
 impl Default for ViewState {
@@ -313,6 +357,7 @@ impl Default for ViewState {
             // Close enough to read pylons and houses from the followed drone (the shared default
             // is 400 m at -35 degrees).
             orbit: OrbitCamera { distance_m: 220.0, elevation_deg: -25.0, ..OrbitCamera::default() },
+            ground3d: Ground3d::default(),
             selection: None,
             layers: Layers::default(),
             mode: ViewMode::default(),
@@ -327,6 +372,8 @@ impl Default for ViewState {
             follow_vehicle: false,
             trails: std::collections::BTreeMap::new(),
             entity_stats: crate::canvas2d::EntityDrawStats::default(),
+            layer_stats: crate::map_layers::LayerDrawStats::default(),
+            photo_shown: false,
         }
     }
 }

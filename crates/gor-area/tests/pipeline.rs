@@ -1,7 +1,8 @@
 //! End to end, with no network: a synthetic GLO-30 tile (a real GeoTIFF) and synthetic Overpass answers
 //! are served by a scripted fetcher; the pack is built, verified with the exercise loader the app uses,
 //! rebuilt offline from the cache (identical bytes), cancelled, refused over an existing pack, and built
-//! for an area with neither a power line nor a road.
+//! for an area with neither a power line nor a road. The map layers (`layers.json`) and the building heights
+//! from the surface model are checked on the same synthetic area.
 
 use gor_area::build::{BuildOptions, build};
 use gor_area::error::{Cancel, Event, FakeClock, Kind, Reporter, VecReporter};
@@ -38,6 +39,35 @@ fn synthetic_tile() -> Vec<u8> {
         let mut img = enc.new_image::<colortype::Gray32Float>(w, h).unwrap();
         img.encoder().write_tag(Tag::ModelPixelScaleTag, &[1.0 / f64::from(w), 1.0 / f64::from(h), 0.0][..]).unwrap();
         img.encoder().write_tag(Tag::ModelTiepointTag, &[0.0, 0.0, 0.0, 30.0, 51.0, 0.0][..]).unwrap();
+        img.encoder().write_tag(Tag::GeoKeyDirectoryTag, &[1u16, 1, 0, 1, 1025, 0, 1, 2][..]).unwrap();
+        img.write_data(&data).unwrap();
+    }
+    buf.into_inner()
+}
+
+/// A small GeoTIFF with GLO-30's real post spacing at 50 N (1.5" x 1"), covering just the test area
+/// (lon 30.19-30.27, lat 50.19-50.25): a gentle slope plus a 25 m tall block 44 x 44 m centred at local
+/// (1800, 2800), the bump a large building makes in the surface model.
+fn fine_tile() -> Vec<u8> {
+    let frame = Frame::new(ORIGIN.0, ORIGIN.1);
+    let (dx, dy): (f64, f64) = (1.5 / 3600.0, 1.0 / 3600.0);
+    let (lon0, lat_top) = (30.19, 50.25);
+    let (w, h) = ((0.08 / dx).round() as u32, (0.06 / dy).round() as u32);
+    let mut data = Vec::with_capacity((w * h) as usize);
+    for r in 0..h {
+        for c in 0..w {
+            let (lon, lat) = (lon0 + f64::from(c) * dx, lat_top - f64::from(r) * dy);
+            let (x, y) = frame.to_local(lon, lat);
+            let block = (x - 1800.0).abs() <= 22.0 && (y - 2800.0).abs() <= 22.0;
+            data.push((150.0 + 300.0 * (lon - 30.2) + if block { 25.0 } else { 0.0 }) as f32);
+        }
+    }
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut enc = TiffEncoder::new(&mut buf).unwrap();
+        let mut img = enc.new_image::<colortype::Gray32Float>(w, h).unwrap();
+        img.encoder().write_tag(Tag::ModelPixelScaleTag, &[dx, dy, 0.0][..]).unwrap();
+        img.encoder().write_tag(Tag::ModelTiepointTag, &[0.0, 0.0, 0.0, lon0, lat_top, 0.0][..]).unwrap();
         img.encoder().write_tag(Tag::GeoKeyDirectoryTag, &[1u16, 1, 0, 1, 1025, 0, 1, 2][..]).unwrap();
         img.write_data(&data).unwrap();
     }
@@ -85,8 +115,50 @@ fn doc(els: Vec<Value>) -> String {
     json!({"version": 0.6, "osm3s": {"timestamp_osm_base": "2026-11-01T12:00:00Z"}, "elements": els}).to_string()
 }
 
-/// Synthetic OSM answers per class. `full`: with a power line and a road.
-fn osm_answers(full: bool) -> BTreeMap<&'static str, String> {
+fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(f64, f64)> {
+    vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+}
+
+/// Synthetic answers of the map-layer classes (the field is 0..3840 m in x and y; the barracks are at (2400, 1500)).
+fn layer_answers(o: &mut Osm) -> Vec<(&'static str, String)> {
+    let member = |w: &Value, role: &str| json!({"type": "way", "ref": w["id"], "role": role, "geometry": w["geometry"]});
+    let landcover = vec![
+        o.way(9101, &square(200.0, 200.0, 600.0, 600.0), json!({"landuse": "forest", "name": "Test wood"})),
+        // A lake with an island: a multipolygon relation whose outer ring is two ways and whose inner ring is one.
+        {
+            let a = o.way(9201, &[(1000.0, 2200.0), (1400.0, 2200.0), (1400.0, 2600.0)], json!({}));
+            let b = o.way(9202, &[(1400.0, 2600.0), (1000.0, 2600.0), (1000.0, 2200.0)], json!({}));
+            let hole = o.way(9203, &square(1150.0, 2350.0, 1250.0, 2450.0), json!({}));
+            json!({"type": "relation", "id": 9200, "members": [member(&a, "outer"), member(&b, "outer"), member(&hole, "inner")],
+                   "tags": {"type": "multipolygon", "natural": "water", "name": "Test lake"}})
+        },
+        o.way(9102, &square(700.0, 200.0, 900.0, 400.0), json!({"landuse": "forest", "military": "training_area"})),
+        o.way(9103, &square(3700.0, 100.0, 3950.0, 300.0), json!({"leisure": "park"})), // crosses the east edge
+        o.way(9104, &square(2380.0, 1480.0, 2420.0, 1520.0), json!({"landuse": "grass"})), // inside the barracks buffer
+        o.way(9105, &square(5000.0, 5000.0, 5100.0, 5100.0), json!({"landuse": "farmland"})), // outside the field
+    ];
+    let streets = vec![
+        o.way(9301, &[(100.0, 1000.0), (500.0, 1000.3), (900.0, 1000.0)], json!({"highway": "footway"})),
+        o.way(9302, &[(1000.0, 1700.0), (1000.0, 2100.0)], json!({"highway": "service", "lanes": "2", "operator": "X"})),
+        o.way(9303, &[(1500.0, 300.0), (1600.0, 300.0)], json!({"highway": "footway", "tunnel": "yes"})),
+    ];
+    let rail_water = vec![
+        o.way(9401, &[(3000.0, -200.0), (3000.0, 4100.0)], json!({"railway": "rail", "name": "Test railway"})),
+        o.way(9402, &[(-100.0, 3300.0), (2000.0, 3320.0), (4000.0, 3300.0)], json!({"waterway": "river", "width": "25", "name": "Test river"})),
+        o.way(9403, &[(500.0, 3000.0), (900.0, 3000.0)], json!({"railway": "subway", "tunnel": "yes"})),
+        o.way(9404, &[(2000.0, 1500.0), (2800.0, 1500.0)], json!({"railway": "tram"})), // through the barracks buffer
+    ];
+    let trees = vec![
+        o.node(9501, 700.0, 700.0, json!({"natural": "tree"})),
+        o.node(9502, 2410.0, 1500.0, json!({"natural": "tree"})), // inside the barracks buffer
+        o.node(9503, 5000.0, 100.0, json!({"natural": "tree"})), // outside the field
+    ];
+    vec![("farmland", doc(landcover)), ("footway", doc(streets)), ("light_rail", doc(rail_water)), ("%22tree%22", doc(trees))]
+}
+
+/// Synthetic OSM answers per class, as `(token of the class's query, answer)` in match order (the layer classes
+/// first: their tokens appear only in their own queries). `full`: with a power line, a road and map layers.
+fn osm_answers(full: bool) -> Vec<(&'static str, String)> {
     let mut o = Osm::new();
     let mut towers = Vec::new();
     let mut line_nodes = Vec::new();
@@ -147,7 +219,12 @@ fn osm_answers(full: bool) -> BTreeMap<&'static str, String> {
         buildings.push(o.rect(6001, 600.0, 1560.0, 20.0, 8.0, 35.0, json!({"building": "house"})));
     }
     let places = vec![o.node(9001, 1000.0, 1000.0, json!({"place": "village", "name": "Testville"}))];
-    BTreeMap::from([
+    let mut answers = if full {
+        layer_answers(&mut o)
+    } else {
+        vec![("farmland", doc(vec![])), ("footway", doc(vec![])), ("light_rail", doc(vec![])), ("%22tree%22", doc(vec![]))]
+    };
+    answers.extend([
         ("tower", doc(towers)),
         ("pole", doc(poles)),
         ("minor_line", doc(lines)),
@@ -156,16 +233,21 @@ fn osm_answers(full: bool) -> BTreeMap<&'static str, String> {
         ("trunk", doc(roads)),
         ("hamlet", doc(places)),
         ("barracks", doc(military)),
-    ])
+    ]);
+    answers
 }
 
-fn fetcher(full: bool) -> FakeFetcher {
+fn fetcher_with(full: bool, tile: Vec<u8>) -> FakeFetcher {
     let f = FakeFetcher::default();
-    f.on("copernicus-dem-30m", vec![ok_bytes(synthetic_tile())]);
+    f.on("copernicus-dem-30m", vec![ok_bytes(tile)]);
     for (token, body) in osm_answers(full) {
         f.on_body("interpreter", token, vec![ok(&body)]);
     }
     f
+}
+
+fn fetcher(full: bool) -> FakeFetcher {
+    fetcher_with(full, synthetic_tile())
 }
 
 struct Run {
@@ -184,9 +266,12 @@ fn options(dir: &Path, id: &str, offline: bool, replace: bool) -> (BuildOptions,
             out: run.out.clone(),
             cache_dir: run.cache.clone(),
             offline,
-            max_buildings: 4000,
+            max_buildings: None,
+            layers: true,
+            ground_correction: true,
             replace,
             retrieved: Some("2026-11-28".into()),
+            imagery: None,
         },
         run,
     )
@@ -293,6 +378,69 @@ fn a_synthetic_area_builds_verifies_loads_and_rebuilds_identically_offline() {
     assert_eq!(summary["buildings_dropped"]["too_small"], 1);
     assert!(summary["air_path"]["osm_way"] == 777);
     assert_eq!(summary["buildings_cap"]["dropped_by_cap"], 0);
+    assert!(summary["buildings_cap"]["max"].is_null(), "no cap by default");
+    // Height sources of the kept buildings: 6001 has `height`, 6002 and the relation have levels, 6003 has neither
+    // (the coarse synthetic model has no building in it, so the class default).
+    assert_eq!(summary["buildings_height"]["height_source"], json!({"mapped": 1, "levels": 2, "dsm_estimate": 0, "default": 1}));
+    assert!(summary["buildings_height"]["rule"].as_str().unwrap().contains("surface model"));
+
+    // Map layers: listed in the manifest with their hash, loaded by the app's loader, and summarised.
+    assert!(pack.has_layers());
+    let layers_bytes = std::fs::read(run.out.join("layers.json")).unwrap();
+    let entry = pack.manifest().assets.iter().find(|a| a.path == "layers.json").expect("layers.json is a manifest asset");
+    assert_eq!(entry.bytes, layers_bytes.len() as u64);
+    assert_eq!(entry.sha256, gor_core::canon::sha256_hex(&layers_bytes));
+    let l = &world.layers;
+    assert_eq!(gor_core::canon::to_canonical_bytes(&**l).unwrap(), layers_bytes, "layers.json is canonical JSON");
+    assert_eq!(summary["layers_bytes"], layers_bytes.len());
+    let area_ids: Vec<&str> = l.areas.iter().map(|a| a.id.as_str()).collect();
+    let line_ids: Vec<&str> = l.lines.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(area_ids, vec!["r9200", "w9101", "w9103"], "sorted; military forest, grass in the buffer and the far field left out");
+    let lake = &l.areas[0];
+    assert_eq!((lake.class, lake.name.as_str(), lake.holes.len()), (gor_core::layers::AreaClass::Water, "Test lake", 1));
+    assert_eq!(lake.outer.len(), 4, "the two outer ways joined into one ring, closing point not repeated");
+    assert_eq!(lake.holes[0].len(), 4);
+    let park = &l.areas[2];
+    assert_eq!(park.class, gor_core::layers::AreaClass::Park);
+    assert!(park.outer.iter().all(|p| p.x_mm <= 3_840_000) && park.outer.iter().any(|p| p.x_mm == 3_840_000), "clipped at the east edge: {:?}", park.outer);
+    let by_id = |id: &str| l.lines.iter().find(|x| x.id == id).unwrap_or_else(|| panic!("line {id} in {line_ids:?}"));
+    use gor_core::layers::LineClass;
+    // The residential street runs past the barracks too: cut there into two pieces.
+    assert_eq!((by_id("w5001-0").class, by_id("w5001-1").class), (LineClass::Residential, LineClass::Residential));
+    assert_eq!(by_id("w5001-0").name, "Test street");
+    assert_eq!(by_id("w777").class, LineClass::PowerLine);
+    assert_eq!(by_id("w777").name, "", "no power-line names");
+    assert_eq!(by_id("w778").class, LineClass::MinorPowerLine);
+    let path = by_id("w9301");
+    assert_eq!((path.class, path.width_mm), (LineClass::Path, 2_000));
+    assert_eq!(path.points.len(), 2, "a 0.3 m wiggle is simplified away");
+    assert_eq!((by_id("w9302").class, by_id("w9302").width_mm), (LineClass::Service, 7_000), "2 lanes x 3.5 m");
+    let rail = by_id("w9401");
+    assert_eq!((rail.class, rail.points.len()), (LineClass::Railway, 2));
+    assert_eq!((rail.points[0].y_mm, rail.points[1].y_mm), (0, 3_840_000), "clipped to the field");
+    let river = by_id("w9402");
+    assert_eq!((river.class, river.width_mm, river.name.as_str()), (LineClass::River, 25_000, "Test river"));
+    // The tram passes the barracks: cut into two pieces, each ending outside the 150 m buffer.
+    let (t0, t1) = (by_id("w9404-0"), by_id("w9404-1"));
+    assert_eq!((t0.class, t1.class), (LineClass::Tram, LineClass::Tram));
+    assert!(t0.points.last().unwrap().x_mm <= 2_250_000 && t1.points[0].x_mm >= 2_550_000, "{:?} {:?}", t0.points, t1.points);
+    assert!(!line_ids.contains(&"w9303") && !line_ids.contains(&"w9403"), "tunnels are not drawn: {line_ids:?}");
+    assert_eq!(l.trees, vec![gor_core::geom::PointMm::new(700_000, 700_000)]);
+    // The summary counts and the exclusions.
+    let ls = &summary["layers"];
+    assert_eq!((ls["areas"].as_u64(), ls["lines"].as_u64(), ls["trees"].as_u64(), ls["holes"].as_u64()), (Some(3), Some(line_ids.len() as u64), Some(1), Some(1)));
+    assert_eq!(ls["areas_by_class"]["water"], 1);
+    assert_eq!(ls["areas_by_class"]["forest"], 1);
+    assert_eq!(ls["lines_by_class"]["tram"], 2);
+    assert_eq!(ls["lines_by_class"]["path"], 1);
+    assert_eq!(ls["dropped"]["underground"], 2);
+    assert_eq!(summary["excluded"]["osm_ids_by_class"]["layer_areas"], json!([9102, 9104]));
+    assert_eq!(summary["excluded"]["osm_ids_by_class"]["layer_lines"], json!([5001, 9404]));
+    assert_eq!(summary["excluded"]["osm_ids_by_class"]["trees"], json!([9502]));
+    let layers_text = String::from_utf8(layers_bytes.clone()).unwrap();
+    assert!(!layers_text.contains("Operator") && !layers_text.contains("training_area"));
+    assert!(std::fs::read_to_string(run.out.join("ATTRIBUTION.md")).unwrap().contains("layers.json"));
+    assert!(pack.manifest().description.contains("map layers"));
 
     // Progress events: every documented step appears, in order, and each JSON line parses.
     let events = rep.events.lock().unwrap().clone();
@@ -308,10 +456,11 @@ fn a_synthetic_area_builds_verifies_loads_and_rebuilds_identically_offline() {
         let v: Value = serde_json::from_str(&e.to_json_line()).unwrap();
         assert!(v["done"].as_u64().unwrap() <= v["total"].as_u64().unwrap().max(1));
     }
-    // 1 DEM + 6 single-request classes + the two heavy classes (buildings, roads), which a
-        // 36 km2 field splits into 2 km tiles (4 requests each) so that dense towns do not
-        // time out on one big Overpass query.
-        assert!(out.stats.dem_bytes > 0 && out.stats.requests == 15, "1 DEM + 6 + 2x4 tiles: {:?}", out.stats);
+    // 1 DEM + 8 single-request classes (towers, poles, lines, substations, places, military and the layer
+    // classes rail_water and trees) + the four heavy classes (buildings, roads, landcover, streets), which a
+    // 15 km2 request box splits into 2 km tiles (4 requests each) so that dense towns do not time out on one
+    // big Overpass query.
+    assert!(out.stats.dem_bytes > 0 && out.stats.requests == 25, "1 DEM + 8 + 4x4 tiles: {:?}", out.stats);
 
     // Rebuild offline from the cache into another folder: identical bytes, and no request was made.
     let f2 = FakeFetcher::default();
@@ -416,7 +565,7 @@ fn the_building_cap_keeps_the_nearest_and_reports_what_it_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let f = fetcher(true);
     let (mut opts, run) = options(dir.path(), "capped", false, false);
-    opts.max_buildings = 2;
+    opts.max_buildings = Some(2);
     let out = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).unwrap();
     let w = ExercisePack::open(&run.out).unwrap().load_world().unwrap();
     let kept: Vec<&str> = w.entities.keys().map(|k| k.as_str()).filter(|k| k.starts_with("bldg-")).collect();
@@ -428,6 +577,81 @@ fn the_building_cap_keeps_the_nearest_and_reports_what_it_dropped() {
     // Building 6003 (at y = 1580 beside the road) and 6001 (y = 1560) are nearer than 6002 (y = 1440)? Whichever,
     // the kept ones are exactly the two with the smallest distance to the route or the flight line.
     assert!(kept.contains(&"bldg-6001") || kept.contains(&"bldg-6003") || kept.contains(&"bldg-6002"));
+}
+
+#[test]
+fn unmapped_building_heights_come_from_the_surface_model_where_it_is_confident() {
+    let dir = tempfile::tempdir().unwrap();
+    // The full synthetic area plus one untagged 44 x 44 m building whose roof is the 25 m block of the fine model.
+    let mut o = Osm::new();
+    o.next_node = 50_000;
+    let block = o.rect(6201, 1800.0, 2800.0, 44.0, 44.0, 0.0, json!({"building": "yes"}));
+    let f = FakeFetcher::default();
+    f.on("copernicus-dem-30m", vec![ok_bytes(fine_tile())]);
+    for (token, mut body) in osm_answers(true) {
+        if token == "multipolygon" {
+            let mut v: Value = serde_json::from_str(&body).unwrap();
+            v["elements"].as_array_mut().unwrap().push(block.clone());
+            body = v.to_string();
+        }
+        f.on_body("interpreter", token, vec![ok(&body)]);
+    }
+    let (opts, run) = options(dir.path(), "dsm-heights", false, false);
+    let out = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).unwrap();
+    let w = ExercisePack::open(&run.out).unwrap().load_world().unwrap();
+    let height = |id: &str| match w.entities.get(&id.parse().unwrap()).unwrap().shape {
+        gor_core::entity::Shape::Box { height_mm, .. } => height_mm,
+        ref other => panic!("{other:?}"),
+    };
+    let estimated = height("bldg-6201");
+    assert!((21_000..=27_000).contains(&estimated), "the 25 m block is estimated as {estimated} mm");
+    assert_eq!(height("bldg-6001"), 12_000, "a mapped height wins over the model");
+    assert_eq!(height("bldg-6002"), 12_000, "4 levels");
+    assert_eq!(height("bldg-6003"), 6_000, "a large footprint on bare ground: below confidence, class default");
+    assert_eq!(out.summary["buildings_height"]["height_source"], json!({"mapped": 1, "levels": 2, "dsm_estimate": 1, "default": 1}));
+    assert!(out.notes.iter().any(|n| n.contains("1 dsm_estimate")), "{:?}", out.notes);
+    // Bare-earth terrain: under the block the stored ground is back on the slope, open ground is the surface model.
+    let frame = Frame::new(ORIGIN.0, ORIGIN.1);
+    let true_ground_mm = |x: f64, y: f64| {
+        let (lon, _) = frame.to_lonlat(x, y);
+        ((150.0 + 300.0 * (lon - 30.2)) * 1000.0) as i64
+    };
+    let ground = |x: i64, y: i64| w.ground_z_mm(gor_core::geom::PointMm::from_m(x, y)).unwrap();
+    let under = ground(1800, 2800) - true_ground_mm(1800.0, 2800.0);
+    assert!(under.abs() <= 1_000, "corrected ground under the building is {under} mm off the true ground");
+    let open = ground(3500, 2000) - true_ground_mm(3500.0, 2000.0);
+    assert!(open.abs() <= 150, "open ground is the surface model: {open} mm");
+    let tc = &out.summary["terrain_correction"];
+    assert!(tc["footprints_flattened"].as_u64().unwrap() >= 4, "{tc}");
+    assert!(tc["polygons_flattened"].as_u64().unwrap() >= 2, "the wood and the park: {tc}");
+    assert!((20.0..=25.5).contains(&tc["max_change_m"].as_f64().unwrap()), "{tc}");
+    assert!(tc["rule"].as_str().unwrap().contains("harmonic"));
+}
+
+#[test]
+fn no_layers_builds_the_pack_without_layers_json_and_fetches_no_layer_class() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = fetcher(true);
+    let (mut opts, run) = options(dir.path(), "no-layers", false, false);
+    opts.layers = false;
+    let out = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).unwrap();
+    let pack = ExercisePack::open(&run.out).unwrap();
+    pack.verify().unwrap();
+    assert!(!pack.has_layers() && !run.out.join("layers.json").exists());
+    assert!(pack.load_world().unwrap().layers.is_empty());
+    assert!(out.summary["layers"].is_null() && out.summary["layers_bytes"] == 0);
+    assert!(!pack.manifest().description.contains("map layers"));
+    assert!(!std::fs::read_to_string(run.out.join("ATTRIBUTION.md")).unwrap().contains("layers.json"));
+    let bodies: Vec<String> = f.log.lock().unwrap().iter().map(|(_, b)| b.clone()).collect();
+    assert!(bodies.iter().all(|b| !b.contains("farmland") && !b.contains("footway") && !b.contains("%22tree%22")), "no layer class requested");
+    assert_eq!(out.stats.requests, 15, "1 DEM + 6 + 2x4 tiles, as before the layers");
+
+    // Offline from that cache with layers wanted: the missing class is named and --no-layers offered.
+    let (mut again, _) = options(dir.path(), "offline-layers", true, false);
+    again.cache_dir = run.cache.clone();
+    let err = do_build(&again, &FakeFetcher::default(), &Cancel::default(), &VecReporter::default()).unwrap_err();
+    assert!(err.message.contains("--offline") && err.message.contains("'landcover'"), "{err}");
+    assert!(err.remedy.contains("--no-layers"), "{err}");
 }
 
 #[test]
@@ -452,6 +676,64 @@ fn offline_with_an_empty_cache_names_the_first_missing_tile() {
     let err = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).unwrap_err();
     assert!(err.message.contains("--offline") && err.message.contains("N50_00_E030"), "{err}");
     assert!(!run.out.exists());
+}
+
+#[test]
+fn build_with_imagery_adds_the_satellite_image_to_the_written_pack_and_rebuilds_identically_offline() {
+    use gor_area::imagery::testing::{stac_doc, stac_item, utm_cog};
+    use gor_area::imagery::{DateRange, ImageryParams};
+    let dir = tempfile::tempdir().unwrap();
+    let f = fetcher(true);
+    let frame = Frame::new(ORIGIN.0, ORIGIN.1);
+    // The synthetic area is 2 x 2 chunks from the origin: 0..3840 m in x and y.
+    let cog = utm_cog(&frame, (0.0, 0.0, 3840.0, 3840.0), 32636, 300.0, &|c, r| [80 + (c % 50) as u8, 120, 60 + (r % 50) as u8]);
+    let (w, s) = frame.to_lonlat(0.0, 0.0);
+    let (e, n) = frame.to_lonlat(3840.0, 3840.0);
+    let ring = [(w - 0.05, s - 0.05), (e + 0.05, s - 0.05), (e + 0.05, n + 0.05), (w - 0.05, n + 0.05)];
+    let scene = "S2A_36UUA_20250715_0_L2A";
+    let href = format!("https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/UA/2025/7/{scene}/TCI.tif");
+    f.on("earth-search", vec![ok(&stac_doc(vec![stac_item(scene, "2025-07-15T09:00:00Z", 1.2, 32636, &href, &ring)]))]);
+    f.serve(&format!("{scene}/TCI.tif"), cog.bytes);
+    let params = ImageryParams { max_cloud: 10.0, date_range: Some(DateRange::parse("2025-01-01/2025-12-31").unwrap()) };
+    let (mut opts, run) = options(dir.path(), "with-imagery", false, false);
+    opts.imagery = Some(params.clone());
+    let out = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).expect("build with imagery");
+
+    let pack = ExercisePack::open(&run.out).unwrap();
+    pack.verify().unwrap();
+    assert!(pack.has_imagery() && pack.has_layers());
+    assert_eq!(pack.manifest().content_hash, out.content_hash, "the outcome reports the final hash");
+    let w = pack.load_world().unwrap();
+    let im = w.imagery.as_deref().expect("imagery");
+    assert_eq!((im.meta.scene_id.as_str(), im.width_px, im.height_px), (scene, 384, 384));
+    assert!(!w.layers.is_empty());
+    let summary: Value = serde_json::from_slice(&std::fs::read(&out.summary_path).unwrap()).unwrap();
+    assert_eq!(summary["content_hash"].as_str(), Some(out.content_hash.as_str()));
+    assert_eq!(summary["imagery"]["scene_id"], scene);
+    assert_eq!(out.summary["imagery"]["scene_id"], scene);
+    assert!(summary["layers"].is_object(), "the rest of the summary is kept");
+    assert!(std::fs::read_to_string(run.out.join("ATTRIBUTION.md")).unwrap().contains("Contains modified Copernicus Sentinel data 2025."));
+
+    // Offline from the same cache into another folder: identical bytes, no request.
+    let f2 = FakeFetcher::default();
+    let (mut o2, _) = options(dir.path(), "with-imagery", true, false);
+    o2.out = dir.path().join("second").join("with-imagery");
+    o2.imagery = Some(params);
+    do_build(&o2, &f2, &Cancel::default(), &VecReporter::default()).expect("offline rebuild with imagery");
+    assert_eq!(f2.log.lock().unwrap().len(), 0);
+    assert_eq!(read_tree(&run.out), read_tree(&o2.out));
+
+    // Without a usable scene the build fails after writing the pack, and says how to add the image later.
+    let f3 = fetcher(true);
+    f3.on("earth-search", vec![ok(&stac_doc(vec![]))]);
+    let (mut o3, run3) = options(dir.path(), "no-scene", false, false);
+    o3.cache_dir = dir.path().join("cache3");
+    o3.imagery = Some(ImageryParams { max_cloud: 10.0, date_range: Some(DateRange::parse("2025-01-01/2025-12-31").unwrap()) });
+    let err = do_build(&o3, &f3, &Cancel::default(), &VecReporter::default()).unwrap_err();
+    assert!(err.message.contains("no Sentinel-2 L2A scene") && err.remedy.contains("gor-area imagery --pack"), "{err}");
+    let p3 = ExercisePack::open(&run3.out).unwrap();
+    p3.verify().unwrap();
+    assert!(!p3.has_imagery(), "the pack is there, without imagery");
 }
 
 /// Network test, run by hand: `cargo test -p gor-area --test pipeline -- --ignored`.

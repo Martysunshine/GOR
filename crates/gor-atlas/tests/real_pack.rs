@@ -418,3 +418,29 @@ fn a_manifest_edit_that_mis_georeferences_the_detail_relief_is_refused() {
     assert!(old.is_ok(), "{:?}", old.err());
     assert!(old.unwrap().relief_detail().is_none());
 }
+
+/// B1-2c: the overview's country layer contains all eight named countries.
+/// The check runs for every boundary variant, and also requires each country
+/// to have drawable geometry.
+#[test]
+fn b1_2c_overview_includes_the_eight_named_countries() {
+    let Some((pack, _)) = real() else { return };
+    let named = [
+        ("UKR", "Ukraine"),
+        ("POL", "Poland"),
+        ("SVK", "Slovakia"),
+        ("HUN", "Hungary"),
+        ("ROU", "Romania"),
+        ("MDA", "Moldova"),
+        ("BLR", "Belarus"),
+        ("RUS", "Russia"),
+    ];
+    for (variant, _) in pack.variants() {
+        let layer = pack.countries(&variant).unwrap();
+        for (id, name) in named {
+            let f = layer.feature(id).unwrap_or_else(|| panic!("variant {variant}: country {id} ({name}) missing"));
+            assert!(f.name.contains(name), "variant {variant}: {id} is named {:?}, expected it to contain {name:?}", f.name);
+            assert!(!f.polygons.is_empty() && f.mesh.triangle_count() > 0, "variant {variant}: {name} has no geometry");
+        }
+    }
+}

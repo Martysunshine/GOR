@@ -8,7 +8,10 @@
 //! 3. The temporary ways are read back once and resolved against `nodes.bin` (sparse index + block cache); member
 //!    ways of relations are kept in memory to assemble the relations.
 //! 4. Elements are bucketed by tile, then each bucket is sorted and written as one compressed file per tile and
-//!    kind (`tiles/<ix>/<iy><b|r|o>.gax`) plus `manifest.json`, which is written last.
+//!    kind (`tiles/<ix>/<iy><b|r|o|l>.gax`) plus `manifest.json`, which is written last.
+//!
+//! Version 2 adds the map-layer elements (land cover, all highways, rail, trees; file kind `l`). A version-1
+//! index still serves every other class.
 
 use crate::error::{AreaError, Cancel, Event, Reporter};
 use crate::extract::md5;
@@ -20,7 +23,9 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-pub const INDEX_VERSION: u32 = 1;
+pub const INDEX_VERSION: u32 = 2;
+/// The oldest index version this build still reads (without the map-layer classes).
+pub const MIN_INDEX_VERSION: u32 = 1;
 pub const STEP: &str = "extract-index";
 const NODE_REC: usize = 16;
 const BLOCK_RECS: usize = 256;
@@ -150,6 +155,13 @@ struct Emitter {
     kept: [u64; 3],
 }
 
+/// Keys that make a relation worth keeping (then judged by `files_of`).
+const REL_KEYS: [&str; 8] = ["building", "natural", "landuse", "power", "military", "leisure", "water", "waterway"];
+/// Keys that make a way worth keeping.
+const WAY_KEYS: [&str; 10] = ["building", "highway", "power", "natural", "waterway", "landuse", "military", "leisure", "railway", "water"];
+/// Keys that make a node worth keeping.
+const NODE_KEYS: [&str; 6] = ["power", "place", "military", "landuse", "building", "natural"];
+
 impl Emitter {
     fn bucket_of(&self, ix: i64, iy: i64) -> usize {
         (ix.wrapping_mul(73_856_093) ^ iy.wrapping_mul(19_349_663)).rem_euclid(self.writers.len() as i64) as usize
@@ -212,7 +224,7 @@ impl Sink for RelSink<'_> {
         Ok(())
     }
     fn relation(&mut self, id: i64, members: &[RelMember], tags: &[(&str, &str)]) -> Result<(), PbfError> {
-        if !tags.iter().any(|(k, _)| matches!(*k, "building" | "natural" | "landuse" | "power" | "military")) {
+        if !tags.iter().any(|(k, _)| REL_KEYS.contains(k)) {
             return Ok(());
         }
         let t = kept_tags(tags);
@@ -246,7 +258,7 @@ impl Sink for WaySink<'_> {
     }
     fn way(&mut self, id: i64, refs: &[i64], tags: &[(&str, &str)]) -> Result<(), PbfError> {
         let member = self.member_ways.contains(&id);
-        if !member && !tags.iter().any(|(k, _)| matches!(*k, "building" | "highway" | "power" | "natural" | "waterway" | "landuse" | "military")) {
+        if !member && !tags.iter().any(|(k, _)| WAY_KEYS.contains(k)) {
             return Ok(());
         }
         let t = kept_tags(tags);
@@ -300,7 +312,7 @@ impl Sink for NodeSink<'_> {
             self.written += 1;
             self.cur = self.needed.next();
         }
-        if !tags.is_empty() && tags.iter().any(|(k, _)| matches!(*k, "power" | "place" | "military" | "landuse" | "building")) {
+        if !tags.is_empty() && tags.iter().any(|(k, _)| NODE_KEYS.contains(k)) {
             let t = kept_tags(tags);
             if !files_of(T_NODE, &t).is_empty() {
                 self.emitter.emit(&Rec { kind: T_NODE, id, tags: t, nodes: vec![], pts: vec![(lat as i32, lon as i32)], members: vec![] })?;
@@ -590,7 +602,7 @@ fn build_inner(opts: &IndexOptions, cancel: &Cancel, rep: &dyn Reporter, out_dir
 
     // ---- finalise: sort buckets into tile files ----
     cancel.check(STEP)?;
-    let mut counts: BTreeMap<String, [u32; 3]> = BTreeMap::new();
+    let mut counts: BTreeMap<String, [u32; 4]> = BTreeMap::new();
     let (mut tile_files, mut index_bytes) = (0u64, 0u64);
     for b in 0..nb {
         if b % 8 == 0 {
@@ -666,7 +678,7 @@ pub fn tile_path(dir: &Path, ix: i64, iy: i64, file: u8) -> PathBuf {
 }
 
 /// Sort the records of one bucket and write one file per (tile, kind). Returns (files written, bytes).
-fn write_bucket(bytes: &[u8], out_dir: &Path, counts: &mut BTreeMap<String, [u32; 3]>) -> std::io::Result<(u64, u64)> {
+fn write_bucket(bytes: &[u8], out_dir: &Path, counts: &mut BTreeMap<String, [u32; 4]>) -> std::io::Result<(u64, u64)> {
     struct Item {
         ix: i32,
         iy: i32,
@@ -722,7 +734,7 @@ fn write_bucket(bytes: &[u8], out_dir: &Path, counts: &mut BTreeMap<String, [u32
         std::fs::write(&path, &out)?;
         files += 1;
         total += out.len() as u64;
-        counts.entry(format!("{}_{}", items[i].ix, items[i].iy)).or_insert([0; 3])[items[i].file as usize] = (j - i) as u32;
+        counts.entry(format!("{}_{}", items[i].ix, items[i].iy)).or_insert([0; 4])[items[i].file as usize] = (j - i) as u32;
         i = j;
     }
     Ok((files, total))

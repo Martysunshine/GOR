@@ -238,6 +238,24 @@ impl ScriptHost for Host<'_> {
     }
 }
 
+/// The input of a frame while a script drives the window: the script's events, without the
+/// operating system's own pointer events. The real cursor can sit over the window, and Windows
+/// reports it moving or leaving whenever the user moves the mouse or another window opens or
+/// closes over this one; such an event between a scripted press and release made egui drop
+/// the click (moved more than `max_click_dist`) and the script went on against the wrong screen.
+fn script_input(os_events: &mut Vec<egui::Event>, injected: &mut Vec<egui::Event>) {
+    os_events.retain(|e| !is_pointer_event(e));
+    os_events.append(injected);
+}
+
+fn is_pointer_event(e: &egui::Event) -> bool {
+    use egui::Event as E;
+    matches!(
+        e,
+        E::PointerMoved(_) | E::MouseMoved(_) | E::PointerButton { .. } | E::PointerGone | E::MouseWheel { .. } | E::Touch { .. } | E::Zoom(_) | E::Rotate(_)
+    )
+}
+
 /// The error screen: what failed, which asset, what to do, and a way back.
 fn error_screen(ui: &mut Ui, panel: &ErrorPanel) -> Vec<UiAction> {
     let mut actions = Vec::new();
@@ -266,7 +284,11 @@ fn error_screen(ui: &mut Ui, panel: &ErrorPanel) -> Vec<UiAction> {
 
 impl eframe::App for GorApp {
     fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut egui::RawInput) {
-        raw_input.events.append(&mut self.inject);
+        if self.script.is_some() {
+            script_input(&mut raw_input.events, &mut self.inject);
+        } else {
+            raw_input.events.append(&mut self.inject);
+        }
     }
 
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
@@ -584,6 +606,80 @@ mod tests {
         });
         output.textures_delta.clear();
         pending
+    }
+
+    type Merge = fn(&mut Vec<egui::Event>, &mut Vec<egui::Event>);
+
+    /// One frame with a single button; returns its rectangle and whether it was clicked.
+    fn button_frame(ctx: &Context, mut os: Vec<egui::Event>, mut injected: Vec<egui::Event>, time: f64, merge: Merge) -> (egui::Rect, bool) {
+        merge(&mut os, &mut injected);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))),
+            time: Some(time),
+            events: os,
+            ..Default::default()
+        };
+        let (mut rect, mut clicked) = (egui::Rect::NOTHING, false);
+        let mut output = ctx.run_ui(input, |ui| {
+            CentralPanel::default().show(ui, |ui| {
+                let r = ui.button("Open Ukraine map");
+                rect = r.rect;
+                clicked = r.clicked();
+            });
+        });
+        output.textures_delta.clear();
+        (rect, clicked)
+    }
+
+    /// The scripted click sequence (move, press, release) with the real cursor moving away and
+    /// leaving the window between press and release. Returns whether the button was clicked.
+    fn scripted_click_with_real_mouse_in_between(merge: Merge) -> bool {
+        let ctx = Context::default();
+        let (rect, _) = button_frame(&ctx, vec![], vec![], 0.0, merge);
+        let c = rect.center();
+        let press = |pressed| egui::Event::PointerButton { pos: c, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let mut clicked = false;
+        clicked |= button_frame(&ctx, vec![], vec![egui::Event::PointerMoved(c)], 0.1, merge).1;
+        clicked |= button_frame(&ctx, vec![], vec![press(true)], 0.2, merge).1;
+        let real = vec![egui::Event::PointerMoved(egui::pos2(390.0, 290.0)), egui::Event::PointerGone];
+        clicked |= button_frame(&ctx, real, vec![], 0.3, merge).1;
+        clicked |= button_frame(&ctx, vec![], vec![press(false)], 0.4, merge).1;
+        clicked
+    }
+
+    /// Regression (validate/06_map_convert, first run): the click on "Open Ukraine map" was lost
+    /// because a real cursor event arrived between the scripted press and release; the script
+    /// then failed every later step. While a script runs, the real pointer is ignored.
+    #[test]
+    fn a_scripted_click_is_not_cancelled_by_the_real_mouse() {
+        let plain_append: Merge = |os, injected| os.append(injected);
+        assert!(!scripted_click_with_real_mouse_in_between(plain_append), "the real move cancels the click when it is not filtered");
+        assert!(scripted_click_with_real_mouse_in_between(script_input), "the scripted click lands");
+    }
+
+    /// Only pointer events are dropped; keys, text and focus still reach the window, and the
+    /// script's events come last, in order.
+    #[test]
+    fn script_input_drops_only_the_real_pointer() {
+        let key = egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let mut os = vec![
+            egui::Event::PointerMoved(egui::pos2(1.0, 1.0)),
+            key.clone(),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, 1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text("a".into()),
+            egui::Event::PointerGone,
+            egui::Event::WindowFocused(false),
+        ];
+        let mut injected = vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))];
+        script_input(&mut os, &mut injected);
+        assert_eq!(os, vec![key, egui::Event::Text("a".into()), egui::Event::WindowFocused(false), egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        assert!(injected.is_empty());
     }
 
     /// The error screen carries the indicative banner like every other screen.

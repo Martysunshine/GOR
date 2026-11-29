@@ -61,6 +61,45 @@ pub struct View3dPanelState {
     pub image: Option<View3dImage>,
     /// The worker's answer for that image (tick, snapshot digest, read-backs).
     pub frame: Option<Scene3dFrame>,
+    /// What the pack offers for the ground: a map (layers) and a satellite photograph.
+    pub ground: GroundChoice,
+}
+
+/// What a pack offers to colour the 3D ground with. Both `false` (Ridge Road): no ground row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GroundChoice {
+    pub has_map: bool,
+    pub has_imagery: bool,
+}
+
+/// Names of the ground controls of the 3D panel (also their accessible names).
+pub const SATELLITE_LABEL: &str = "Satellite";
+pub const MAP_LABEL: &str = "Map";
+pub const ROADS_OVER_PHOTO_LABEL: &str = "Roads over photo";
+/// Shown instead of the switch when a pack has map layers but no imagery.
+pub const MAP_ONLY_NOTE: &str = "Ground: map (this pack has no satellite imagery)";
+
+/// The ground row above the 3D image: Satellite / Map and the road overlay, or a note.
+fn ground_row(ui: &mut Ui, choice: GroundChoice, view: &mut ViewState) {
+    if !choice.has_map && !choice.has_imagery {
+        return;
+    }
+    ui.horizontal(|ui| {
+        if choice.has_imagery {
+            ui.label(RichText::new("Ground:").color(theme::TEXT_WEAK));
+            let g = &mut view.ground3d;
+            if ui.add(egui::Button::selectable(g.satellite, SATELLITE_LABEL)).on_hover_text("The Sentinel-2 photograph.").clicked() {
+                g.satellite = true;
+            }
+            if ui.add(egui::Button::selectable(!g.satellite, MAP_LABEL)).on_hover_text("Land cover painted from OpenStreetMap.").clicked() {
+                g.satellite = false;
+            }
+            let satellite = g.satellite;
+            ui.add_enabled(satellite, egui::Checkbox::new(&mut g.roads_over_photo, ROADS_OVER_PHOTO_LABEL));
+        } else {
+            ui.label(RichText::new(MAP_ONLY_NOTE).small().color(theme::TEXT_WEAK));
+        }
+    });
 }
 
 /// `"3D frame: tick N · snapshot ✓ matches"` when the frame's digest equals
@@ -97,6 +136,9 @@ pub fn view3d_panel(
     // is narrow, so claim the whole width: otherwise a split view would collapse
     // to its minimum width as soon as the first frame has been drawn.
     ui.set_min_width(ui.available_width());
+    if !matches!(state.status, View3dStatus::Unavailable { .. }) {
+        ground_row(ui, state.ground, view);
+    }
     match &state.status {
         View3dStatus::Unavailable { reason, remedy } => {
             view.view3d_rect = None;
@@ -196,6 +238,37 @@ mod tests {
         actions: Vec<UiAction>,
     }
 
+    #[test]
+    fn the_ground_row_switches_satellite_and_map_or_says_there_is_no_photograph() {
+        let snap = fixture_snapshot(&fixture_world());
+        let ground = |has_map, has_imagery| View3dPanelState {
+            status: View3dStatus::Ready,
+            image: image(),
+            frame: Some(frame_for(&snap)),
+            ground: GroundChoice { has_map, has_imagery },
+        };
+        let mut h = harness(ground(true, true));
+        h.run();
+        assert!(h.state().view.ground3d.satellite, "Satellite by default");
+        h.get_by_label(MAP_LABEL).click();
+        h.run();
+        assert!(!h.state().view.ground3d.satellite);
+        h.get_by_label(SATELLITE_LABEL).click();
+        h.run();
+        assert!(h.state().view.ground3d.satellite);
+        h.get_by_label(ROADS_OVER_PHOTO_LABEL).click();
+        h.run();
+        assert!(!h.state().view.ground3d.roads_over_photo);
+        assert!(h.state().actions.is_empty(), "view state only");
+        // Layers without a photograph: Map only, and a note says why.
+        let h = harness(ground(true, false));
+        h.get_by_label(MAP_ONLY_NOTE);
+        assert!(h.query_by_label(SATELLITE_LABEL).is_none());
+        // Ridge Road: no row at all.
+        let h = harness(ground(false, false));
+        assert!(h.query_by_label(MAP_ONLY_NOTE).is_none() && h.query_by_label(MAP_LABEL).is_none());
+    }
+
     fn harness(panel: View3dPanelState) -> Harness<'static, State> {
         let world = fixture_world();
         let snapshot = fixture_snapshot(&world);
@@ -245,7 +318,7 @@ mod tests {
     fn ready_frame_matching_the_snapshot_says_so() {
         let world = fixture_world();
         let snap = fixture_snapshot(&world);
-        let h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(frame_for(&snap)) });
+        let h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(frame_for(&snap)), ground: GroundChoice::default() });
         h.get_by_label("3D frame: tick 1 \u{b7} snapshot \u{2713} matches");
         assert!(h.state().view.view3d_rect.is_some());
     }
@@ -256,7 +329,7 @@ mod tests {
         let mut snap = fixture_snapshot(&world);
         snap.tick = 0;
         let old = frame_for(&snap); // rendered at tick 0
-        let h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(old) });
+        let h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(old), ground: GroundChoice::default() });
         h.get_by_label("3D frame: tick 0 \u{b7} behind (current tick 1)");
     }
 
@@ -264,7 +337,7 @@ mod tests {
     fn clicking_the_image_picks_with_normalised_coordinates_and_drag_orbits() {
         let world = fixture_world();
         let snap = fixture_snapshot(&world);
-        let mut h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(frame_for(&snap)) });
+        let mut h = harness(View3dPanelState { status: View3dStatus::Ready, image: image(), frame: Some(frame_for(&snap)), ground: GroundChoice::default() });
         let img = h.get_by_label(VIEW3D_LABEL).rect();
         let at = img.min + img.size() * vec2(0.25, 0.75);
         h.event(egui::Event::PointerMoved(at));
@@ -302,7 +375,7 @@ mod tests {
     fn starting_and_waiting_states_render() {
         let h = harness(View3dPanelState::default());
         h.get_by_label("Starting the 3D view\u{2026}");
-        let h = harness(View3dPanelState { status: View3dStatus::Ready, image: None, frame: None });
+        let h = harness(View3dPanelState { status: View3dStatus::Ready, image: None, frame: None, ground: GroundChoice::default() });
         h.get_by_label("Waiting for the first 3D frame\u{2026}");
     }
 }

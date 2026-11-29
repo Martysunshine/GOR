@@ -62,6 +62,19 @@ defines is a decode error as well, so version skew is caught instead of silently
   MuJoCo scene (and its GL context) **only when `revision` differs** from the one it has loaded; the
   same revision again answers `SceneLoaded{rebuilt: false}`. A scene that fails to build is
   refused with a non-fatal `Error` and the previous scene keeps working.
+  The object may also carry a **`layers`** member: a `gor_core::layers::MapLayers` with the map
+  layers of a real-terrain pack around the neighbourhood (every area and line whose bounding box
+  comes within 100 m of the patch, whole; the mapped trees on the patch). The worker paints them
+  into the terrain texture (about 1.5 m per texel, at most 2048 x 2048) and adds trees (visual
+  geoms in group 3: no contact, no ray hits), once per revision. Without the member (packs without
+  `layers.json`, such as Ridge Road) the scene is exactly what it was before layers existed. The
+  per-frame messages are unchanged: layers travel only with `LoadScene`.
+  Two more optional members: **`imagery`** (`{bounds, width_px, height_px, rgb}`: the pixels of the
+  pack's satellite photograph that cover the patch, RGB8 north row first, the
+  `gor_physics::SceneImagery` form) and **`ground`** (`{satellite, roads_over_photo}`, sent with a
+  photograph only). With `satellite` the terrain texture is the photograph (roads, rail and
+  waterways painted at 45 % over it with `roads_over_photo`), otherwise the land-cover painting.
+  The host sends a new revision when the user switches the ground.
 * `snapshot_json` is a serialized `gor_core::snapshot::WorldSnapshot`. The worker poses each
   vehicle of the snapshot that has a body in the scene (kinematic: **nothing is stepped**) and
   reads MuJoCo's own body position back. Vehicles the scene has no body for are skipped.

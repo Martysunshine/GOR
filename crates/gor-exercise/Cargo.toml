@@ -17,6 +17,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 libm.workspace = true
 clap.workspace = true
+# Decodes a real-terrain pack's optional `imagery.png` (already a workspace dependency; no new crate).
+png.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -31,7 +31,9 @@ fn rust_pack_matches_the_committed_python_pack() {
     let out = dir.path().join(ID);
     let o = Command::new(env!("CARGO_BIN_EXE_gor-area"))
         .args(["build", "--offline", "--id", ID, "--title", "Fastiv power line (Ukraine, real terrain)"])
-        .args(["--bbox", "29.877,50.052,29.9565,50.1035", "--progress", "json", "--cache-dir"])
+        // The cached Python-era data has no map-layer classes: build without layers (offline), and keep the raw surface
+        // model as terrain like the Python tool did.
+        .args(["--bbox", "29.877,50.052,29.9565,50.1035", "--progress", "json", "--no-layers", "--surface-terrain", "--cache-dir"])
         .arg(&cache)
         .arg("--out")
         .arg(&out)

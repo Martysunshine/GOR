@@ -265,7 +265,7 @@ mod tests {
         std::fs::write(cache.osm_path("towers"), b"{}").unwrap();
         let (v, text) = plan_report(&a, Some(&cache));
         assert_eq!(v["dem_tiles"].as_array().unwrap().len(), 1);
-        assert_eq!(v["osm_classes"].as_array().unwrap().len(), 8);
+        assert_eq!(v["osm_classes"].as_array().unwrap().len(), 12, "8 pack classes and 4 map-layer classes");
         assert_eq!(v["osm_classes"][0]["cached"], true);
         assert_eq!(v["osm_classes"][1]["cached"], false);
         assert!(text.contains("N50_00_E029") && text.contains("buildings") && text.contains("[cached]"), "{text}");

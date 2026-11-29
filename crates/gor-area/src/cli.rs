@@ -1,4 +1,4 @@
-//! The command line: `build`, `plan`, `verify`.
+//! The command line: `build`, `plan`, `verify`, `imagery` and the map, extract and cache helpers.
 
 use crate::area::{self, DEFAULT_SIZE_KM};
 use crate::build::{self, BuildOptions};
@@ -7,7 +7,6 @@ use crate::extract::{self, SourceChoice};
 use crate::error::{AreaError, Cancel, Clock, HumanReporter, JsonReporter, Reporter, SystemClock};
 use crate::net::{Cache, Fetcher, Net, NetConfig, UreqFetcher};
 use crate::pack;
-use crate::world::DEFAULT_MAX_BUILDINGS;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::json;
 use std::path::PathBuf;
@@ -36,6 +35,9 @@ pub enum Command {
     Hillshade(HillshadeArgs),
     /// Verify a generated pack with the exercise loader (hashes, seams, world references).
     Verify(VerifyArgs),
+    /// Add (or replace) a Copernicus Sentinel-2 true-colour satellite image (imagery.png + imagery.json, 10 m) in
+    /// an existing real-terrain pack: least-cloudy recent scene from Earth Search, only the needed tiles read.
+    Imagery(ImageryArgs),
     /// Optional offline OSM source: download a Geofabrik extract, index it, show what is indexed.
     #[command(subcommand)]
     Extract(ExtractCmd),
@@ -56,7 +58,7 @@ pub enum ExtractCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum CacheCmd {
-    /// Size, tile counts and oldest/newest use per kind (dem, osm, viewport, extract).
+    /// Size, tile counts and oldest/newest use per kind (dem, osm, viewport, imagery, extract).
     Status(CacheStatusArgs),
     /// Delete cache files, optionally one kind and/or only those unused for N days.
     Clear(CacheClearArgs),
@@ -121,7 +123,7 @@ pub struct CacheStatusArgs {
 pub struct CacheClearArgs {
     #[arg(long, value_name = "DIR")]
     pub cache_dir: PathBuf,
-    /// dem, osm, viewport or extract (default: all).
+    /// dem, osm, viewport, imagery or extract (default: all).
     #[arg(long, value_name = "KIND")]
     pub kind: Option<String>,
     #[arg(long, value_name = "N")]
@@ -194,9 +196,16 @@ pub struct BuildArgs {
     /// Replace an existing pack at --out (the new one is verified before the old one is swapped out).
     #[arg(long)]
     pub replace: bool,
-    /// Keep at most this many buildings (the ones nearest the route, the line and the centre).
-    #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_BUILDINGS)]
-    pub max_buildings: usize,
+    /// Optional ceiling on the number of buildings (the ones nearest the route, the line and the centre are kept).
+    /// Default: every usable footprint.
+    #[arg(long, value_name = "N")]
+    pub max_buildings: Option<usize>,
+    /// Build without map layers (no layers.json; the land-cover, street, rail/water and tree classes are not fetched).
+    #[arg(long)]
+    pub no_layers: bool,
+    /// Keep the raw Copernicus surface model as terrain (no bare-earth correction under buildings and vegetation).
+    #[arg(long)]
+    pub surface_terrain: bool,
     /// Machine-readable progress: JSON lines on stdout.
     #[arg(long, value_enum)]
     pub progress: Option<ProgressMode>,
@@ -219,6 +228,66 @@ pub struct BuildArgs {
     #[arg(long, value_name = "DIR")]
     pub extract_dir: Option<PathBuf>,
     /// Cache size cap in MiB; least recently used tiles are deleted first (0 = unlimited).
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_MAX_MB)]
+    pub cache_max_mb: u64,
+    /// Also add a Sentinel-2 satellite image to the pack (as `gor-area imagery` does) once it is written.
+    #[arg(long)]
+    pub imagery: bool,
+    #[command(flatten)]
+    pub scene: SceneArgs,
+}
+
+/// Which satellite scene to look for.
+#[derive(Args, Debug, Clone)]
+pub struct SceneArgs {
+    /// Highest scene cloud cover accepted, percent.
+    #[arg(long, value_name = "PCT", default_value_t = crate::imagery::DEFAULT_MAX_CLOUD)]
+    pub max_cloud: f64,
+    /// Acquisition dates searched, START/END as YYYY-MM-DD (default: the last two years up to today).
+    #[arg(long, value_name = "START/END")]
+    pub date_range: Option<String>,
+}
+
+impl SceneArgs {
+    fn params(&self) -> Result<crate::imagery::ImageryParams, AreaError> {
+        let date_range = self.date_range.as_deref().map(crate::imagery::DateRange::parse).transpose()?;
+        if !(self.max_cloud.is_finite() && (0.0..=100.0).contains(&self.max_cloud)) {
+            return Err(AreaError::usage(format!("--max-cloud {} is not a percentage", self.max_cloud), "use a value from 0 to 100, e.g. --max-cloud 10"));
+        }
+        Ok(crate::imagery::ImageryParams { max_cloud: self.max_cloud, date_range })
+    }
+}
+
+#[derive(Args, Debug)]
+pub struct ImageryArgs {
+    /// The pack folder (a real-terrain pack built by gor-area). It is replaced atomically, after verification.
+    #[arg(long, value_name = "DIR")]
+    pub pack: PathBuf,
+    /// Cache folder: imagery/stac/*.json searches, imagery/cog/<scene>/visual/*.bin byte ranges (default ./gor-area-cache/imagery).
+    #[arg(long, value_name = "DIR")]
+    pub cache_dir: Option<PathBuf>,
+    #[command(flatten)]
+    pub scene: SceneArgs,
+    /// Summary JSON to update (imagery block and content hash). Default: <pack parent>/<id>.summary.json if it exists.
+    #[arg(long, value_name = "FILE")]
+    pub summary: Option<PathBuf>,
+    /// Use only the cache; fail naming what is missing.
+    #[arg(long)]
+    pub offline: bool,
+    /// Retrieval date YYYY-MM-DD written into ATTRIBUTION.md and the summary (default: today).
+    #[arg(long, value_name = "DATE")]
+    pub retrieved: Option<String>,
+    /// STAC item search endpoint (default: Element 84 Earth Search).
+    #[arg(long, value_name = "URL")]
+    pub stac_url: Option<String>,
+    #[arg(long, value_enum)]
+    pub progress: Option<ProgressMode>,
+    /// Total network time limit in minutes.
+    #[arg(long, value_name = "MIN", default_value_t = 15)]
+    pub max_wall_minutes: u64,
+    #[arg(long)]
+    pub watch_stdin: bool,
+    /// Cache size cap in MiB; least recently used files are deleted first (0 = unlimited).
     #[arg(long, value_name = "MB", default_value_t = DEFAULT_CACHE_MAX_MB)]
     pub cache_max_mb: u64,
 }
@@ -378,6 +447,7 @@ pub fn run(args: Vec<String>, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
         Command::Viewport(a) => run_viewport(a, fetcher, clock),
         Command::Hillshade(a) => run_hillshade(a, fetcher, clock),
         Command::Verify(a) => run_verify(a),
+        Command::Imagery(a) => run_imagery(a, fetcher, clock),
         Command::Extract(c) => run_extract(c),
         Command::Cache(c) => run_cache(c),
     }
@@ -414,13 +484,14 @@ fn run_verify(a: VerifyArgs) -> i32 {
     match pack::verify_pack(&a.pack_dir) {
         Ok(r) => {
             let human = format!(
-                "ok: {} ({}) {} chunks, {} entities, {} route(s), {} air path(s), {} stop(s); content hash {}",
-                r.exercise_id, r.kind, r.chunks, r.entities, r.routes, r.air_paths, r.stops, r.content_hash
+                "ok: {} ({}) {} chunks, {} entities, {} route(s), {} air path(s), {} stop(s), map layers {} areas / {} lines / {} trees; content hash {}",
+                r.exercise_id, r.kind, r.chunks, r.entities, r.routes, r.air_paths, r.stops, r.layer_areas, r.layer_lines, r.layer_trees, r.content_hash
             );
             rep.finish(
                 &json!({"step": "done", "detail": human, "done": 1, "total": 1, "exercise_id": r.exercise_id,
                         "content_hash": r.content_hash, "chunks": r.chunks, "entities": r.entities,
-                        "routes": r.routes, "air_paths": r.air_paths, "stops": r.stops}),
+                        "routes": r.routes, "air_paths": r.air_paths, "stops": r.stops,
+                        "layer_areas": r.layer_areas, "layer_lines": r.layer_lines, "layer_trees": r.layer_trees}),
                 &human,
             );
             if a.progress != Some(ProgressMode::Json) {
@@ -469,6 +540,18 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
     if !a.mirror.is_empty() {
         cfg.mirrors = a.mirror.clone();
     }
+    let imagery = match a.imagery.then(|| a.scene.params()).transpose() {
+        Ok(v) => v,
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            return e.exit_code();
+        }
+    };
+    if !a.imagery && (a.scene.date_range.is_some() || a.scene.max_cloud != crate::imagery::DEFAULT_MAX_CLOUD) {
+        let e = AreaError::usage("--max-cloud and --date-range choose the satellite scene", "add --imagery to build with a satellite image");
+        report_error(rep.as_ref(), &e);
+        return e.exit_code();
+    }
     let extract_root = extract_root(a.extract_dir.as_ref(), &cache_dir);
     let (ex, mode) = match extract::select(a.source.choice(), &extract_root, rep.as_ref()) {
         Ok(v) => v,
@@ -487,8 +570,11 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
         cache_dir,
         offline: a.offline,
         max_buildings: a.max_buildings,
+        layers: !a.no_layers,
+        ground_correction: !a.surface_terrain,
         replace: a.replace,
         retrieved: a.retrieved.clone(),
+        imagery,
     };
     let started = clock.elapsed();
     match build::build(&opts, &net) {
@@ -516,11 +602,78 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
                     "cache_hits": o.stats.cache_hits, "cache_downloads": o.stats.cache_downloads,
                     "cache_evicted_files": o.stats.cache_evicted_files, "cache_evicted_bytes": o.stats.cache_evicted_bytes,
                     "osm_source": o.summary["osm_source"],
+                    "layers_bytes": o.summary["layers_bytes"],
+                    "imagery": o.summary["imagery"],
                 }),
                 &human,
             );
             0
         }
+        Err(e) => {
+            report_error(rep.as_ref(), &e);
+            e.exit_code()
+        }
+    }
+}
+
+fn run_imagery(a: ImageryArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
+    let rep = reporter_for(a.progress);
+    let go = || -> Result<(), AreaError> {
+        let params = a.scene.params()?;
+        if let Some(d) = &a.retrieved
+            && crate::imagery::DateRange::parse(&format!("{d}/{d}")).is_err()
+        {
+            return Err(AreaError::usage(format!("--retrieved must be a YYYY-MM-DD date, got '{d}'"), "example: --retrieved 2026-11-29"));
+        }
+        let cache_dir = a.cache_dir.clone().unwrap_or_else(|| PathBuf::from("gor-area-cache").join("imagery"));
+        let cancel = Cancel::new(Some(Cache::new(&cache_dir).cancel_path()));
+        if a.watch_stdin {
+            watch_stdin(&cancel);
+        }
+        let mut cfg = NetConfig {
+            max_wall: Duration::from_secs(a.max_wall_minutes.max(1) * 60),
+            cache_max_mb: a.cache_max_mb,
+            ..NetConfig::default()
+        };
+        if let Some(u) = &a.stac_url {
+            cfg.stac_url = u.clone();
+        }
+        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
+        let opts = crate::imagery::AddOptions { pack: a.pack.clone(), cache_dir, params, summary: a.summary.clone(), retrieved: a.retrieved.clone() };
+        let started = clock.elapsed();
+        let o = crate::imagery::add_to_pack(&opts, &net)?;
+        let secs = (clock.elapsed() - started).as_secs_f64();
+        let human = format!(
+            "done: {} now has imagery {} ({}, {}% cloud): {} x {} px at 10 m, imagery.png {:.2} MB; content hash {}; summary {}; downloaded {:.1} MB in {} request(s), {} retries, {:.0} s",
+            o.pack_dir.display(),
+            o.meta.scene_id,
+            o.meta.acquired,
+            o.meta.cloud_cover_pct,
+            o.width_px,
+            o.height_px,
+            o.png_bytes as f64 / 1e6,
+            o.content_hash,
+            o.summary_path.as_ref().map_or_else(|| "(none found)".to_string(), |p| p.display().to_string()),
+            o.stats.bytes_down as f64 / 1e6,
+            o.stats.requests,
+            o.stats.retries,
+            secs
+        );
+        rep.finish(
+            &json!({
+                "step": "done", "detail": o.pack_dir.display().to_string(), "done": 1, "total": 1,
+                "pack": o.pack_dir.display().to_string(), "content_hash": o.content_hash,
+                "summary": o.summary_path.as_ref().map(|p| p.display().to_string()),
+                "imagery": o.summary_block,
+                "downloaded_bytes": o.stats.bytes_down, "requests": o.stats.requests, "retries": o.stats.retries,
+                "cache_hits": o.stats.cache_hits, "cache_downloads": o.stats.cache_downloads,
+            }),
+            &human,
+        );
+        Ok(())
+    };
+    match go() {
+        Ok(()) => 0,
         Err(e) => {
             report_error(rep.as_ref(), &e);
             e.exit_code()
@@ -651,7 +804,7 @@ fn run_cache(c: CacheCmd) -> i32 {
             CacheCmd::Clear(a) => {
                 let kind = match &a.kind {
                     None => None,
-                    Some(k) => Some(CacheKind::parse(k).ok_or_else(|| AreaError::usage(format!("unknown cache kind '{k}'"), "use dem, osm, viewport or extract"))?),
+                    Some(k) => Some(CacheKind::parse(k).ok_or_else(|| AreaError::usage(format!("unknown cache kind '{k}'"), "use dem, osm, viewport, imagery or extract"))?),
                 };
                 let ev = CacheManager::new(&a.cache_dir, 0).clear(kind, a.older_than_days)?;
                 println!("deleted {} file(s), {:.2} MiB", ev.files, ev.bytes as f64 / 1_048_576.0);
