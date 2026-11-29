@@ -7,8 +7,13 @@
 //!   cached per canvas in egui's memory and rebuilt only when the world's layers are another
 //!   `Arc` (an edited world shares its base's layers, so editing never rebuilds it).
 //! * **Every frame**: only what touches the visible rectangle is drawn; areas smaller than about a
-//!   point are skipped, and minor road classes drop out as the map zooms out. Areas go into one
-//!   mesh per pass, lines are culled and decimated like the road ([`crate::canvas2d`]).
+//!   point are skipped, and minor road classes drop out as the map zooms out. Each area is one
+//!   mesh whose triangles share their vertices (a mesh is not feathered, so no seam shows between
+//!   triangles); lines are culled and decimated like the road ([`crate::canvas2d`]).
+//! * **Over the satellite photograph** the photo is the ground: land cover is not drawn (its toggle
+//!   stays, off by default), water is not filled, waterways, roads and rail are thin
+//!   semi-transparent lines. The photograph is a pyramid of tiles of at most
+//!   [`PHOTO_TILE_SIDE`] (full resolution when zoomed in, a matching coarser level zoomed out).
 //!
 //! Painter order: land cover (forest dark green, parks and grass light green, farmland pale
 //! yellow-green, residential light grey, industrial and commercial lilac-grey, cemetery, wetland,
@@ -37,7 +42,7 @@ pub const POWER_LINES_LABEL: &str = "Power lines";
 pub const LEGEND_LABEL: &str = "Map legend";
 /// What the legend says about the 3D trees.
 pub const TREES_NOTE: &str =
-    "3D: mapped trees stand where they are mapped; trees inside woods and parks are placed for illustration.";
+    "3D: mapped trees stand where they are mapped; on the Map ground, trees inside woods and parks are placed for illustration.";
 
 /// Opacity of a land-cover fill, so the relief shading still shows through a little.
 const COVER_ALPHA: f32 = 0.80;
@@ -61,6 +66,9 @@ pub struct LayerDrawStats {
     pub areas_tiny: usize,
     /// Triangles drawn.
     pub triangles: usize,
+    /// Meshes the areas were drawn as: one per area, its triangles sharing their vertices (no
+    /// anti-aliasing seam between them).
+    pub meshes: usize,
     /// Lines drawn (waterways, roads, rail, power lines).
     pub lines: usize,
     /// Lines skipped because they are off screen.
@@ -103,6 +111,14 @@ pub const TRACK_FILL: Color32 = Color32::from_rgb(0xd8, 0xc4, 0x9c);
 /// Railway: a dark line with white dashes; tram lines thin and dark.
 pub const RAIL_DARK: Color32 = Color32::from_rgb(0x4e, 0x4e, 0x56);
 pub const TRAM: Color32 = Color32::from_rgb(0x6a, 0x58, 0x6c);
+
+/// Over the photograph: waterways, roads (main, minor, tracks and paths) and rail as thin
+/// semi-transparent lines.
+pub const PHOTO_WATER_LINE: Color32 = Color32::from_rgba_unmultiplied_const(0x7c, 0xc0, 0xff, 150);
+pub const PHOTO_MAIN_ROAD: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xdc, 0x8c, 150);
+pub const PHOTO_ROAD: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xff, 0xff, 110);
+pub const PHOTO_TRACK: Color32 = Color32::from_rgba_unmultiplied_const(0xf0, 0xdc, 0xb4, 90);
+pub const PHOTO_RAIL: Color32 = Color32::from_rgba_unmultiplied_const(0x30, 0x30, 0x38, 150);
 
 /// Painter order of the land-cover classes: later covers earlier (the 3D texture uses the same).
 fn area_order(c: AreaClass) -> u8 {
@@ -308,7 +324,9 @@ pub(crate) fn geometry_for(ctx: &egui::Context, id: egui::Id, layers: &Arc<MapLa
 /// Which parts to draw.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Show {
-    /// The satellite photograph is under the layers: land cover is drawn faintly over it.
+    /// The satellite photograph is under the layers: it is the ground. Land cover (when asked
+    /// for) is a faint tint, water is not filled, waterways, roads and rail are thin
+    /// semi-transparent lines.
     pub over_photo: bool,
     pub land_cover: bool,
     pub water: bool,
@@ -324,12 +342,29 @@ fn with_alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0).round() as u8)
 }
 
-/// Fill the visible areas of one pass into a mesh.
-fn fill_areas(d: &Draw<'_>, g: &LayerGeometry, water: bool, over_photo: bool, stats: &mut LayerDrawStats) {
+/// One area as one mesh: its vertices once, its triangles indexing them, so neighbouring
+/// triangles share their edge exactly. A mesh is not feathered (no anti-aliasing fringe), so no
+/// seam shows between the triangles at any zoom. `to_screen` maps metres to points.
+pub(crate) fn area_mesh(verts: &[[f64; 2]], tris: &[u32], color: Color32, to_screen: impl Fn(f64, f64) -> egui::Pos2) -> Mesh {
     let mut mesh = Mesh::default();
+    mesh.reserve_vertices(verts.len());
+    mesh.reserve_triangles(tris.len() / 3);
+    for v in verts {
+        mesh.colored_vertex(to_screen(v[0], v[1]), color);
+    }
+    for t in tris.as_chunks::<3>().0 {
+        mesh.add_triangle(t[0], t[1], t[2]);
+    }
+    mesh
+}
+
+/// Fill the visible areas of one pass, one mesh per area.
+fn fill_areas(d: &Draw<'_>, g: &LayerGeometry, water: bool, over_photo: bool, stats: &mut LayerDrawStats) {
     let mpp = d.cam.m_per_pt;
     let c = d.rect.center();
     let (cx, cy) = (d.cam.centre_m[0], d.cam.centre_m[1]);
+    let to_screen = |x: f64, y: f64| pos2(c.x + ((x - cx) / mpp) as f32, c.y - ((y - cy) / mpp) as f32);
+    let mut shapes: Vec<Shape> = Vec::new();
     let mut outlines: Vec<Shape> = Vec::new();
     for a in g.areas.iter().filter(|a| (a.class == AreaClass::Water) == water) {
         if !overlaps(&a.bbox, d, 0.0) {
@@ -347,28 +382,14 @@ fn fill_areas(d: &Draw<'_>, g: &LayerGeometry, water: bool, over_photo: bool, st
             (true, false) => 0.9,
             (false, false) => COVER_ALPHA,
         };
-        let color = with_alpha(area_color(a.class), alpha);
-        let base = mesh.vertices.len() as u32;
-        mesh.reserve_vertices(a.verts.len());
-        mesh.reserve_triangles(a.tris.len() / 3);
-        for v in &a.verts {
-            mesh.colored_vertex(pos2(c.x + ((v[0] - cx) / mpp) as f32, c.y - ((v[1] - cy) / mpp) as f32), color);
-        }
-        for t in a.tris.as_chunks::<3>().0 {
-            mesh.add_triangle(base + t[0], base + t[1], base + t[2]);
-        }
+        shapes.push(Shape::mesh(area_mesh(&a.verts, &a.tris, with_alpha(area_color(a.class), alpha), to_screen)));
+        stats.meshes += 1;
         if water && mpp < 8.0 {
             let ring: Vec<egui::Pos2> = a.verts.iter().map(|v| d.pt(v[0], v[1])).collect();
             outlines.push(Shape::closed_line(ring, Stroke::new(1.0, WATER_EDGE)));
         }
-        // egui meshes take 32-bit indices, but keep each mesh to a sane size.
-        if mesh.vertices.len() > 600_000 {
-            d.painter.add(Shape::mesh(std::mem::take(&mut mesh)));
-        }
     }
-    if !mesh.is_empty() {
-        d.painter.add(Shape::mesh(mesh));
-    }
+    d.painter.extend(shapes);
     d.painter.extend(outlines);
 }
 
@@ -378,8 +399,8 @@ pub(crate) fn draw_map_layers(d: &Draw<'_>, g: &LayerGeometry, show: Show) -> La
     if show.land_cover {
         fill_areas(d, g, false, show.over_photo, &mut stats);
     }
-    if show.water {
-        fill_areas(d, g, true, show.over_photo, &mut stats);
+    if show.water && !show.over_photo {
+        fill_areas(d, g, true, false, &mut stats);
     }
     let mpp = d.cam.m_per_pt;
     // Per pass: the visible runs of every line that is drawn, with its screen width.
@@ -406,13 +427,36 @@ pub(crate) fn draw_map_layers(d: &Draw<'_>, g: &LayerGeometry, show: Show) -> La
         out
     };
     if show.water {
-        for (_, w, runs) in runs_of(LinePass::Water, &mut stats) {
+        for (class, w, runs) in runs_of(LinePass::Water, &mut stats) {
+            let stroke = if show.over_photo {
+                Stroke::new(line_style(class).1.min(1.6), PHOTO_WATER_LINE)
+            } else {
+                Stroke::new(w, area_color(AreaClass::Water))
+            };
             for run in runs {
-                d.painter.line(run, Stroke::new(w, area_color(AreaClass::Water)));
+                d.painter.line(run, stroke);
             }
         }
     }
-    if show.roads_rail {
+    if show.roads_rail && show.over_photo {
+        // Over the photograph: thin semi-transparent centre lines, the photo shows the road.
+        for (class, _, runs) in runs_of(LinePass::Road, &mut stats) {
+            let color = match class {
+                LineClass::Primary | LineClass::Trunk | LineClass::Motorway => PHOTO_MAIN_ROAD,
+                LineClass::Track | LineClass::Path => PHOTO_TRACK,
+                _ => PHOTO_ROAD,
+            };
+            let width = line_style(class).1.min(1.6);
+            for run in runs {
+                d.painter.line(run, Stroke::new(width, color));
+            }
+        }
+        for (_, _, runs) in runs_of(LinePass::Rail, &mut stats) {
+            for run in runs {
+                d.painter.line(run, Stroke::new(1.2, PHOTO_RAIL));
+            }
+        }
+    } else if show.roads_rail {
         let roads = runs_of(LinePass::Road, &mut stats);
         // Casings first (only where a road is wide enough to show one), then the fills.
         for (_, w, runs) in &roads {
@@ -471,7 +515,9 @@ pub fn map_layer_panel(ui: &mut Ui, world: &World, view: &mut ViewState) {
     if !world.layers.is_empty() {
         ui.add_space(2.0);
         ui.label(RichText::new("Map (OpenStreetMap)").small().color(theme::TEXT_WEAK));
-        for (name, flag) in view.layers.map_entries_mut() {
+        // Over the photograph "Land cover" is its own toggle (off by default).
+        let over_photo = world.imagery.is_some() && view.layers.satellite;
+        for (name, flag) in view.layers.map_entries_mut(over_photo) {
             ui.checkbox(flag, name);
         }
     }
@@ -493,55 +539,166 @@ pub fn map_layer_panel(ui: &mut Ui, world: &World, view: &mut ViewState) {
     }
 }
 
-/// The world's photograph as a texture, uploaded on first use and kept in egui's memory under `id`
-/// (one slot per canvas) until the world's imagery changes. Larger than 4096 pixels a side, it is
-/// averaged down by a whole factor first.
-pub(crate) fn photo_texture(ctx: &egui::Context, id: egui::Id, img: &Arc<gor_core::imagery::Imagery>) -> egui::TextureHandle {
-    #[derive(Clone)]
-    struct Slot(Arc<gor_core::imagery::Imagery>, egui::TextureHandle);
-    let key = id.with("gor.map_layers.photo");
-    if let Some(Slot(src, tex)) = ctx.data(|d| d.get_temp::<Slot>(key))
-        && Arc::ptr_eq(&src, img)
-    {
-        return tex;
+/// Largest side of one texture tile of the photograph, texels (well inside every GPU's limit; the
+/// context's own `max_texture_side` lowers it further).
+pub const PHOTO_TILE_SIDE: usize = 2048;
+
+/// One texture of the photograph: the pixels `[x0, x1) x [y0, y1)` of its level (one pixel of
+/// overlap on each side where there is one, so linear filtering joins the tiles without a seam),
+/// drawn over its inner part `[ix0, ix1) x [iy0, iy1)` only.
+#[derive(Clone)]
+struct PhotoTile {
+    tex: egui::TextureHandle,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    ix0: usize,
+    iy0: usize,
+    ix1: usize,
+    iy1: usize,
+}
+
+/// One level of the photograph's pyramid: the image averaged down by `factor` (a power of two)
+/// and cut into tiles.
+#[derive(Clone)]
+struct PhotoLevel {
+    factor: usize,
+    tiles: Vec<PhotoTile>,
+}
+
+/// The photograph's pyramid: level 0 at full resolution (a 4096-pixel photograph is nine tiles
+/// of at most 2048), then halves down to a single tile. The canvas draws the coarsest level whose
+/// pixels are still no larger than a screen pixel, so the full resolution shows when zoomed in
+/// and a zoomed-out view does not shimmer (egui-wgpu has no mipmaps).
+#[derive(Clone)]
+pub(crate) struct PhotoPyramid {
+    source: Arc<gor_core::imagery::Imagery>,
+    levels: Vec<PhotoLevel>,
+}
+
+impl PhotoPyramid {
+    /// Textures per level, finest first.
+    #[cfg(test)]
+    pub(crate) fn tiles_per_level(&self) -> Vec<usize> {
+        self.levels.iter().map(|l| l.tiles.len()).collect()
     }
-    let (w, h) = (img.width_px as usize, img.height_px as usize);
-    let step = w.max(h).div_ceil(4096).max(1);
-    let (tw, th) = (w.div_ceil(step), h.div_ceil(step));
-    let mut pixels = Vec::with_capacity(tw * th);
-    for ty in 0..th {
-        for tx in 0..tw {
+    /// The level drawn when `ratio` photo pixels fall on one screen pixel: the coarsest whose
+    /// pixel is no larger than a screen pixel (the full resolution whenever zoomed in that far).
+    fn level_for(&self, ratio: f64) -> &PhotoLevel {
+        self.levels.iter().rev().find(|l| l.factor as f64 <= ratio).unwrap_or(&self.levels[0])
+    }
+    /// Largest texture side over all tiles.
+    #[cfg(test)]
+    pub(crate) fn largest_texture_side(&self) -> usize {
+        self.levels.iter().flat_map(|l| &l.tiles).map(|t| t.tex.size()[0].max(t.tex.size()[1])).max().unwrap_or(0)
+    }
+}
+
+/// Average an image down by two (a block cut by the edge averages what it has).
+fn half_size(w: usize, h: usize, px: &[Color32]) -> (usize, usize, Vec<Color32>) {
+    let (hw, hh) = (w.div_ceil(2), h.div_ceil(2));
+    let mut out = Vec::with_capacity(hw * hh);
+    for y in 0..hh {
+        for x in 0..hw {
             let (mut sum, mut n) = ([0u32; 3], 0u32);
-            for y in ty * step..((ty + 1) * step).min(h) {
-                for x in tx * step..((tx + 1) * step).min(w) {
-                    let i = (y * w + x) * 3;
-                    if let Some(px) = img.rgb.get(i..i + 3) {
-                        for k in 0..3 {
-                            sum[k] += u32::from(px[k]);
-                        }
-                        n += 1;
-                    }
+            for yy in 2 * y..(2 * y + 2).min(h) {
+                for xx in 2 * x..(2 * x + 2).min(w) {
+                    let c = px[yy * w + xx];
+                    sum[0] += u32::from(c.r());
+                    sum[1] += u32::from(c.g());
+                    sum[2] += u32::from(c.b());
+                    n += 1;
                 }
             }
-            let n = n.max(1);
-            pixels.push(Color32::from_rgb((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8));
+            let avg = |v: u32| ((v + n / 2) / n) as u8;
+            out.push(Color32::from_rgb(avg(sum[0]), avg(sum[1]), avg(sum[2])));
         }
     }
-    let tex = ctx.load_texture("gor.satellite", egui::ColorImage::new([tw, th], pixels), egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(key, Slot(img.clone(), tex.clone())));
-    tex
+    (hw, hh, out)
+}
+
+/// The world's photograph as a pyramid of tiled textures (linear filtering), uploaded on first use
+/// and kept in egui's memory under `id` (one slot per canvas) until the world's imagery changes.
+pub(crate) fn photo_pyramid(ctx: &egui::Context, id: egui::Id, img: &Arc<gor_core::imagery::Imagery>) -> PhotoPyramid {
+    let key = id.with("gor.map_layers.photo");
+    if let Some(p) = ctx.data(|d| d.get_temp::<PhotoPyramid>(key))
+        && Arc::ptr_eq(&p.source, img)
+    {
+        return p;
+    }
+    let side = PHOTO_TILE_SIDE.min(ctx.input(|i| i.max_texture_side)).max(64);
+    let inner = side - 2;
+    let (mut w, mut h) = (img.width_px as usize, img.height_px as usize);
+    let mut px: Vec<Color32> = (0..w * h)
+        .map(|i| match img.rgb.get(3 * i..3 * i + 3) {
+            Some(c) => Color32::from_rgb(c[0], c[1], c[2]),
+            None => Color32::BLACK,
+        })
+        .collect();
+    let mut levels = Vec::new();
+    let mut factor = 1;
+    loop {
+        let mut tiles = Vec::new();
+        for iy0 in (0..h).step_by(inner) {
+            for ix0 in (0..w).step_by(inner) {
+                let (ix1, iy1) = ((ix0 + inner).min(w), (iy0 + inner).min(h));
+                let (x0, y0, x1, y1) = (ix0.saturating_sub(1), iy0.saturating_sub(1), (ix1 + 1).min(w), (iy1 + 1).min(h));
+                let mut part = Vec::with_capacity((x1 - x0) * (y1 - y0));
+                for y in y0..y1 {
+                    part.extend_from_slice(&px[y * w + x0..y * w + x1]);
+                }
+                let name = format!("gor.satellite.{factor}.{ix0}.{iy0}");
+                let tex = ctx.load_texture(name, egui::ColorImage::new([x1 - x0, y1 - y0], part), egui::TextureOptions::LINEAR);
+                tiles.push(PhotoTile { tex, x0, y0, x1, y1, ix0, iy0, ix1, iy1 });
+            }
+        }
+        levels.push(PhotoLevel { factor, tiles });
+        if w.max(h) <= inner || levels.len() >= 12 {
+            break;
+        }
+        (w, h, px) = half_size(w, h, &px);
+        factor *= 2;
+    }
+    let p = PhotoPyramid { source: img.clone(), levels };
+    ctx.data_mut(|d| d.insert_temp(key, p.clone()));
+    p
 }
 
 /// Draw the photograph under everything of the map; returns whether it was drawn.
 pub(crate) fn draw_photo(d: &Draw<'_>, ctx: &egui::Context, id: egui::Id, img: &Arc<gor_core::imagery::Imagery>) -> bool {
     let b = img.bounds;
     let bbox = [m(b.min.x_mm), m(b.min.y_mm), m(b.max.x_mm), m(b.max.y_mm)];
-    if !overlaps(&bbox, d, 0.0) {
+    if !overlaps(&bbox, d, 0.0) || img.width_px == 0 || img.height_px == 0 {
         return false;
     }
-    let tex = photo_texture(ctx, id, img);
-    let r = egui::Rect::from_two_pos(d.pt(bbox[0], bbox[3]), d.pt(bbox[2], bbox[1]));
-    d.painter.image(tex.id(), r, egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    let pyramid = photo_pyramid(ctx, id, img);
+    // Metres per photo pixel and per screen pixel: the coarsest level no coarser than the screen.
+    let (iw, ih) = (f64::from(img.width_px), f64::from(img.height_px));
+    let (pw, ph) = ((bbox[2] - bbox[0]) / iw, (bbox[3] - bbox[1]) / ih);
+    let screen_px_m = d.cam.m_per_pt / f64::from(ctx.pixels_per_point());
+    let ratio = screen_px_m / pw.min(ph);
+    let level = pyramid.level_for(ratio);
+    // A level pixel is `factor` photo pixels; the last one may stand for a block cut by the edge,
+    // so positions are clamped to the photograph.
+    let f = level.factor as f64;
+    let px_x = |lx: usize| (lx as f64 * f).min(iw);
+    let px_y = |ly: usize| (ly as f64 * f).min(ih);
+    for t in &level.tiles {
+        let (ax, bx) = (px_x(t.ix0), px_x(t.ix1));
+        let (ay, by) = (px_y(t.iy0), px_y(t.iy1));
+        let tile_box = [bbox[0] + ax * pw, bbox[3] - by * ph, bbox[0] + bx * pw, bbox[3] - ay * ph];
+        if !overlaps(&tile_box, d, 0.0) {
+            continue;
+        }
+        let r = egui::Rect::from_two_pos(d.pt(tile_box[0], tile_box[3]), d.pt(tile_box[2], tile_box[1]));
+        let (tw, th) = ((t.x1 - t.x0) as f64, (t.y1 - t.y0) as f64);
+        let uv = egui::Rect::from_min_max(
+            pos2(((ax / f - t.x0 as f64) / tw) as f32, ((ay / f - t.y0 as f64) / th) as f32),
+            pos2(((bx / f - t.x0 as f64) / tw) as f32, ((by / f - t.y0 as f64) / th) as f32),
+        );
+        d.painter.image(t.tex.id(), r, uv, Color32::WHITE);
+    }
     true
 }
 
@@ -743,7 +900,7 @@ mod tests {
         ];
         for (toggle, check) in expect.iter().enumerate() {
             let mut h = draw(town_world(), whole);
-            *h.state_mut().view.layers.map_entries_mut()[toggle].1 = false;
+            *h.state_mut().view.layers.map_entries_mut(false)[toggle].1 = false;
             h.run_steps(2);
             let s = h.state().view.layer_stats;
             assert!(check(s), "toggle {toggle}: {s:?}");
@@ -933,9 +1090,130 @@ mod tests {
         let img = w.imagery.clone().unwrap();
         let ctx = egui::Context::default();
         let id = egui::Id::unique("canvas");
-        let a = photo_texture(&ctx, id, &img);
-        let b = photo_texture(&ctx, id, &img);
-        assert_eq!(a.id(), b.id());
-        assert_eq!(a.size(), [8, 8]);
+        let a = photo_pyramid(&ctx, id, &img);
+        let b = photo_pyramid(&ctx, id, &img);
+        assert_eq!(a.levels[0].tiles[0].tex.id(), b.levels[0].tiles[0].tex.id());
+        assert_eq!(a.tiles_per_level(), vec![1]);
+        assert_eq!(a.levels[0].tiles[0].tex.size(), [8, 8]);
+    }
+
+    #[test]
+    fn a_4096_pixel_photograph_keeps_its_full_resolution_in_2048_tiles() {
+        use gor_core::imagery::{Imagery, ImageryMeta};
+        let n = 4096usize;
+        let img = Arc::new(Imagery {
+            bounds: fixture_world().terrain.bounds().unwrap(),
+            width_px: n as u32,
+            height_px: n as u32,
+            rgb: (0..n * n * 3).map(|i| (i % 251) as u8).collect(),
+            meta: ImageryMeta { source: "GeoTIFF".into(), scene_id: "t".into(), acquired: "2026-05-01".into(), cloud_cover_pct: 0, gsd_mm: 250 },
+        });
+        let ctx = egui::Context::default();
+        let p = photo_pyramid(&ctx, egui::Id::unique("canvas"), &img);
+        // Full resolution: 4096 over 2046 inner pixels is 3 tiles a side; then 2048 (2 x 2), 1024 (1).
+        assert_eq!(p.tiles_per_level(), vec![9, 4, 1]);
+        assert!(p.largest_texture_side() <= PHOTO_TILE_SIDE);
+        // The finest level covers every pixel exactly once, at factor 1 (no downscale).
+        let covered: usize = p.levels[0].tiles.iter().map(|t| (t.ix1 - t.ix0) * (t.iy1 - t.iy0)).sum();
+        assert_eq!(covered, n * n);
+        assert_eq!(p.levels[0].factor, 1);
+        // Zoomed in (a photo pixel spans one or more screen pixels): full resolution; zoomed out,
+        // the level whose pixel matches the screen's.
+        assert_eq!(p.level_for(0.25).factor, 1);
+        assert_eq!(p.level_for(1.0).factor, 1);
+        assert_eq!(p.level_for(1.9).factor, 1);
+        assert_eq!(p.level_for(2.5).factor, 2);
+        assert_eq!(p.level_for(40.0).factor, 4);
+    }
+
+    #[test]
+    fn each_area_is_one_mesh_whose_triangles_share_their_vertices() {
+        let g = LayerGeometry::build(&Arc::new(town()));
+        for a in &g.areas {
+            let mesh = area_mesh(&a.verts, &a.tris, Color32::RED, |x, y| pos2(x as f32, y as f32));
+            assert_eq!(mesh.vertices.len(), a.verts.len(), "{:?}: every vertex once", a.class);
+            assert_eq!(mesh.indices, a.tris);
+            // Count how many triangles use each edge. With shared vertices the only edges used
+            // once are the rings' own; every inner edge is the same index pair in two triangles.
+            let mut edges = std::collections::BTreeMap::<(u32, u32), usize>::new();
+            for t in mesh.indices.as_chunks::<3>().0 {
+                for k in 0..3 {
+                    let (p, q) = (t[k], t[(k + 1) % 3]);
+                    *edges.entry((p.min(q), p.max(q))).or_default() += 1;
+                }
+            }
+            assert!(edges.values().all(|&n| n <= 2), "{:?}", a.class);
+            let once = edges.values().filter(|&&n| n == 1).count();
+            let twice = edges.values().filter(|&&n| n == 2).count();
+            assert_eq!(once, a.verts.len(), "{:?}: only the ring edges are open", a.class);
+            assert_eq!(once + 2 * twice, mesh.indices.len(), "{:?}", a.class);
+            assert!(twice > 0, "{:?}: adjacent triangles share an edge", a.class);
+        }
+        // On the canvas: one mesh per area drawn (a mesh is never feathered, so no seams).
+        let h = draw(town_world(), Some(Camera2d::new([400.0, 400.0], 1.2)));
+        let s = h.state().view.layer_stats;
+        assert_eq!(s.meshes, s.areas, "{s:?}");
+        assert_eq!(s.meshes, 5);
+    }
+
+    /// The town with its photograph and six houses along the south edge of the industrial area.
+    fn town_with_photo_and_houses() -> World {
+        let mut w = with_photo(town_world());
+        for k in 0..6i64 {
+            let id = EntityId::new(format!("house-{k}")).unwrap();
+            w.entities.insert(
+                id.clone(),
+                Entity {
+                    id,
+                    kind: EntityKind::Building,
+                    name: String::new(),
+                    pos: PointMm::from_m(450 + 40 * k, 60),
+                    yaw_mdeg: 0,
+                    shape: EntityShape::Box { length_mm: 16_000, width_mm: 12_000, height_mm: 6_000 },
+                    status: EntityStatus::Intact,
+                },
+            );
+        }
+        w
+    }
+
+    #[test]
+    fn in_satellite_mode_the_photo_is_the_ground_and_buildings_are_outlines() {
+        let mut h = screen(town_with_photo_and_houses());
+        h.run();
+        // Satellite is on by default for a pack with imagery, and credited.
+        assert!(h.state().view.layers.satellite && h.state().view.photo_shown);
+        h.get_by_label("Contains modified Copernicus Sentinel data 2025");
+        // Land cover keeps its toggle, off over the photograph; water is not filled; roads,
+        // rail, the river and the power line are still drawn (as thin lines).
+        h.get_by_label(LAND_COVER_LABEL);
+        assert!(!h.state().view.layers.land_cover_photo);
+        let s = h.state().view.layer_stats;
+        assert_eq!((s.areas, s.meshes), (0, 0), "nothing filled over the photo: {s:?}");
+        assert_eq!(s.lines, 7, "{s:?}");
+        // Buildings: outlines only, no filled footprint and no density cell.
+        let e = h.state().view.entity_stats;
+        // The six houses; the fixture's smaller house is under the outline size at this zoom and
+        // left to the photograph.
+        assert!(e.outlines >= 6, "{e:?}");
+        assert_eq!((e.footprints, e.cells, e.markers), (0, 0, 0), "{e:?}");
+        assert!(e.supports > 0, "towers keep their symbols: {e:?}");
+
+        // The toggle turns the land-cover tint on over the photograph (still no water fill) and
+        // leaves the map's own land-cover setting alone.
+        h.get_by_label(LAND_COVER_LABEL).click();
+        h.run();
+        assert!(h.state().view.layers.land_cover_photo && h.state().view.layers.land_cover);
+        assert_eq!(h.state().view.layer_stats.areas, 4);
+
+        // Satellite off: the map, with land cover, water and filled footprints.
+        h.get_by_label(SATELLITE_LABEL).click();
+        h.run();
+        assert!(!h.state().view.photo_shown);
+        assert_eq!(h.state().view.layer_stats.areas, 5);
+        let e = h.state().view.entity_stats;
+        assert_eq!(e.outlines, 0, "{e:?}");
+        assert!(e.footprints >= 6, "{e:?}");
+        assert!(h.query_by_label("Contains modified Copernicus Sentinel data 2025").is_none());
     }
 }

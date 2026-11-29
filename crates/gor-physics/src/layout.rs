@@ -102,6 +102,9 @@ pub(crate) struct EntityPlacement {
     /// Turn of a pylon's or pole's cross-arms about the vertical, (cos, sin) in millionths, so
     /// that the arms lie across the line of towers they belong to. Decorative only.
     pub arm_rot: [i64; 2],
+    /// A building or depot on a satellite ground: the colour of its roof in the photograph (its
+    /// walls are drawn a quarter darker). `None` keeps the palette look.
+    pub photo_rgb: Option<[u8; 3]>,
 }
 
 /// One thin capsule of a drawn route, ends already on the ground.
@@ -677,6 +680,7 @@ impl Layout {
                 kind: e.kind,
                 status: e.status,
                 arm_rot: crate::models::NO_ROT,
+                photo_rgb: spec.layers.as_ref().and_then(|l| l.roofs.get(e.id.as_str()).copied()),
             })
             .collect();
         let wires = crate::lines::power_lines(&mut entities);

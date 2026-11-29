@@ -678,7 +678,8 @@ mod tests {
         assert_eq!(last(&log).ground.map(|g| g.satellite), Some(true));
         step_g(&mut t, &v);
         assert_eq!(t.stats.scenes_built, built + 2, "and only once");
-        v.ground3d.roads_over_photo = false;
+        assert_eq!(last(&log).ground.map(|g| g.roads_over_photo), Some(false), "roads over the photo are off by default");
+        v.ground3d.roads_over_photo = true;
         step_g(&mut t, &v);
         assert_eq!(t.stats.scenes_built, built + 3);
     }

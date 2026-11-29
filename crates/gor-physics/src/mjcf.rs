@@ -370,8 +370,12 @@ fn entity(out: &mut String, e: &EntityPlacement) {
     };
     // A tower's collision cylinder is a thin stick inside its lattice: kept for contact and
     // picking, drawn all but fully transparent (MuJoCo rays skip alpha 0 geoms, and solid rays must still hit it).
+    let photo = models::photo_colours(e);
     let rgba = if models::hides_collision_geom(e) {
         "0.5 0.5 0.5 0.003"
+    } else if let Some((wall, _)) = &photo {
+        // A building on the photograph: its walls in the roof's colour, a quarter darker.
+        wall
     } else {
         e.rgba
     };

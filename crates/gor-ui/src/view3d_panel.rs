@@ -256,9 +256,10 @@ mod tests {
         h.get_by_label(SATELLITE_LABEL).click();
         h.run();
         assert!(h.state().view.ground3d.satellite);
+        assert!(!h.state().view.ground3d.roads_over_photo, "roads over the photo are off by default");
         h.get_by_label(ROADS_OVER_PHOTO_LABEL).click();
         h.run();
-        assert!(!h.state().view.ground3d.roads_over_photo);
+        assert!(h.state().view.ground3d.roads_over_photo);
         assert!(h.state().actions.is_empty(), "view state only");
         // Layers without a photograph: Map only, and a note says why.
         let h = harness(ground(true, false));

@@ -35,7 +35,7 @@ use gor_core::geom::{PointMm, RectMm};
 use gor_core::layers::{AreaClass, LayerArea, LayerLine, LineClass, MAX_LAYER_VERTICES, MapLayers};
 use gor_core::scene3d::SceneNeighbourhood;
 use gor_core::world::World;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Target size of one texel of the layered terrain texture, millimetres (1.5 m).
 pub const LAYER_TEXEL_MM: i64 = 1_500;
@@ -106,8 +106,8 @@ pub fn layers_for(world: &World, n: &SceneNeighbourhood) -> MapLayers {
 /// Most pixels a side of a scene's photograph window.
 pub const MAX_IMAGERY_SIDE: u32 = 8192;
 
-/// A window of a pack's satellite photograph around a neighbourhood (true colour, about 10 m per
-/// pixel). Pixel `(col, row)` is centred on `x = bounds.min.x_mm + (col + 0.5) * dx`,
+/// A window of a pack's satellite photograph around a neighbourhood (true colour, from a few
+/// decimetres to 10 m per pixel). Pixel `(col, row)` is centred on `x = bounds.min.x_mm + (col + 0.5) * dx`,
 /// `y = bounds.max.y_mm - (row + 0.5) * dy` with `dx`, `dy` the bounds' size over the pixel count:
 /// **north row first**, like the pack's `imagery.png`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -115,8 +115,60 @@ pub struct SceneImagery {
     pub bounds: RectMm,
     pub width_px: u32,
     pub height_px: u32,
-    /// RGB8, row-major, north row first.
+    /// RGB8, row-major, north row first. Read either as an array of bytes or as one standard
+    /// base64 string (what the desktop host sends: a large window is a third of the text).
+    #[serde(deserialize_with = "rgb_bytes")]
     pub rgb: Vec<u8>,
+}
+
+/// Reads `rgb` as an array of bytes or a base64 string, without buffering an untagged copy.
+fn rgb_bytes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = Vec<u8>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an array of bytes or a base64 string")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
+            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1 << 26));
+            while let Some(b) = seq.next_element::<u8>()? {
+                out.push(b);
+            }
+            Ok(out)
+        }
+        fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Vec<u8>, E> {
+            decode_base64(s).ok_or_else(|| E::custom("rgb is not valid base64"))
+        }
+    }
+    d.deserialize_any(V)
+}
+
+/// Standard base64 (RFC 4648, with or without `=` padding) to bytes; `None` if malformed.
+pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    }
+    let bytes = s.trim_end_matches('=').as_bytes();
+    if bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3 + 2);
+    for chunk in bytes.chunks(4) {
+        let mut acc = 0u32;
+        for (k, &c) in chunk.iter().enumerate() {
+            acc |= val(c)? << (18 - 6 * k);
+        }
+        let n = chunk.len() * 6 / 8;
+        out.extend_from_slice(&acc.to_be_bytes()[1..1 + n]);
+    }
+    Some(out)
 }
 
 impl SceneImagery {
@@ -160,6 +212,86 @@ impl SceneImagery {
         }
         Some(out)
     }
+
+    /// Size of one pixel, millimetres (the smaller of the two sides).
+    fn pixel_mm(&self) -> f64 {
+        let b = self.bounds;
+        let dx = (b.max.x_mm - b.min.x_mm) as f64 / f64::from(self.width_px.max(1));
+        let dy = (b.max.y_mm - b.min.y_mm) as f64 / f64::from(self.height_px.max(1));
+        dx.min(dy)
+    }
+
+    /// The colour of a roof seen from above: the per-channel median of the pixels whose centres
+    /// lie inside the footprint (`local` corners `x0, y0, x1, y1` in mm about `pos`, turned by
+    /// `yaw`), when the footprint covers at least [`MIN_ROOF_PIXELS`] pixels. Deterministic.
+    pub(crate) fn roof_colour(&self, pos: PointMm, yaw_mdeg: i32, local: (i64, i64, i64, i64)) -> Option<[u8; 3]> {
+        let b = self.bounds;
+        let (w, h) = (self.width_px as usize, self.height_px as usize);
+        let dx = (b.max.x_mm - b.min.x_mm) as f64 / w as f64;
+        let dy = (b.max.y_mm - b.min.y_mm) as f64 / h as f64;
+        let (x0, y0, x1, y1) = (local.0 as f64, local.1 as f64, local.2 as f64, local.3 as f64);
+        if (x1 - x0) * (y1 - y0) < MIN_ROOF_PIXELS * dx * dy {
+            return None;
+        }
+        let yaw = (f64::from(yaw_mdeg) / 1000.0).to_radians();
+        let (cos, sin) = (yaw.cos(), yaw.sin());
+        let (px, py) = (pos.x_mm as f64, pos.y_mm as f64);
+        // Bounding box of the turned footprint, in pixel indices.
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for (u, v) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+            let (x, y) = (px + u * cos - v * sin, py + u * sin + v * cos);
+            let (c, r) = ((x - b.min.x_mm as f64) / dx - 0.5, (b.max.y_mm as f64 - y) / dy - 0.5);
+            lo = [lo[0].min(c), lo[1].min(r)];
+            hi = [hi[0].max(c), hi[1].max(r)];
+        }
+        let c0 = lo[0].ceil().max(0.0);
+        let c1 = hi[0].floor().min((w - 1) as f64);
+        let r0 = lo[1].ceil().max(0.0);
+        let r1 = hi[1].floor().min((h - 1) as f64);
+        let mut ch: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        if c0 <= c1 && r0 <= r1 {
+            for r in r0 as usize..=r1 as usize {
+                let y = b.max.y_mm as f64 - (r as f64 + 0.5) * dy - py;
+                for c in c0 as usize..=c1 as usize {
+                    let x = b.min.x_mm as f64 + (c as f64 + 0.5) * dx - px;
+                    let (u, v) = (x * cos + y * sin, -x * sin + y * cos);
+                    if u >= x0 && u <= x1 && v >= y0 && v <= y1 {
+                        let i = (r * w + c) * 3;
+                        for (k, list) in ch.iter_mut().enumerate() {
+                            list.push(self.rgb[i + k]);
+                        }
+                    }
+                }
+            }
+        }
+        if ch[0].is_empty() {
+            // A footprint between pixel centres: the photograph at its middle.
+            let (u, v) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            let s = self.sample(px + u * cos - v * sin, py + u * sin + v * cos)?;
+            return Some(s.map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
+        }
+        Some(ch.map(|mut list| {
+            let mid = list.len() / 2;
+            *list.select_nth_unstable(mid).1
+        }))
+    }
+}
+
+/// A building's roof takes its colour from the photograph only when its footprint covers at
+/// least this many pixels (a smaller one would take the colour of the ground around it).
+pub const MIN_ROOF_PIXELS: f64 = 2.0;
+
+/// The roof colour from the photograph of every building and depot that is large enough in it,
+/// by entity ID.
+fn roof_colours(photo: &SceneImagery, entities: &[Entity]) -> BTreeMap<String, [u8; 3]> {
+    entities
+        .iter()
+        .filter(|e| matches!(e.kind, EntityKind::Building | EntityKind::Depot))
+        .filter_map(|e| {
+            let c = photo.roof_colour(e.pos, e.yaw_mdeg, e.shape.local_footprint_mm(e.status))?;
+            Some((e.id.to_string(), c))
+        })
+        .collect()
 }
 
 fn yes() -> bool {
@@ -240,6 +372,9 @@ pub(crate) struct SceneLayers {
     pub satellite: bool,
     /// SHA-256 of the photograph window's pixels, when there is one.
     pub imagery_digest: Option<String>,
+    /// With the photograph as the ground: the roof colour each building and depot takes from it
+    /// (the median of the pixels under its footprint), by entity ID. Empty otherwise.
+    pub roofs: BTreeMap<String, [u8; 3]>,
 }
 
 /// Check the layers and the photograph of a scene and derive the ground colours and the tree
@@ -283,7 +418,10 @@ pub(crate) fn prepare(
     let digest = sha256_hex(&bytes);
 
     let painted = paint(&sorted, grid, photo, extras.ground.roads_over_photo);
-    let (trees, mapped_trees) = place_trees(&sorted, grid, origin, entities, &painted);
+    // Over the photograph the canopy of a wood is already in the picture: only the individually
+    // mapped trees stand on it.
+    let (trees, mapped_trees) = place_trees(&sorted, grid, origin, entities, &painted, photo.is_none());
+    let roofs = photo.map(|p| roof_colours(p, entities)).unwrap_or_default();
     Ok(Some(SceneLayers {
         areas: sorted.areas.len(),
         lines: sorted.lines.len(),
@@ -293,6 +431,7 @@ pub(crate) fn prepare(
         mapped_trees,
         satellite: photo.is_some(),
         imagery_digest: extras.imagery.as_ref().map(|i| sha256_hex(&i.rgb)),
+        roofs,
     }))
 }
 
@@ -316,6 +455,24 @@ pub(crate) fn texture_size(g: &Grid) -> (u32, u32) {
         let len = i64::from(n.saturating_sub(1).max(1)) * g.cell_mm;
         let texels = (len + LAYER_TEXEL_MM - 1) / LAYER_TEXEL_MM;
         (texels.clamp(i64::from(MIN_LAYER_TEXTURE_SIDE), i64::from(MAX_LAYER_TEXTURE_SIDE))) as u32
+    };
+    (side(g.cols), side(g.rows))
+}
+
+/// Largest side of the terrain texture when it is the photograph, texels.
+pub const MAX_PHOTO_TEXTURE_SIDE: u32 = 4096;
+
+/// Size of the terrain texture when it is the photograph: one texel no larger than a pixel of the
+/// photograph (and no larger than [`LAYER_TEXEL_MM`]), at most [`MAX_PHOTO_TEXTURE_SIDE`] a side.
+/// A photograph coarser than the layer texel gives exactly [`texture_size`].
+pub(crate) fn photo_texture_size(g: &Grid, photo: &SceneImagery) -> (u32, u32) {
+    let texel = photo.pixel_mm();
+    if !(texel.is_finite() && texel > 0.0) || texel >= LAYER_TEXEL_MM as f64 {
+        return texture_size(g);
+    }
+    let side = |n: u32| {
+        let len = (i64::from(n.saturating_sub(1).max(1)) * g.cell_mm) as f64;
+        ((len / texel).ceil() as i64).clamp(i64::from(MIN_LAYER_TEXTURE_SIDE), i64::from(MAX_PHOTO_TEXTURE_SIDE)) as u32
     };
     (side(g.cols), side(g.rows))
 }
@@ -424,7 +581,9 @@ struct Raster {
 
 impl Raster {
     fn of(g: &Grid) -> Raster {
-        let (w, h) = texture_size(g);
+        Raster::sized(g, texture_size(g))
+    }
+    fn sized(g: &Grid, (w, h): (u32, u32)) -> Raster {
         Raster {
             w,
             h,
@@ -569,56 +728,71 @@ fn paint(l: &MapLayers, g: &Grid, photo: Option<&SceneImagery>, over_photo: bool
         fill_rings(&r, &rings, &mut xs, |t| area_of[t] = i as u32);
     }
 
-    // Base colours with a fine grain, then the lines on top.
-    let mut rgb = vec![0u8; n * 3];
-    let mut colour: Vec<[f64; 3]> = Vec::with_capacity(n);
-    for ty in 0..r.h {
-        for tx in 0..r.w {
-            let t = (ty * r.w + tx) as usize;
-            let class = (area_of[t] != u32::MAX).then(|| l.areas[area_of[t] as usize].class);
-            let (fine, coarse) = area_grain(class);
-            let (fx, fy) = (f64::from(tx), f64::from(ty));
-            let tone = 1.0
-                + (crate::texture::value_noise(fx, fy, 4.0, 21) - 0.5) * fine
-                + (crate::texture::value_noise(fx, fy, 12.0, 22) - 0.5) * coarse
-                + (crate::texture::hash(i64::from(tx), i64::from(ty), 23) - 0.5) * 0.05;
-            let c = area_rgb(class);
-            let painted = [c[0] * tone, c[1] * tone, c[2] * tone];
-            let at = || {
-                let x = r.west as f64 + (f64::from(tx) + 0.5) * r.sx;
-                let y = r.south as f64 + (f64::from(ty) + 0.5) * r.sy;
-                photo.and_then(|p| p.sample(x, y))
-            };
-            colour.push(at().unwrap_or(painted));
-        }
-    }
-    let mut blocked = vec![false; n];
-    let mut cov = vec![0f32; n];
-    let mut touched: Vec<u32> = Vec::new();
+    // The painted colour of a texel of `r`: its class colour with a fine grain.
+    let painted_at = |tx: u32, ty: u32| {
+        let t = (ty * r.w + tx) as usize;
+        let class = (area_of[t] != u32::MAX).then(|| l.areas[area_of[t] as usize].class);
+        let (fine, coarse) = area_grain(class);
+        let (fx, fy) = (f64::from(tx), f64::from(ty));
+        let tone = 1.0
+            + (crate::texture::value_noise(fx, fy, 4.0, 21) - 0.5) * fine
+            + (crate::texture::value_noise(fx, fy, 12.0, 22) - 0.5) * coarse
+            + (crate::texture::hash(i64::from(tx), i64::from(ty), 23) - 0.5) * 0.05;
+        let c = area_rgb(class);
+        [c[0] * tone, c[1] * tone, c[2] * tone]
+    };
     let mut lines: Vec<(&LayerLine, u8)> =
         l.lines.iter().filter_map(|x| line_order(x.class).map(|o| (x, o))).collect();
     lines.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.id.cmp(&b.0.id)));
+    let mut blocked = vec![false; n];
+    let mut cov = vec![0f32; n];
+    let mut touched: Vec<u32> = Vec::new();
     let texel = (r.sx + r.sy) / 2.0;
-    let line_alpha = match photo {
-        None => 1.0,
-        Some(_) if over_photo => OVER_PHOTO_ALPHA,
-        Some(_) => 0.0,
+
+    let Some(photo) = photo else {
+        // The land-cover painting: base colours with a fine grain, then the lines on top.
+        let mut colour: Vec<[f64; 3]> = Vec::with_capacity(n);
+        for ty in 0..r.h {
+            for tx in 0..r.w {
+                colour.push(painted_at(tx, ty));
+            }
+        }
+        for (line, _) in &lines {
+            let (c, alpha) = line_rgb(line.class);
+            // A narrow line still covers about one texel, so that it does not break up.
+            let half = (line.width_mm as f64 / 2.0).max(0.6 * texel);
+            stroke_line(&r, &line.points, half, &mut cov, &mut touched);
+            for &i in &touched {
+                let i = i as usize;
+                let k = f64::from(cov[i]) * alpha;
+                let base = colour[i];
+                colour[i] = [
+                    base[0] + (c[0] - base[0]) * k,
+                    base[1] + (c[1] - base[1]) * k,
+                    base[2] + (c[2] - base[2]) * k,
+                ];
+                if cov[i] > 0.3 {
+                    blocked[i] = true;
+                }
+                cov[i] = 0.0;
+            }
+            touched.clear();
+        }
+        let mut rgb = vec![0u8; n * 3];
+        for (texel, c) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(&colour) {
+            for (byte, v) in texel.iter_mut().zip(c) {
+                *byte = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
+        }
+        return Painted { cover: LandCover { w: r.w, h: r.h, rgb, shaded: true }, raster: r, area_of, blocked };
     };
-    for (line, _) in lines {
-        let (c, alpha) = line_rgb(line.class);
-        let alpha = alpha * line_alpha;
-        // A narrow line still covers about one texel, so that it does not break up.
+
+    // Tree placement sees every line, whatever the ground shows.
+    for (line, _) in &lines {
         let half = (line.width_mm as f64 / 2.0).max(0.6 * texel);
         stroke_line(&r, &line.points, half, &mut cov, &mut touched);
         for &i in &touched {
             let i = i as usize;
-            let k = f64::from(cov[i]) * alpha;
-            let base = colour[i];
-            colour[i] = [
-                base[0] + (c[0] - base[0]) * k,
-                base[1] + (c[1] - base[1]) * k,
-                base[2] + (c[2] - base[2]) * k,
-            ];
             if cov[i] > 0.3 {
                 blocked[i] = true;
             }
@@ -626,12 +800,49 @@ fn paint(l: &MapLayers, g: &Grid, photo: Option<&SceneImagery>, over_photo: bool
         }
         touched.clear();
     }
-    for (texel, c) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(&colour) {
-        for (byte, v) in texel.iter_mut().zip(c) {
-            *byte = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    drop(cov);
+
+    // The photograph at (up to) its own resolution; the painting only where it has no pixels.
+    let t = Raster::sized(g, photo_texture_size(g, photo));
+    let nt = t.w as usize * t.h as usize;
+    let mut rgb = vec![0u8; nt * 3];
+    let to_u8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    for ty in 0..t.h {
+        let y = t.south as f64 + (f64::from(ty) + 0.5) * t.sy;
+        for tx in 0..t.w {
+            let x = t.west as f64 + (f64::from(tx) + 0.5) * t.sx;
+            let c = photo.sample(x, y).unwrap_or_else(|| {
+                let (fx, fy) = ((x - r.west as f64) / r.sx, (y - r.south as f64) / r.sy);
+                let (cx, cy) = (fx.floor().clamp(0.0, f64::from(r.w - 1)), fy.floor().clamp(0.0, f64::from(r.h - 1)));
+                painted_at(cx as u32, cy as u32)
+            });
+            let i = (ty as usize * t.w as usize + tx as usize) * 3;
+            rgb[i] = to_u8(c[0]);
+            rgb[i + 1] = to_u8(c[1]);
+            rgb[i + 2] = to_u8(c[2]);
         }
     }
-    Painted { cover: LandCover { w: r.w, h: r.h, rgb, shaded: photo.is_none() }, raster: r, area_of, blocked }
+    if over_photo {
+        // Roads, rail and waterways lightly over the photograph.
+        let mut cov = vec![0f32; nt];
+        let tt = (t.sx + t.sy) / 2.0;
+        for (line, _) in &lines {
+            let (c, alpha) = line_rgb(line.class);
+            let half = (line.width_mm as f64 / 2.0).max(0.6 * tt);
+            stroke_line(&t, &line.points, half, &mut cov, &mut touched);
+            for &i in &touched {
+                let i = i as usize;
+                let k = f64::from(cov[i]) * alpha * OVER_PHOTO_ALPHA;
+                for (byte, target) in rgb[3 * i..3 * i + 3].iter_mut().zip(c) {
+                    let base = f64::from(*byte) / 255.0;
+                    *byte = to_u8(base + (target - base) * k);
+                }
+                cov[i] = 0.0;
+            }
+            touched.clear();
+        }
+    }
+    Painted { cover: LandCover { w: t.w, h: t.h, rgb, shaded: false }, raster: r, area_of, blocked }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -775,13 +986,15 @@ impl Footprints {
 }
 
 /// The trees of a scene: mapped trees first (nearest the middle first), then the placed ones
-/// (nearest first), at most [`MAX_TREES`]; returns them with the number of mapped ones.
+/// (nearest first), at most [`MAX_TREES`]; returns them with the number of mapped ones. Without
+/// `illustrative` only the mapped trees are kept.
 fn place_trees(
     l: &MapLayers,
     g: &Grid,
     origin: PointMm,
     entities: &[Entity],
     p: &Painted,
+    illustrative: bool,
 ) -> (Vec<TreeSite>, usize) {
     let rect = (g.west_mm(), g.south_mm(), g.east_mm(), g.north_mm());
     let on_patch = |x: i64, y: i64| (rect.0..=rect.2).contains(&x) && (rect.1..=rect.3).contains(&y);
@@ -818,7 +1031,7 @@ fn place_trees(
 
     let foot = Footprints::new(entities);
     let mut placed: Vec<(i128, u64, TreeSite)> = Vec::new();
-    for (i, a) in l.areas.iter().enumerate() {
+    for (i, a) in l.areas.iter().enumerate().filter(|_| illustrative) {
         let Some(pl) = planting(a.class) else { continue };
         let b = bbox(&a.outer);
         let (w, s, e, n) = (b.0.max(rect.0), b.1.max(rect.1), b.2.min(rect.2), b.3.min(rect.3));
@@ -1021,6 +1234,56 @@ mod tests {
         // 103 cells: 3090 m, capped at 2048 (1.51 m per texel).
         assert_eq!(texture_size(&grid(104, 104)), (2048, 2048));
         assert_eq!(texture_size(&grid(2, 2)), (20, 20));
+    }
+
+    fn photo_px(px_mm: i64, side: u32) -> SceneImagery {
+        SceneImagery {
+            bounds: RectMm { min: PointMm::new(0, 0), max: PointMm::new(px_mm * i64::from(side), px_mm * i64::from(side)) },
+            width_px: side,
+            height_px: side,
+            rgb: vec![0; (side * side * 3) as usize],
+        }
+    }
+
+    #[test]
+    fn the_photo_texture_has_a_texel_no_larger_than_a_pixel_up_to_4096() {
+        // 3090 m of terrain.
+        let g = grid(104, 104);
+        assert_eq!(photo_texture_size(&g, &photo_px(10_000, 4)), texture_size(&g), "a 10 m photo: the 1.5 m painting size");
+        assert_eq!(photo_texture_size(&g, &photo_px(1_000, 4)), (3090, 3090), "1 m: one texel per pixel");
+        assert_eq!(photo_texture_size(&g, &photo_px(250, 4)), (MAX_PHOTO_TEXTURE_SIDE, MAX_PHOTO_TEXTURE_SIDE), "0.25 m: the best that fits");
+        // 300 m at 0.5 m.
+        assert_eq!(photo_texture_size(&grid(11, 11), &photo_px(500, 4)), (600, 600));
+    }
+
+    #[test]
+    fn base64_rgb_reads_like_the_byte_array() {
+        assert_eq!(decode_base64("AAEC/f7/").unwrap(), vec![0, 1, 2, 253, 254, 255]);
+        assert_eq!(decode_base64("TWFu").unwrap(), b"Man");
+        assert_eq!(decode_base64("TWE=").unwrap(), b"Ma");
+        assert_eq!(decode_base64("TQ==").unwrap(), b"M");
+        assert!(decode_base64("T").is_none() && decode_base64("T$==").is_none());
+        let a: SceneImagery = serde_json::from_str(r#"{"bounds":{"min":{"x_mm":0,"y_mm":0},"max":{"x_mm":10,"y_mm":10}},"width_px":1,"height_px":2,"rgb":[1,2,3,4,5,6]}"#).unwrap();
+        let b: SceneImagery = serde_json::from_str(r#"{"bounds":{"min":{"x_mm":0,"y_mm":0},"max":{"x_mm":10,"y_mm":10}},"width_px":1,"height_px":2,"rgb":"AQIDBAUG"}"#).unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_roof_colour_is_the_median_under_the_footprint() {
+        // 1 m pixels, 20 x 20: dark everywhere, a 10 x 10 red block in the middle with one white
+        // pixel inside it (the median ignores it).
+        let mut p = photo_px(1_000, 20);
+        for r in 0..20usize {
+            for c in 0..20usize {
+                let px = if (5..15).contains(&r) && (5..15).contains(&c) { [210, 20, 25] } else { [30, 30, 30] };
+                p.rgb[(r * 20 + c) * 3..(r * 20 + c) * 3 + 3].copy_from_slice(&px);
+            }
+        }
+        p.rgb[(9 * 20 + 9) * 3..(9 * 20 + 9) * 3 + 3].copy_from_slice(&[255, 255, 255]);
+        let centre = PointMm::new(10_000, 10_000);
+        assert_eq!(p.roof_colour(centre, 0, (-4_000, -4_000, 4_000, 4_000)), Some([210, 20, 25]));
+        assert_eq!(p.roof_colour(centre, 45_000, (-4_000, -3_000, 4_000, 3_000)), Some([210, 20, 25]), "turned");
+        assert_eq!(p.roof_colour(centre, 0, (-500, -500, 500, 900)), None, "1.4 square metres: under two pixels");
     }
 
     #[test]

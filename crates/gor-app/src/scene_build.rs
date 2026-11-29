@@ -145,13 +145,41 @@ pub fn layers_for(world: &World, n: &SceneNeighbourhood) -> MapLayers {
 }
 
 /// A window of the pack's satellite photograph around a scene, as the worker reads it
-/// (`gor_physics::SceneImagery`): north row first, RGB8.
+/// (`gor_physics::SceneImagery`): north row first, RGB8, sent as one base64 string (a third of
+/// the text of a byte array, which matters for a 4096-pixel window).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ImageryWindow {
     pub bounds: gor_core::geom::RectMm,
     pub width_px: u32,
     pub height_px: u32,
+    #[serde(serialize_with = "base64_rgb")]
     pub rgb: Vec<u8>,
+}
+
+/// Most pixels a side of the photograph window sent with a scene: the worker's terrain texture is
+/// at most this size, so a finer photograph is averaged down by a whole factor first.
+pub const MAX_WINDOW_SIDE: i64 = 4096;
+
+fn base64_rgb<S: serde::Serializer>(rgb: &[u8], s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&encode_base64(rgb))
+}
+
+/// Standard base64 (RFC 4648) with `=` padding.
+pub fn encode_base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for k in 0..4 {
+            if k <= chunk.len() {
+                out.push(ABC[((n >> (18 - 6 * k)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// How the worker colours the ground (`gor_physics::GroundLook`).
@@ -173,6 +201,11 @@ pub struct SceneExtras {
 /// The pixels of the world's photograph that cover a neighbourhood's patch (one pixel to spare on
 /// each side), with the bounds of exactly those pixels. `None` without imagery or overlap.
 pub fn imagery_for(world: &World, n: &SceneNeighbourhood) -> Option<ImageryWindow> {
+    imagery_window(world, n, MAX_WINDOW_SIDE)
+}
+
+/// [`imagery_for`] with at most `max_side` pixels a side.
+fn imagery_window(world: &World, n: &SceneNeighbourhood, max_side: i64) -> Option<ImageryWindow> {
     let img = world.imagery.as_ref()?;
     let b = img.bounds;
     let (w, h) = (i64::from(img.width_px), i64::from(img.height_px));
@@ -184,23 +217,54 @@ pub fn imagery_for(world: &World, n: &SceneNeighbourhood) -> Option<ImageryWindo
     // Columns from the west, rows from the north.
     let col = |x: i64| (i128::from(x - b.min.x_mm) * i128::from(w)).div_euclid(i128::from(bw)) as i64;
     let row = |y: i64| (i128::from(b.max.y_mm - y) * i128::from(h)).div_euclid(i128::from(bh)) as i64;
-    let (c0, c1) = ((col(west) - 1).max(0), (col(east) + 1).min(w - 1));
-    let (r0, r1) = ((row(north) - 1).max(0), (row(south) + 1).min(h - 1));
+    let (c0, mut c1) = ((col(west) - 1).max(0), (col(east) + 1).min(w - 1));
+    let (r0, mut r1) = ((row(north) - 1).max(0), (row(south) + 1).min(h - 1));
     if c0 > c1 || r0 > r1 {
         return None;
     }
-    let (cw, rh) = (c1 - c0 + 1, r1 - r0 + 1);
-    let mut rgb = Vec::with_capacity((cw * rh * 3) as usize);
-    for r in r0..=r1 {
-        let start = ((r * w + c0) * 3) as usize;
-        rgb.extend_from_slice(&img.rgb[start..start + (cw * 3) as usize]);
+    // A photograph finer than the worker's texture can show is averaged down by a whole factor
+    // `k` (blocks of k x k pixels; a block cut by the image's edge averages the pixels it has).
+    let ceil_div = |a: i64, b: i64| (a + b - 1) / b;
+    let k = ceil_div((c1 - c0 + 1).max(r1 - r0 + 1), max_side.max(1)).max(1);
+    let (ow, oh) = (ceil_div(c1 - c0 + 1, k), ceil_div(r1 - r0 + 1, k));
+    let mut rgb = Vec::with_capacity((ow * oh * 3) as usize);
+    if k == 1 {
+        for r in r0..=r1 {
+            let start = ((r * w + c0) * 3) as usize;
+            rgb.extend_from_slice(&img.rgb[start..start + (ow * 3) as usize]);
+        }
+    } else {
+        // Whole blocks where the image allows.
+        c1 = (c0 + ow * k - 1).min(w - 1);
+        r1 = (r0 + oh * k - 1).min(h - 1);
+        let mut sums = vec![0u32; (ow * 4) as usize];
+        for orow in 0..oh {
+            sums.fill(0);
+            for r in (r0 + orow * k)..(r0 + (orow + 1) * k).min(r1 + 1) {
+                for c in c0..=c1 {
+                    let i = ((r * w + c) * 3) as usize;
+                    let o = ((c - c0) / k * 4) as usize;
+                    for ch in 0..3 {
+                        sums[o + ch] += u32::from(img.rgb[i + ch]);
+                    }
+                    sums[o + 3] += 1;
+                }
+            }
+            for s in sums.as_chunks::<4>().0 {
+                let n = s[3].max(1);
+                rgb.extend(s[..3].iter().map(|v| ((v + n / 2) / n) as u8));
+            }
+        }
+        // The bounds of whole blocks (past the image's edge for a cut block: the pixel size stays k).
+        c1 = c0 + ow * k - 1;
+        r1 = r0 + oh * k - 1;
     }
     let x_at = |c: i64| b.min.x_mm + (i128::from(c) * i128::from(bw) / i128::from(w)) as i64;
     let y_at = |r: i64| b.max.y_mm - (i128::from(r) * i128::from(bh) / i128::from(h)) as i64;
     Some(ImageryWindow {
         bounds: gor_core::geom::RectMm { min: PointMm::new(x_at(c0), y_at(r1 + 1)), max: PointMm::new(x_at(c1 + 1), y_at(r0)) },
-        width_px: cw as u32,
-        height_px: rh as u32,
+        width_px: ow as u32,
+        height_px: oh as u32,
         rgb,
     })
 }
@@ -531,6 +595,48 @@ mod tests {
         assert_eq!(v["imagery"]["width_px"], win.width_px);
         assert_eq!(v["ground"]["roads_over_photo"], false);
         assert!(v.get("layers").is_none());
+    }
+
+    #[test]
+    fn a_photograph_finer_than_the_texture_is_averaged_down_and_sent_as_base64() {
+        use gor_core::imagery::{Imagery, ImageryMeta};
+        use std::sync::Arc;
+        let mut world = ridge_road();
+        let centre = snap_centre(29_647_192, 17_976_818);
+        let n = neighbourhood_for(&world, centre, SCENE_HALF_SIZE_MM, 5, &[]);
+        let (west, south, east, north) = patch_rect(&n);
+        // A 10 m photograph of 8 x 8 km; columns alternate 0 and 200 so a 2 x 2 average is 100.
+        let b = gor_core::geom::RectMm {
+            min: PointMm::new(centre.x_mm - 4_000_000, centre.y_mm - 4_000_000),
+            max: PointMm::new(centre.x_mm + 4_000_000, centre.y_mm + 4_000_000),
+        };
+        let (w, h) = (800u32, 800u32);
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| if i % 2 == 0 { [0, 0, 50] } else { [200, 200, 50] }).collect();
+        world.imagery = Some(Arc::new(Imagery {
+            bounds: b,
+            width_px: w,
+            height_px: h,
+            rgb,
+            meta: ImageryMeta { source: "test".into(), scene_id: "x".into(), acquired: "2025-08-17".into(), cloud_cover_pct: 1, gsd_mm: 10_000 },
+        }));
+        let full = imagery_window(&world, &n, MAX_WINDOW_SIDE).unwrap();
+        let half = imagery_window(&world, &n, full.width_px.max(full.height_px) as i64 / 2 + 1).unwrap();
+        assert_eq!(half.width_px, full.width_px.div_ceil(2));
+        assert_eq!(half.rgb.len(), (half.width_px * half.height_px * 3) as usize);
+        assert_eq!(&half.rgb[..3], &[100, 100, 50], "a 2 x 2 average");
+        // The same ground, twice the pixel size.
+        assert!(half.bounds.min.x_mm <= west && half.bounds.max.x_mm >= east);
+        assert!(half.bounds.min.y_mm <= south && half.bounds.max.y_mm >= north);
+        assert_eq!(half.bounds.min, full.bounds.min);
+        let px = |i: &ImageryWindow| (i.bounds.max.x_mm - i.bounds.min.x_mm) / i64::from(i.width_px);
+        assert_eq!(px(&half), 2 * px(&full));
+        // On the wire: one base64 string.
+        let text = scene_json(&n, &SceneExtras { imagery: Some(half.clone()), ..SceneExtras::default() }).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["imagery"]["rgb"].as_str().unwrap(), encode_base64(&half.rgb));
+        assert_eq!(encode_base64(b"Man"), "TWFu");
+        assert_eq!(encode_base64(b"Ma"), "TWE=");
+        assert_eq!(encode_base64(&[0, 1, 2, 253, 254, 255]), "AAEC/f7/");
     }
 
     #[test]

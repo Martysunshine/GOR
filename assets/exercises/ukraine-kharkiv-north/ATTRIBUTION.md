@@ -77,20 +77,36 @@ is local (0, 0); x east, y north, metres.
 
 Contains modified Copernicus Sentinel data 2026.
 
-- Scene: `S2B_36UYA_20260823_0_L2A`, acquired 2026-08-23 (2026-08-23T08:46:12.714000Z, UTC); scene cloud cover 0.00 % as reported
-  by the provider.
-- Product: Copernicus Sentinel-2 Level-2A true-colour image (`TCI`: bands 4, 3 and 2 at 10 m).
-- Source: <https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/TCI.tif>,
-  a Cloud Optimized GeoTIFF of the AWS Open Data registry "Sentinel-2 Cloud-Optimized GeoTIFFs"
-  (<https://registry.opendata.aws/sentinel-2-l2a-cogs/>), found through the Element 84 Earth Search STAC API
-  (<https://earth-search.aws.element84.com/v1>, collection `sentinel-2-l2a`); read on 2026-11-29.
+- Scenes (5, MGRS tile 36UYA, relative orbit 64, all within 2024-11-29 to 2026-11-29):
+  - `S2A_36UYA_20260701_1_L2A`, acquired 2026-07-01T08:46:32.560000Z UTC; scene cloud cover 0.80 % as reported by the provider; 98.0 % of the field clear in its scene classification
+  - `S2B_36UYA_20260803_0_L2A`, acquired 2026-08-03T08:46:16.278000Z UTC; scene cloud cover 0.08 % as reported by the provider; 99.9 % of the field clear in its scene classification
+  - `S2C_36UYA_20260818_0_L2A`, acquired 2026-08-18T08:46:13.725000Z UTC; scene cloud cover 0.20 % as reported by the provider; 99.9 % of the field clear in its scene classification
+  - `S2B_36UYA_20260823_0_L2A`, acquired 2026-08-23T08:46:12.714000Z UTC; scene cloud cover 0.00 % as reported by the provider; 99.9 % of the field clear in its scene classification
+  - `S2A_36UYA_20260909_1_L2A`, acquired 2026-09-09T08:46:30.539000Z UTC; scene cloud cover 0.24 % as reported by the provider; 100.0 % of the field clear in its scene classification
+- Product: Copernicus Sentinel-2 Level-2A surface reflectance, bands B04 (red), B03 (green) and B02 (blue) at 10 m
+  (reflectance = DN x 0.0001 + offset, offset 0 as stated per scene) and the 20 m scene classification (SCL).
+- Source: Cloud Optimized GeoTIFFs of the AWS Open Data registry "Sentinel-2 Cloud-Optimized GeoTIFFs"
+  (<https://registry.opendata.aws/sentinel-2-l2a-cogs/>), e.g. <https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/7/S2A_36UYA_20260701_1_L2A/B04.tif>, found through the Element 84 Earth Search
+  STAC API (<https://earth-search.aws.element84.com/v1>, collection `sentinel-2-l2a`); read on 2026-11-29.
 - Licence: Copernicus Sentinel data are free, full and open (Legal Notice on the use of Copernicus Sentinel
   Data and Service Information); modified data carry the notice "Contains modified Copernicus Sentinel data [year]" given above. Nothing
   here is endorsed by the European Union, ESA or the data distributors.
 
-How the image was made (`imagery.png`, `imagery.json`; display only, not part of the simulation): only the
-header and the tiles under the field were read, by HTTP range requests; every pixel of the output grid (the terrain
-rectangle at 10 m, 960 x 960 pixels, north row first) was mapped from the local frame to longitude/latitude and on
-to the scene's UTM zone (EPSG:32636), and its colour was interpolated bilinearly from the four nearest scene
-pixels. Colours are the provider's true-colour rendering, not edited. The photograph is shown as captured on that
-date: buildings, roads and vegetation in it may differ from today and from the OpenStreetMap content of the pack.
+How the image was made (`imagery.png`, `imagery.json`; display only, not part of the simulation):
+
+1. Reading: only the header and the tiles under the field of each band were read, by HTTP range requests.
+2. Composite: for every 10 m pixel and band, the median of the scenes whose scene classification there is
+   vegetation, not vegetated, water or unclassified (SCL 4-7); saturated (1), dark area / shadow (2), cloud shadow (3),
+   cloud (8, 9), thin cirrus (10) and snow (11) pixels were left out. 0 of 1018081 source pixels were clear in no scene
+   and took the median of every scene with data there instead.
+3. Grid: every pixel of the output grid (the terrain rectangle at 7.25 m (5 m was asked for; the grid was made coarser to keep the PNG within 4 MB), 1324 x 1324 pixels, north row
+   first) was mapped from the local frame to longitude/latitude and on to the tile's UTM zone (EPSG:32636) and
+   interpolated from the composite with a Lanczos-3 kernel (bilinear next to missing data). The bands are 10 m data:
+   the 7.25 m grid is resampled from them for display and holds no finer detail.
+4. Colour: one linear stretch for all three bands together (so the colour balance of the reflectances is kept), from
+   the 1 % to the 99 % point of the field's red, green and blue reflectances (0.0176 to 0.1542), then
+   gamma 1/1.25, saturation x1.15 about the luma, and an unsharp mask on the luma (Gaussian sigma 1 output
+   pixels, amount 0.5). These are global tone curves and an edge contrast filter: nothing was painted in.
+
+The image shows the ground as captured between 2026-07-01 and 2026-09-09: buildings, roads and vegetation in it may
+differ from today and from the OpenStreetMap content of the pack.

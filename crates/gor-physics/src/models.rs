@@ -204,6 +204,27 @@ pub(crate) fn wall_rgba(
     look(kind, status, id, half, stored_top_um).map(|l| l.wall)
 }
 
+/// Walls are drawn this much of the roof colour taken from the photograph (a quarter darker).
+const PHOTO_WALL_PER_MILLE: u32 = 750;
+/// A damaged building on a photograph is drawn this much darker still.
+const PHOTO_DAMAGED_PER_MILLE: u32 = 700;
+
+/// The `(wall, roof)` colours of a building or depot whose roof colour comes from the satellite
+/// photograph; `None` for every other entity (they keep the palette look).
+pub(crate) fn photo_colours(e: &EntityPlacement) -> Option<(String, String)> {
+    if !matches!(e.kind, EntityKind::Building | EntityKind::Depot) {
+        return None;
+    }
+    let rgb = e.photo_rgb?;
+    let damage = if e.status == EntityStatus::Damaged { PHOTO_DAMAGED_PER_MILLE } else { 1000 };
+    // Integer per-mille arithmetic and a fixed three-decimal text: deterministic.
+    let text = |k: u32| {
+        let c = rgb.map(|v| (u32::from(v) * k * damage / 1000 + 127) / 255);
+        format!("{} {} {} 1", fmt_fixed(i64::from(c[0]), 3), fmt_fixed(i64::from(c[1]), 3), fmt_fixed(i64::from(c[2]), 3))
+    };
+    Some((text(PHOTO_WALL_PER_MILLE), text(1000)))
+}
+
 fn dressed(e: &EntityPlacement) -> Option<(Look, Um3, Um3)> {
     let LocalGeom::Box { centre, half } = &e.geom else {
         return None;
@@ -341,6 +362,11 @@ fn dwelling(e: &EntityPlacement) -> Vec<String> {
     let [cx, cy, _] = centre;
     let (hx, hy, hz) = (half[0], half[1], half[2]);
     let stored_top = 2 * hz;
+    let photo = photo_colours(e);
+    let (wall, roof): (&str, &str) = match &photo {
+        Some((w, r)) => (w, r),
+        None => (l.wall, l.roof),
+    };
     let mut out = Vec::new();
     if !far {
         out.push(boxg(
@@ -352,14 +378,14 @@ fn dwelling(e: &EntityPlacement) -> Vec<String> {
     }
     if l.wall_top_um > stored_top + 50_000 {
         let h = l.wall_top_um - stored_top;
-        out.push(boxg([cx, cy, stored_top + h / 2], [hx, hy, h / 2], [0, 0, 0], l.wall));
+        out.push(boxg([cx, cy, stored_top + h / 2], [hx, hy, h / 2], [0, 0, 0], wall));
     } else if l.wall_top_um < stored_top {
         // The collision box is hidden: this lower wall takes its place.
         out.push(boxg(
             [cx, cy, l.wall_top_um / 2],
             [hx, hy, l.wall_top_um / 2],
             [0, 0, 0],
-            l.wall,
+            wall,
         ));
     }
     if l.flat {
@@ -367,12 +393,12 @@ fn dwelling(e: &EntityPlacement) -> Vec<String> {
             [cx, cy, l.wall_top_um + 150_000],
             [hx + 200_000, hy + 200_000, 150_000],
             [0, 0, 0],
-            l.roof,
+            roof,
         ));
     } else {
         out.push(format!(
             "<geom type=\"mesh\" mesh=\"roof:{}\" rgba=\"{}\" {DECOR}/>",
-            e.id, l.roof
+            e.id, roof
         ));
         if let (Some(rgba), false) = (l.chimney, far) {
             let x_ridge = hx >= hy;

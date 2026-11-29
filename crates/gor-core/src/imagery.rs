@@ -38,9 +38,16 @@ pub struct ImageryMeta {
 impl ImageryMeta {
     /// The credit line Copernicus asks for: "Contains modified Copernicus Sentinel data <year>".
     pub fn attribution(&self) -> String {
+        // User-supplied imagery (`gor-area imagery --file`) carries its own credit in `source`.
+        if self.source.starts_with(USER_SUPPLIED_PREFIX) {
+            return self.source.clone();
+        }
         format!("Contains modified Copernicus Sentinel data {}", self.acquired.get(..4).unwrap_or("(unknown year)"))
     }
 }
+
+/// `ImageryMeta::source` of imagery the user supplied (not Copernicus data); its credit is the source text.
+pub const USER_SUPPLIED_PREFIX: &str = "User-supplied imagery";
 
 /// `imagery.json` of a pack: the image's place, size and provenance (the pixels are in `imagery.png`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

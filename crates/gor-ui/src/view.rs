@@ -63,7 +63,11 @@ pub struct Layers {
     pub vehicles: bool,
     pub labels: bool,
     /// Map layers of a real-terrain pack (shown in the panel only when the world has layers).
+    /// Land cover on the map (without the photograph).
     pub land_cover: bool,
+    /// Land cover drawn as a tint over the satellite photograph: off by default, the photograph
+    /// is the ground. The "Land cover" toggle stands for this one while the photograph is shown.
+    pub land_cover_photo: bool,
     pub water: bool,
     pub roads_rail: bool,
     pub power_lines: bool,
@@ -84,6 +88,7 @@ impl Default for Layers {
             vehicles: true,
             labels: true,
             land_cover: true,
+            land_cover_photo: false,
             water: true,
             roads_rail: true,
             power_lines: true,
@@ -108,10 +113,12 @@ impl Layers {
         ]
     }
 
-    /// The map-layer toggles of a real-terrain pack, in panel order.
-    pub fn map_entries_mut(&mut self) -> [(&'static str, &mut bool); 4] {
+    /// The map-layer toggles of a real-terrain pack, in panel order. `over_photo`: the satellite
+    /// photograph is shown, and "Land cover" is then its tint over the photograph.
+    pub fn map_entries_mut(&mut self, over_photo: bool) -> [(&'static str, &mut bool); 4] {
+        let cover = if over_photo { &mut self.land_cover_photo } else { &mut self.land_cover };
         [
-            (crate::map_layers::LAND_COVER_LABEL, &mut self.land_cover),
+            (crate::map_layers::LAND_COVER_LABEL, cover),
             (crate::map_layers::WATER_LABEL, &mut self.water),
             (crate::map_layers::ROADS_RAIL_LABEL, &mut self.roads_rail),
             (crate::map_layers::POWER_LINES_LABEL, &mut self.power_lines),
@@ -125,13 +132,14 @@ impl Layers {
 pub struct Ground3d {
     /// The satellite photograph (when the pack has imagery); otherwise the land-cover painting.
     pub satellite: bool,
-    /// Roads, rail and water drawn lightly over the photograph.
+    /// Roads, rail and water drawn lightly over the photograph (off by default: the photograph
+    /// shows them).
     pub roads_over_photo: bool,
 }
 
 impl Default for Ground3d {
     fn default() -> Self {
-        Self { satellite: true, roads_over_photo: true }
+        Self { satellite: true, roads_over_photo: false }
     }
 }
 

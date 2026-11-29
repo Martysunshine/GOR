@@ -35,8 +35,9 @@ pub enum Command {
     Hillshade(HillshadeArgs),
     /// Verify a generated pack with the exercise loader (hashes, seams, world references).
     Verify(VerifyArgs),
-    /// Add (or replace) a Copernicus Sentinel-2 true-colour satellite image (imagery.png + imagery.json, 10 m) in
-    /// an existing real-terrain pack: least-cloudy recent scene from Earth Search, only the needed tiles read.
+    /// Add (or replace) the satellite image (imagery.png + imagery.json) of an existing real-terrain pack: a
+    /// cloud-masked median of the least cloudy Copernicus Sentinel-2 L2A scenes (10 m bands, shown at 5 m), only the
+    /// needed tiles read; or, with --file, a user-supplied GeoTIFF (drone orthophoto or licensed imagery).
     Imagery(ImageryArgs),
     /// Optional offline OSM source: download a Geofabrik extract, index it, show what is indexed.
     #[command(subcommand)]
@@ -246,6 +247,9 @@ pub struct SceneArgs {
     /// Acquisition dates searched, START/END as YYYY-MM-DD (default: the last two years up to today).
     #[arg(long, value_name = "START/END")]
     pub date_range: Option<String>,
+    /// Scenes in the cloud-masked median composite (1 = the single least cloudy scene).
+    #[arg(long, value_name = "N", default_value_t = crate::imagery::DEFAULT_SCENES)]
+    pub scenes: usize,
 }
 
 impl SceneArgs {
@@ -254,7 +258,13 @@ impl SceneArgs {
         if !(self.max_cloud.is_finite() && (0.0..=100.0).contains(&self.max_cloud)) {
             return Err(AreaError::usage(format!("--max-cloud {} is not a percentage", self.max_cloud), "use a value from 0 to 100, e.g. --max-cloud 10"));
         }
-        Ok(crate::imagery::ImageryParams { max_cloud: self.max_cloud, date_range })
+        if !(1..=crate::imagery::MAX_SCENES).contains(&self.scenes) {
+            return Err(AreaError::usage(format!("--scenes {} is out of range", self.scenes), format!("use 1 to {}, e.g. --scenes 5", crate::imagery::MAX_SCENES)));
+        }
+        Ok(crate::imagery::ImageryParams { max_cloud: self.max_cloud, date_range, scenes: self.scenes, ..Default::default() })
+    }
+    fn is_default(&self) -> bool {
+        self.date_range.is_none() && self.max_cloud == crate::imagery::DEFAULT_MAX_CLOUD && self.scenes == crate::imagery::DEFAULT_SCENES
     }
 }
 
@@ -263,11 +273,26 @@ pub struct ImageryArgs {
     /// The pack folder (a real-terrain pack built by gor-area). It is replaced atomically, after verification.
     #[arg(long, value_name = "DIR")]
     pub pack: PathBuf,
-    /// Cache folder: imagery/stac/*.json searches, imagery/cog/<scene>/visual/*.bin byte ranges (default ./gor-area-cache/imagery).
+    /// Cache folder: imagery/stac/*.json searches, imagery/cog/<scene>/<band>/*.bin byte ranges (default ./gor-area-cache/imagery).
     #[arg(long, value_name = "DIR")]
     pub cache_dir: Option<PathBuf>,
     #[command(flatten)]
     pub scene: SceneArgs,
+    /// Output pixel size in metres. Sentinel-2: default 5 (resampled from the 10 m bands; coarser if the PNG would
+    /// pass 4 MB). --file: default the file's own, at least 0.25, coarsened to fit 4096 x 4096 px.
+    #[arg(long, value_name = "M")]
+    pub gsd_m: Option<f64>,
+    /// Use this georeferenced 8-bit RGB(A) GeoTIFF (EPSG:326xx/327xx UTM, 4326 or 3857) instead of Sentinel-2:
+    /// a drone orthophoto or imagery you are licensed to use. Needs --attribution. No network.
+    #[arg(long, value_name = "GEOTIFF")]
+    pub file: Option<PathBuf>,
+    /// With --file: the credit line the imagery's licence asks for (written into imagery.json, ATTRIBUTION.md, the
+    /// manifest and the summary).
+    #[arg(long, value_name = "TEXT")]
+    pub attribution: Option<String>,
+    /// With --file: capture date YYYY-MM-DD (default: the file's TIFF DateTime tag).
+    #[arg(long, value_name = "DATE")]
+    pub acquired: Option<String>,
     /// Summary JSON to update (imagery block and content hash). Default: <pack parent>/<id>.summary.json if it exists.
     #[arg(long, value_name = "FILE")]
     pub summary: Option<PathBuf>,
@@ -547,8 +572,8 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
             return e.exit_code();
         }
     };
-    if !a.imagery && (a.scene.date_range.is_some() || a.scene.max_cloud != crate::imagery::DEFAULT_MAX_CLOUD) {
-        let e = AreaError::usage("--max-cloud and --date-range choose the satellite scene", "add --imagery to build with a satellite image");
+    if !a.imagery && !a.scene.is_default() {
+        let e = AreaError::usage("--max-cloud, --date-range and --scenes choose the satellite scenes", "add --imagery to build with a satellite image");
         report_error(rep.as_ref(), &e);
         return e.exit_code();
     }
@@ -619,7 +644,24 @@ fn run_build(a: BuildArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
 fn run_imagery(a: ImageryArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 {
     let rep = reporter_for(a.progress);
     let go = || -> Result<(), AreaError> {
-        let params = a.scene.params()?;
+        let mut params = a.scene.params()?;
+        if a.file.is_some() && a.attribution.is_none() {
+            return Err(AreaError::usage("--file needs --attribution", "pass the credit line the imagery's licence asks for, e.g. --attribution \"(c) 2026 Example Survey Ltd\""));
+        }
+        if a.file.is_none() && (a.attribution.is_some() || a.acquired.is_some()) {
+            return Err(AreaError::usage("--attribution and --acquired describe a --file", "add --file <GeoTIFF>, or leave them out for Sentinel-2"));
+        }
+        if a.file.is_some() && !a.scene.is_default() {
+            return Err(AreaError::usage("--max-cloud, --date-range and --scenes choose Sentinel-2 scenes; they do not apply to --file", "leave them out with --file"));
+        }
+        if let Some(g) = a.gsd_m
+            && a.file.is_none()
+        {
+            if !(g.is_finite() && (1.0..=100.0).contains(&g)) {
+                return Err(AreaError::usage(format!("--gsd-m {g} is out of range for Sentinel-2"), "use 1 to 100 m, e.g. --gsd-m 5 (the bands are 10 m)"));
+            }
+            params.gsd_mm = (g * 1000.0).round() as u32;
+        }
         if let Some(d) = &a.retrieved
             && crate::imagery::DateRange::parse(&format!("{d}/{d}")).is_err()
         {
@@ -638,19 +680,36 @@ fn run_imagery(a: ImageryArgs, fetcher: &dyn Fetcher, clock: &dyn Clock) -> i32 
         if let Some(u) = &a.stac_url {
             cfg.stac_url = u.clone();
         }
-        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline);
-        let opts = crate::imagery::AddOptions { pack: a.pack.clone(), cache_dir, params, summary: a.summary.clone(), retrieved: a.retrieved.clone() };
+        let net = Net::new(fetcher, clock, &cancel, rep.as_ref(), cfg, a.offline || a.file.is_some());
         let started = clock.elapsed();
-        let o = crate::imagery::add_to_pack(&opts, &net)?;
+        let o = match &a.file {
+            Some(file) => {
+                let fo = crate::userimagery::FileOptions {
+                    pack: a.pack.clone(),
+                    file: file.clone(),
+                    attribution: a.attribution.clone().unwrap_or_default(),
+                    gsd_m: a.gsd_m,
+                    acquired: a.acquired.clone(),
+                    summary: a.summary.clone(),
+                    retrieved: a.retrieved.clone(),
+                };
+                crate::userimagery::add_file_to_pack(&fo, &net)?
+            }
+            None => {
+                let opts = crate::imagery::AddOptions { pack: a.pack.clone(), cache_dir, params, summary: a.summary.clone(), retrieved: a.retrieved.clone() };
+                crate::imagery::add_to_pack(&opts, &net)?
+            }
+        };
         let secs = (clock.elapsed() - started).as_secs_f64();
         let human = format!(
-            "done: {} now has imagery {} ({}, {}% cloud): {} x {} px at 10 m, imagery.png {:.2} MB; content hash {}; summary {}; downloaded {:.1} MB in {} request(s), {} retries, {:.0} s",
+            "done: {} now has imagery {} ({}, {}% cloud): {} x {} px at {} m, imagery.png {:.2} MB; content hash {}; summary {}; downloaded {:.1} MB in {} request(s), {} retries, {:.0} s",
             o.pack_dir.display(),
             o.meta.scene_id,
             o.meta.acquired,
             o.meta.cloud_cover_pct,
             o.width_px,
             o.height_px,
+            crate::imagery::metres(o.meta.gsd_mm),
             o.png_bytes as f64 / 1e6,
             o.content_hash,
             o.summary_path.as_ref().map_or_else(|| "(none found)".to_string(), |p| p.display().to_string()),

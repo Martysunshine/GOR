@@ -203,9 +203,10 @@ fn the_satellite_ground_lies_north_up_and_the_map_ground_replaces_it() {
     // The read-back is untouched by the ground.
     let v = &frame.head.vehicles[0];
     assert_eq!((v.x_mm, v.y_mm, v.z_mm), (DRONE_POS.x_mm, DRONE_POS.y_mm, DRONE_POS.z_mm));
-    // The Map ground of the same scene: the same geometry, another texture.
+    // The Map ground of the same scene: another texture, and the illustrative woodland trees
+    // (over the photograph only the mapped trees stand: the canopy is in the picture).
     let map = load(&mut client, demo_scene_json_with_photo(4, false));
-    assert_eq!(map.n_geoms, sat.n_geoms, "the trees do not depend on the ground");
+    assert!(map.n_geoms > sat.n_geoms, "the Map ground adds the illustrative trees: {} vs {}", map.n_geoms, sat.n_geoms);
     let painted = client.frame(640, 640, down, 5);
     save_png("satellite_map_top_640.png", 640, 640, painted.pixels());
     let sw_map = mean(painted.pixels(), 130, 250, 30);

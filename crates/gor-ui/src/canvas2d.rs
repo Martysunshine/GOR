@@ -278,7 +278,8 @@ pub fn canvas_2d(
         mapped_power_lines = geometry.has_power_lines();
         let show = map_layers::Show {
             over_photo: photo.is_some(),
-            land_cover: layers.land_cover,
+            // Over the photograph land cover is its own toggle, off by default: the photo is the ground.
+            land_cover: if photo.is_some() { layers.land_cover_photo } else { layers.land_cover },
             water: layers.water,
             roads_rail: layers.roads_rail,
             power_lines: layers.power_lines,
@@ -298,7 +299,7 @@ pub fn canvas_2d(
         draw_km_markers(&d, world);
     }
     if layers.entities {
-        stats = draw_entities(&d, world, sel, layers.labels, !mapped_power_lines);
+        stats = draw_entities(&d, world, sel, layers.labels, !mapped_power_lines, photo.is_some());
     }
     if layers.stops {
         draw_stops(&d, world, sel, layers.labels);
@@ -548,6 +549,10 @@ const FOOTPRINT_MIN_PT: f32 = 3.0;
 const DENSITY_CELL_PT: f32 = 14.0;
 /// A density cell with at most this many objects shows them as small markers, not as a heat cell.
 const SPARSE_CELL_MAX: u32 = 3;
+/// Over the photograph a building is outlined once its half-diagonal is at least this many points.
+const PHOTO_OUTLINE_MIN_PT: f32 = 5.0;
+/// Outline of a building over the satellite photograph: thin, warm white, half transparent.
+pub const PHOTO_OUTLINE: Color32 = Color32::from_rgba_unmultiplied_const(0xff, 0xf0, 0xc8, 170);
 
 /// A pole: a utility "tower" with a thin mast (the OpenStreetMap power pole), smaller than a pylon.
 pub fn is_pole(e: &gor_core::entity::Entity) -> bool {
@@ -669,11 +674,22 @@ pub struct EntityDrawStats {
     pub cells: usize,
     /// Pylons and poles drawn as symbols.
     pub supports: usize,
+    /// Buildings and depots drawn as a thin outline only (over the satellite photograph, whose
+    /// roofs show through).
+    pub outlines: usize,
 }
 
 /// `conductors`: join the towers by their likely conductors (when the map layers do not carry the
-/// real power lines).
-fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: bool, conductors: bool) -> EntityDrawStats {
+/// real power lines). `over_photo`: the satellite photograph is the ground, so buildings and depots
+/// are thin outlines (no fill, no density cells) and the roofs in the photo show through.
+fn draw_entities(
+    d: &Draw<'_>,
+    world: &World,
+    sel: Option<&Selection>,
+    labels: bool,
+    conductors: bool,
+    over_photo: bool,
+) -> EntityDrawStats {
     let mut stats = EntityDrawStats::default();
     if conductors {
         draw_power_lines(d, world);
@@ -712,6 +728,28 @@ fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: b
             continue;
         }
         let size_pt = (r_m / mpp) as f32;
+        if over_photo && matches!(e.kind, EntityKind::Building | EntityKind::Depot) {
+            // The roof is in the photograph: an outline marks the mapped footprint, nothing hides it
+            // (zoomed far out, small houses are left to the photograph).
+            if size_pt >= PHOTO_OUTLINE_MIN_PT {
+                let corners: Vec<Pos2> = entity_footprint_m(e).iter().map(|c| d.pt(c[0], c[1])).collect();
+                let stroke = match e.status {
+                    EntityStatus::Damaged => Stroke::new(1.6, theme::WARN),
+                    _ => Stroke::new(1.0, PHOTO_OUTLINE),
+                };
+                d.painter.add(Shape::closed_line(corners.clone(), stroke));
+                if selected {
+                    d.painter.add(Shape::closed_line(corners, Stroke::new(2.5, theme::SELECTION)));
+                }
+                stats.outlines += 1;
+                if labels && mpp < 0.6 && !e.name.is_empty() {
+                    d.label(4, centre + vec2(0.0, size_pt.max(5.0) + 4.0), Align2::CENTER_TOP, &e.name, 11.0, theme::MAP_LABEL);
+                }
+            } else if selected {
+                d.painter.circle_stroke(centre, 8.0, Stroke::new(2.0, theme::SELECTION));
+            }
+            continue;
+        }
         if size_pt >= FOOTPRINT_MIN_PT {
             draw_footprint(d, e, size_pt, selected, centre);
             stats.footprints += 1;
@@ -729,21 +767,22 @@ fn draw_entities(d: &Draw<'_>, world: &World, sel: Option<&Selection>, labels: b
     for (e, _) in &small {
         *grid.entry(key_of(e)).or_insert(0) += 1;
     }
+    // One mesh for all cells: no anti-aliased edge between neighbouring cells (a feathered
+    // rectangle per cell drew a faint grid of seams), no hatching.
+    let mut cells = egui::Mesh::default();
     for ((cx, cy), n) in &grid {
         if *n <= SPARSE_CELL_MAX {
             continue;
         }
         let min = d.pt(*cx as f64 * cell_m, *cy as f64 * cell_m);
         let max = d.pt((*cx + 1) as f64 * cell_m, (*cy + 1) as f64 * cell_m);
-        let r = Rect::from_two_pos(min, max);
         let heat = (*n as f32 / 24.0).min(1.0);
-        d.painter.rect_filled(r.shrink(0.5), 1.5, theme::HOUSE_FILL.gamma_multiply((60.0 + 150.0 * heat) / 255.0));
-        if *n >= 8 {
-            // Hatching marks the dense built-up cells.
-            d.painter.line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.0, theme::MARKER_OUTLINE.gamma_multiply(0.45)));
-        }
+        cells.add_colored_rect(Rect::from_two_pos(min, max), theme::HOUSE_FILL.gamma_multiply((60.0 + 150.0 * heat) / 255.0));
         stats.cells += 1;
         stats.clustered += *n as usize;
+    }
+    if !cells.is_empty() {
+        d.painter.add(Shape::mesh(cells));
     }
     for (e, selected) in &small {
         let n = grid.get(&key_of(e)).copied().unwrap_or(0);

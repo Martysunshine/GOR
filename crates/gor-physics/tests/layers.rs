@@ -597,10 +597,14 @@ fn the_satellite_ground_is_the_photograph_with_the_roads_lightly_over_it() {
     assert_eq!(texture(&map), texture(&layered(&n, &l)));
     assert_ne!(map.model_xml(), layered(&n, &l).model_xml(), "the text says a photograph is available");
 
-    // The trees and everything that collides are the same whatever the ground.
-    assert_eq!(crowns_xy(&sat), crowns_xy(&map));
+    // Everything that collides is the same whatever the ground. Over the photograph only the
+    // mapped trees stand (the canopy of a wood is in the picture); the map adds illustrative ones.
     assert_eq!(sat.collider_entity_ids(), map.collider_entity_ids());
-    assert_eq!(sat.stats().n_geoms, map.stats().n_geoms);
+    assert_eq!(sat.layer_stats().placed_trees, 0);
+    assert!(map.layer_stats().placed_trees > 0);
+    assert_eq!(sat.layer_stats().mapped_trees, map.layer_stats().mapped_trees);
+    let mapped: Vec<(i64, i64)> = crowns_xy(&map).into_iter().take(map.layer_stats().mapped_trees).collect();
+    assert_eq!(crowns_xy(&sat), mapped);
 
     // A pack with a photograph and no layers: the photograph, no trees.
     let bare = build(&n, &with_ground(&MapLayers::default(), Some(photo()), true, true));
@@ -613,6 +617,80 @@ fn the_satellite_ground_is_the_photograph_with_the_roads_lightly_over_it() {
     let lake = texel(&part, m(350), m(350));
     assert!(lake[2] > lake[0] + 30 && lake != [40, 40, 200], "the painted lake, unshaded: {lake:?}");
     assert_eq!(texel(&part, m(20), m(20)), [40, 40, 200], "the photo where it reaches");
+}
+
+/// A 1 m photograph (600 x 600 pixels) of grey ground with a red block from (190, 190) to
+/// (215, 210) metres and a blue block from (300, 300) to (340, 330).
+fn roof_photo() -> SceneImagery {
+    let (w, h) = (600u32, 600u32);
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for row in 0..h {
+        for col in 0..w {
+            // Pixel centres in metres: x = -44 + col + 0.5, y = 556 - row - 0.5.
+            let (x, y) = (-44.0 + f64::from(col) + 0.5, 556.0 - f64::from(row) - 0.5);
+            let px = if (190.0..215.0).contains(&x) && (190.0..210.0).contains(&y) {
+                [200, 30, 30]
+            } else if (300.0..340.0).contains(&x) && (300.0..330.0).contains(&y) {
+                [30, 40, 190]
+            } else {
+                [120, 120, 118]
+            };
+            rgb.extend_from_slice(&px);
+        }
+    }
+    SceneImagery {
+        bounds: gor_core::geom::RectMm { min: PointMm::from_m(-44, -44), max: PointMm::from_m(556, 556) },
+        width_px: w,
+        height_px: h,
+        rgb,
+    }
+}
+
+#[test]
+fn on_the_photograph_a_roof_takes_the_colour_of_the_photograph_under_its_footprint() {
+    use gor_core::entity::{EntityKind, EntityStatus, Shape};
+    let mut n = patch_input();
+    n.entities = vec![
+        // A 12 x 10 m gabled house on the red block, a turned depot on the blue one and a 1.5 x 1 m
+        // shed (1.5 square metres: under two pixels) on the red block.
+        entity("red-house", EntityKind::Building, PointMm::from_m(202, 200), 0, Shape::Box { length_mm: 12_000, width_mm: 10_000, height_mm: 6_000 }, EntityStatus::Intact),
+        entity("blue-depot", EntityKind::Depot, PointMm::from_m(320, 315), 30_000, Shape::Box { length_mm: 20_000, width_mm: 12_000, height_mm: 5_000 }, EntityStatus::Intact),
+        entity("tiny-shed", EntityKind::Building, PointMm::from_m(205, 205), 0, Shape::Box { length_mm: 1_500, width_mm: 1_000, height_mm: 2_500 }, EntityStatus::Intact),
+    ];
+    let l = town_layers();
+    let sat = build(&n, &with_ground(&l, Some(roof_photo()), true, false));
+    let xml = sat.model_xml();
+    // Red roof (200, 30, 30) / 255 and walls a quarter darker.
+    assert!(xml.contains("mesh=\"roof:red-house\" rgba=\"0.784 0.118 0.118 1\""), "{}", xml.lines().filter(|l| l.contains("red-house")).collect::<Vec<_>>().join("\n"));
+    assert!(xml.contains("rgba=\"0.588 0.088 0.088 1\""), "red walls");
+    // The depot is blue, roof and walls.
+    let depot: Vec<&str> = xml.lines().filter(|l| l.contains("blue-depot")).collect();
+    assert!(depot.iter().any(|l| l.contains("rgba=\"0.118 0.157 0.745 1\"")), "{depot:?}");
+    // Too small for the photograph: the palette look.
+    let shed: Vec<&str> = xml.lines().filter(|l| l.contains("tiny-shed")).collect();
+    assert!(shed.iter().all(|l| !l.contains("0.784 0.118 0.118") && !l.contains("0.588 0.088 0.088")), "{shed:?}");
+    // Deterministic, and the Map ground keeps the palette for every building.
+    assert_eq!(xml, build(&n, &with_ground(&l, Some(roof_photo()), true, false)).model_xml());
+    let map = build(&n, &with_ground(&l, Some(roof_photo()), false, false));
+    assert!(!map.model_xml().contains("0.784 0.118 0.118"));
+    // Colours are decoration: what collides is the same.
+    assert_eq!(sat.collider_entity_ids(), map.collider_entity_ids());
+    // The texture has a texel no larger than the photograph's pixel: 512 m at 1 m.
+    assert_eq!(sat.layer_stats().texture_size, [512, 512]);
+    assert_eq!(map.layer_stats().texture_size[0], 342, "the painting stays at 1.5 m");
+}
+
+#[test]
+fn on_the_photograph_only_the_mapped_trees_stand() {
+    let n = patch_input();
+    let l = town_layers();
+    let sat = build(&n, &with_ground(&l, Some(photo()), true, false));
+    let map = build(&n, &with_ground(&l, Some(photo()), false, false));
+    assert_eq!(sat.layer_stats().placed_trees, 0, "no illustrative woodland trees over the photograph");
+    assert_eq!(sat.layer_stats().mapped_trees, l.trees.len());
+    assert!(map.layer_stats().placed_trees > 20, "the Map ground keeps them: {:?}", map.layer_stats());
+    assert!(sat.model_xml().contains("and 0 placed for illustration"));
+    assert_eq!(crowns_xy(&sat).len(), l.trees.len());
 }
 
 #[test]

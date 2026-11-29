@@ -1,19 +1,19 @@
 {
   "assets": [
     {
-      "bytes": 7759,
+      "bytes": 9783,
       "path": "ATTRIBUTION.md",
-      "sha256": "6703de687a16d495380fab283ede12d982f14b0bae41e6e71990d09a2411ddad"
+      "sha256": "e411829a9ed02d07b4d2ef78becd23c3ec94ccd6564a926f40a303f8e4aee4bc"
     },
     {
-      "bytes": 415,
+      "bytes": 1050,
       "path": "imagery.json",
-      "sha256": "27395c9f97e6f98be89e2b6d4ce2e59cd8fc3e11e31d8c9115c2a0b0e55f0997"
+      "sha256": "3e001a5c83c00a697e3e636fc5907f3fee8a07766bf1eaf461799adfa8f8faa7"
     },
     {
-      "bytes": 1578233,
+      "bytes": 3989745,
       "path": "imagery.png",
-      "sha256": "665f37eb3114063d7470a1345caa1e0f51a58dd42f841db180197f532fbd87a1"
+      "sha256": "096cf9b32f70e20fe2e81f15cb6f22337353ce4dd2adc09b152191cdf5556834"
     },
     {
       "bytes": 7295529,
@@ -215,9 +215,9 @@
       "cy": 3
     }
   ],
-  "content_hash": "3d74993bcade1a90b4b32a80b076b1bf4681f6b4fda55ff28941a4af961d6520",
+  "content_hash": "3b826deb8992656c325eb90dad3a2cd85870a407f429276d4e39a392c2085a27",
   "coordinate_precision_mm": 1,
-  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning. A Copernicus Sentinel-2 true-colour satellite image (10 m, acquired 2026-08-23) is included for display.",
+  "description": "Real terrain and real OpenStreetMap infrastructure for an area in Ukraine: Copernicus DEM GLO-30 elevation (a surface model that includes vegetation and buildings), mapped power towers and poles, building footprints (shown as oriented boxes) and one mapped road, with a power-line inspection flight and a road route, plus map layers for display (land cover, water, roads, railways, waterways, power lines and mapped trees). A civilian infrastructure-inspection exercise only. Results are indicative and not validated for operational planning. A Copernicus Sentinel-2 true-colour satellite image (a cloud-masked median of 5 scenes, 2026-07-01 to 2026-09-09; 10 m data shown at 6.497 m) is included for display.",
   "exercise_id": "ukraine-kharkiv-centre",
   "frame": "local metres: x east, y north, z up (heights above the EGM2008 geoid, 0.1 m steps). Local transverse Mercator (PROJ: +proj=tmerc +lat_0=49.9665507 +lon_0=36.1884799 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs) with its origin at lon 36.1884799, lat 49.9665507 (WGS84 degrees) at local (0,0); sample (i,j) is at x = i*30 m, y = j*30 m; terrain heights are bilinear samples of GLO-30 at the sample's longitude/latitude.",
   "generator": "gor-area v0.1.0",

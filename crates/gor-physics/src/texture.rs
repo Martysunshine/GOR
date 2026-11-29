@@ -206,6 +206,14 @@ pub(crate) fn bake(g: &Grid) -> (u32, u32, Vec<u8>) {
 /// way; it is left as it is so that packs without layers (Ridge Road) keep their exact texture.
 pub(crate) fn bake_layered(g: &Grid, cover: &crate::maplayers::LandCover) -> Vec<u8> {
     let (w, h) = (cover.w as usize, cover.h as usize);
+    if !cover.shaded {
+        // The photograph carries its own light: its rows, north first, unchanged.
+        let mut px = Vec::with_capacity(w * h * 3);
+        for ty in (0..h).rev() {
+            px.extend_from_slice(&cover.rgb[ty * w * 3..(ty + 1) * w * 3]);
+        }
+        return px;
+    }
     let hs = Heights { g };
     let (cols, rows) = (g.cols as usize, g.rows as usize);
     // The gradient at every node once, then bilinear per texel.
@@ -236,7 +244,7 @@ pub(crate) fn bake_layered(g: &Grid, cover: &crate::maplayers::LandCover) -> Vec
             let inv = 1.0 / (dx * dx + dy * dy + 1.0).sqrt();
             let lambert = (-dx * sun[0] - dy * sun[1] + sun[2]) * inv;
             // Gentler than the plain bake: the painted cover carries the picture.
-            let shade = if cover.shaded { (0.97 + 2.0 * (lambert - flat)).clamp(0.55, 1.2) } else { 1.0 };
+            let shade = (0.97 + 2.0 * (lambert - flat)).clamp(0.55, 1.2);
             let i = (ty * w + tx) * 3;
             let o = ((h - 1 - ty) * w + tx) * 3;
             for (out, c) in px[o..o + 3].iter_mut().zip(&cover.rgb[i..i + 3]) {

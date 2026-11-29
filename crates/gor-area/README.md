@@ -16,11 +16,12 @@ Operator names are never copied. No RF content, no targeting, no ranking of site
 gor-area build --id <pack-id> --title "..." (--bbox W,S,E,N | --centre LAT,LON [--size-km N]) [--origin LON,LAT]
                [--out DIR] [--cache-dir DIR] [--offline] [--replace] [--max-buildings N] [--no-layers] [--surface-terrain]
                [--progress json|human] [--max-wall-minutes N] [--mirror URL]... [--watch-stdin] [--retrieved DATE]
-               [--imagery [--max-cloud PCT] [--date-range START/END]]
+               [--imagery [--max-cloud PCT] [--date-range START/END] [--scenes N]]
 gor-area plan  (--bbox ... | --centre ... --size-km N) [--cache-dir DIR] [--json]     # no network
 gor-area verify <pack-dir> [--progress json]
-gor-area imagery --pack DIR [--cache-dir DIR] [--max-cloud 10] [--date-range START/END] [--summary FILE]
-                 [--offline] [--retrieved DATE] [--stac-url URL] [--progress json] [--max-wall-minutes N]
+gor-area imagery --pack DIR [--cache-dir DIR] [--max-cloud 10] [--date-range START/END] [--scenes 5] [--gsd-m 5]
+                 [--summary FILE] [--offline] [--retrieved DATE] [--stac-url URL] [--progress json] [--max-wall-minutes N]
+gor-area imagery --pack DIR --file GEOTIFF --attribution "TEXT" [--gsd-m M] [--acquired DATE] [--summary FILE]
 ```
 
 Exit codes: 0 ok, 1 failure (message names the step and a remedy), 2 usage (bad arguments, area outside Ukraine's
@@ -38,30 +39,68 @@ stored in `cache/retrieved.json`).
 ## Satellite imagery (`imagery`, `build --imagery`)
 
 Adds (or replaces) `imagery.png` (8-bit RGB, north row first) and `imagery.json` (`gor_core::imagery::ImageryInfo`:
-bounds, size, source, scene id, date, cloud cover, pixel size) in an existing real-terrain pack, at 10 m per pixel over
-the terrain rectangle (a 7.7 x 9.6 km field is 768 x 960 px, about 1.6 MB). Display only: the loader attaches it as
-`World::imagery`, outside `WorldData` and the state hash.
+bounds, size, source, scene id, date, cloud cover, pixel size) in an existing real-terrain pack. Display only: the
+loader attaches it as `World::imagery`, outside `WorldData` and the state hash.
 
-* Source: Copernicus Sentinel-2 L2A true colour (`TCI`, asset `visual`) Cloud Optimized GeoTIFFs on AWS Open Data,
-  found with one POST to the Element 84 Earth Search STAC API (`https://earth-search.aws.element84.com/v1/search`,
+### Sentinel-2 composite (default)
+
+* Search: one POST to the Element 84 Earth Search STAC API (`https://earth-search.aws.element84.com/v1/search`,
   collection `sentinel-2-l2a`, the field's box, `--date-range` (default the last two years), least cloudy first,
   100 items). No credentials; user agent `gor-area/<version>`.
 * Choice: among items whose valid-data footprint holds the whole field and whose scene cloud cover is at most
-  `--max-cloud` (default 10 %): growing season (May to September) first, then least cloud, then most recent. None
-  found, none holding the field, or all too cloudy is an error naming the least cloudy candidate and the remedy.
-* Reading: the file's header (one 64 KiB range) and only the tiles under the field (range requests, neighbours
-  merged), retried like the DEM download. Projection from the item's `proj:epsg` (checked against the file's
-  GeoKeys), so a field in a zone-36 or a zone-37 tile both work. Every output pixel is mapped local frame -> lon/lat ->
-  the scene's UTM zone and sampled bilinearly (TCI nodata 0 ignored; more than 1 % missing is an error).
+  `--max-cloud` (default 10 %), the growing-season (May to September) ones (all if there is none), grouped by MGRS
+  tile, relative orbit (same pixel grid and viewing geometry) and season (one year: fields change crop between years,
+  and a per-band median across years mixes them into colours no scene shows); the group with the most scenes (ties:
+  the newest), and from it the `--scenes` (default 5) least cloudy. None found, none holding the field, or all too cloudy is an error naming the
+  least cloudy candidate and the remedy.
+* Bands: the 10 m surface-reflectance COGs B04, B03, B02 (assets `red`, `green`, `blue`, uint16) and the 20 m scene
+  classification (`scl`), not the 8-bit TCI. Reflectance = DN x scale + offset from the item's `raster:bands`; the
+  offset is 0 when Earth Search reports `earthsearch:boa_offset_applied: true` (the L2A -1000 DN offset is already in
+  the DNs; the summary records each scene's offset and 1st-percentile red DN as a check).
+* Reading: each file's header (one 64 KiB range) and only the tiles under the field (range requests, neighbours
+  merged), retried like the DEM download. Projection from the item's `proj:epsg` (checked against the GeoKeys).
+* Composite: per 10 m pixel and band, the median of the scenes whose SCL class is 4-7 (vegetation, not vegetated,
+  water, unclassified); classes 1 (saturated), 2 (dark area / shadow), 3 (cloud shadow), 8-9 (cloud), 10 (cirrus) and
+  11 (snow) are left out. A pixel clear in no scene takes the median of every scene (counted in the summary). With
+  fewer than 2 scenes the single best scene is shown.
+* Grid: every output pixel is mapped local frame -> lon/lat -> the tile's UTM zone and interpolated with Lanczos-3
+  (bilinear next to missing data) at `--gsd-m` (default 5 m). That grid is resampled from 10 m data for display and
+  holds no finer detail; the meta and attribution say so. If the PNG would pass 4 MB the grid is made coarser in
+  0.25 m steps (noted; the summary records the size asked for). The 7.7-9.6 km Kharkiv
+  fields land at 5.75-7.25 m (urban texture compresses worse than farmland).
+* Colour (constants in `raster.rs`): one linear stretch for all three bands from the 1st to the 99th percentile of the
+  field's red, green and blue reflectances together (keeps the colour balance), gamma 1/1.25, saturation x1.15 about
+  the Rec. 709 luma, then an unsharp mask on the luma (Gaussian sigma 1 output pixel, amount 0.5). Global tone curves
+  and an edge filter only; nothing is painted in.
+* `imagery.json`: `source` names the method and every scene id; `scene_id` is `median of N: <ids>` (or the one id);
+  `acquired` is the newest scene's date; `cloud_cover_pct` the highest reported scene cover; `gsd_mm` the output
+  pixel.
 * Pack update: the pack is verified first, then rewritten through a verified staging folder: manifest assets and
-  `content_hash`, a sentence in the description, `Contains modified Copernicus Sentinel data <year>` in
-  `geo_source.attribution`, a section 4 in `ATTRIBUTION.md` (scene id, date, cloud cover, source URL, method); the
-  summary (`--summary FILE`, else `<pack parent>/<id>.summary.json` if it exists) gets an `imagery` block and the new
-  `content_hash`. Re-running replaces, never repeats.
-* Cache: `imagery/stac/<hash>.json` (the search) and `imagery/cog/<scene>/visual/o<start>_n<len>.bin` (the byte
-  ranges); a second run, or `--offline`, makes no request. Cache kind `imagery` in `cache status|clear`.
-* Progress steps `imagery-search`, `imagery-read`, `imagery-resample`, `write`, `verify`; the closing line carries
-  the `imagery` summary block.
+  `content_hash`, a sentence in the description, `Contains modified Copernicus Sentinel data <years>` in
+  `geo_source.attribution`, a section 4 in `ATTRIBUTION.md` (scenes, dates, cloud cover, source URLs, method and
+  constants); the summary (`--summary FILE`, else `<pack parent>/<id>.summary.json` if it exists) gets an `imagery`
+  block and the new `content_hash`. Re-running replaces, never repeats.
+* Cache: `imagery/stac/<hash>.json` (the search) and `imagery/cog/<scene>/<red|green|blue|scl>/o<start>_n<len>.bin`
+  (the byte ranges); a second run, or `--offline`, makes no request. Cache kind `imagery` in `cache status|clear`.
+* Progress steps `imagery-search`, `imagery-read`, `imagery-composite`, `imagery-resample`, `write`, `verify`; the
+  closing line carries the `imagery` summary block.
+
+### User-supplied imagery (`--file`)
+
+A drone orthophoto or imagery you are licensed to use: any north-up 8-bit RGB or RGBA GeoTIFF (DEFLATE, LZW or
+uncompressed) in a WGS84 UTM zone (EPSG:32601-32660, 32701-32760), WGS84 longitude/latitude (4326) or Web Mercator
+(3857). No network. `--attribution "TEXT"` is required: it goes into `imagery.json`'s `source` (which starts with
+`User-supplied imagery, not Copernicus data:`), section 4 of `ATTRIBUTION.md`, an `Imagery: TEXT` line of
+`geo_source.attribution` (replacing the Copernicus notice) and the summary. `--acquired DATE` gives the capture date
+(default the file's TIFF `DateTime` tag; neither is a usage error).
+
+* Grid: the part of the terrain rectangle the file overlaps, snapped to the output grid, at `--gsd-m` (default the
+  file's own pixel size on the ground; never finer than 0.25 m; coarsened until it fits 4096 x 4096 px, with a note).
+* Resampling: a file much finer than the output is first averaged over whole k x k blocks, then every output pixel
+  is mapped local frame -> lon/lat -> the file's CRS and sampled bilinearly. Colours are kept as supplied; alpha 0 or
+  the `GDAL_NODATA` colour is no data (black).
+* Errors with a remedy: another CRS (`gdalwarp -t_srs EPSG:326zz ...`), a rotated or ungeoreferenced file, a file that
+  does not overlap the field (both extents given), a non-RGB file.
 
 ## Progress protocol (`--progress json`)
 

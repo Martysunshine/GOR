@@ -170,6 +170,7 @@ mod tests {
             kind: EntityKind::UtilityTower,
             status,
             arm_rot: NO_ROT,
+            photo_rgb: None,
         }
     }
 

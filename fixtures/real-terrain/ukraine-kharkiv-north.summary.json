@@ -35,7 +35,7 @@
     "rule": "height: the mapped `height` tag (mapped), else `building:levels` x 3 m plus `roof:height` or `roof:levels` x 1.5 m (levels), else an estimate from the Copernicus GLO-30 surface model (dsm_estimate: the 90th percentile, over the footprint's centroid and a 3 m grid inside it, of the surface model minus the bare-earth corrected ground of the pack, which was interpolated from the open ground in a ring just outside the footprint; used only for footprints of at least 150 m2 and estimates of 3 to 150 m, clamped to 120 m), else the class default (default: 3 m for garages, sheds, kiosks and similar, 6 m otherwise, plus a mapped roof). Stored heights are clamped to 2.5-120 m in 0.1 m steps."
   },
   "chunks": 25,
-  "content_hash": "97c9f9c25e3755546f1015b86f42a9cd2c2faf779b7d7742997c3fa3f836e9fc",
+  "content_hash": "42bf50c53d773b72958bd45dfdd950d83980863f9df097d197fd4a21d5437de7",
   "counts": {
     "buildings_kept": 11855,
     "buildings_usable_footprints": 11855,
@@ -69,38 +69,131 @@
   },
   "generator": "gor-area v0.1.0",
   "imagery": {
-    "acquired": "2026-08-23",
+    "acquired": "2026-09-09",
     "attribution": "Contains modified Copernicus Sentinel data 2026",
     "candidates": 100,
-    "cloud_cover_pct": 0.0,
+    "clear_observations_px": [
+      0,
+      704,
+      320,
+      264,
+      19442,
+      997351
+    ],
+    "cloud_cover_pct": 1,
     "covering_field": 48,
     "date_range": [
       "2024-11-29",
       "2026-11-29"
     ],
-    "datetime": "2026-08-23T08:46:12.714000Z",
-    "downloaded_bytes": 3958351,
+    "downloaded_bytes": 33596144,
     "epsg": 32636,
+    "group_qualifying": 12,
     "growing_season": true,
-    "gsd_m": 10.0,
-    "height_px": 960,
-    "href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/TCI.tif",
-    "json_bytes": 422,
+    "gsd_asked_m": 5.0,
+    "gsd_m": 7.25,
+    "height_px": 1324,
+    "json_bytes": 1055,
+    "kind": "sentinel-2-composite",
     "max_cloud_pct": 10.0,
+    "method": {
+      "bands": "B04 red, B03 green, B02 blue (10 m surface reflectance); SCL scene classification (20 m)",
+      "composite": "per-pixel, per-band median of the scenes whose SCL class is 4-7 (vegetation, not vegetated, water, unclassified); none clear: median of every scene",
+      "gamma": 1.25,
+      "resampling": "inverse mapping per output pixel (local transverse Mercator -> lon/lat -> scene UTM zone), Lanczos-3 (bilinear next to missing data), from 10 m",
+      "saturation": 1.15,
+      "scl_clear_classes": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "stretch_percentiles": [
+        1.0,
+        99.0
+      ],
+      "stretch_reflectance": [
+        0.0177,
+        0.1542
+      ],
+      "unsharp_amount": 0.5,
+      "unsharp_sigma_px": 1.0
+    },
+    "no_clear_observation_px": 0,
     "nodata_px": 0,
-    "png_bytes": 1573849,
+    "png_bytes": 3737196,
     "qualifying": 35,
-    "resampling": "inverse mapping per output pixel (local transverse Mercator -> lon/lat -> scene UTM zone), bilinear",
+    "relative_orbit": 64,
     "retrieved": "2026-11-29",
-    "rule": "among the scenes whose valid-data footprint holds the whole field and whose scene cloud cover is at most the ceiling: growing-season (May to September) scenes first, then the least cloud cover, then the most recent, then the scene id",
-    "scene_id": "S2B_36UYA_20260823_0_L2A",
-    "source": "Copernicus Sentinel-2 Level-2A true colour (TCI: bands 4, 3, 2 at 10 m), Cloud Optimized GeoTIFF from the AWS Open Data registry (sentinel-cogs), found through Element 84 Earth Search",
+    "rule": "among the scenes whose valid-data footprint holds the whole field and whose scene cloud cover is at most the ceiling, the growing-season (May to September) ones (all of them if there is none); grouped by MGRS tile, relative orbit and growing season (one year, so that crop rotation between years is not mixed into the median), the group with the most such scenes (up to the number asked for; ties: the newest scene, then lower mean cloud cover, then the group name); from it the least cloudy scenes (ties: the most recent, then the scene id)",
+    "scene_id": "median of 5: S2A_36UYA_20260701_1_L2A, S2B_36UYA_20260803_0_L2A, S2C_36UYA_20260818_0_L2A, S2B_36UYA_20260823_0_L2A, S2A_36UYA_20260909_1_L2A",
+    "scenes": [
+      {
+        "clear_pct": 98.0,
+        "cloud_cover_pct": 0.796,
+        "datetime": "2026-07-01T08:46:32.560000Z",
+        "id": "S2A_36UYA_20260701_1_L2A",
+        "offset": 0.0,
+        "red_dn_p1": 135,
+        "red_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/7/S2A_36UYA_20260701_1_L2A/B04.tif",
+        "scale": 0.0001,
+        "scl_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/7/S2A_36UYA_20260701_1_L2A/SCL.tif"
+      },
+      {
+        "clear_pct": 99.9,
+        "cloud_cover_pct": 0.076,
+        "datetime": "2026-08-03T08:46:16.278000Z",
+        "id": "S2B_36UYA_20260803_0_L2A",
+        "offset": 0.0,
+        "red_dn_p1": 166,
+        "red_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260803_0_L2A/B04.tif",
+        "scale": 0.0001,
+        "scl_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260803_0_L2A/SCL.tif"
+      },
+      {
+        "clear_pct": 99.9,
+        "cloud_cover_pct": 0.204,
+        "datetime": "2026-08-18T08:46:13.725000Z",
+        "id": "S2C_36UYA_20260818_0_L2A",
+        "offset": 0.0,
+        "red_dn_p1": 199,
+        "red_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2C_36UYA_20260818_0_L2A/B04.tif",
+        "scale": 0.0001,
+        "scl_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2C_36UYA_20260818_0_L2A/SCL.tif"
+      },
+      {
+        "clear_pct": 99.9,
+        "cloud_cover_pct": 0.0,
+        "datetime": "2026-08-23T08:46:12.714000Z",
+        "id": "S2B_36UYA_20260823_0_L2A",
+        "offset": 0.0,
+        "red_dn_p1": 239,
+        "red_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/B04.tif",
+        "scale": 0.0001,
+        "scl_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/8/S2B_36UYA_20260823_0_L2A/SCL.tif"
+      },
+      {
+        "clear_pct": 100.0,
+        "cloud_cover_pct": 0.244,
+        "datetime": "2026-09-09T08:46:30.539000Z",
+        "id": "S2A_36UYA_20260909_1_L2A",
+        "offset": 0.0,
+        "red_dn_p1": 105,
+        "red_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/9/S2A_36UYA_20260909_1_L2A/B04.tif",
+        "scale": 0.0001,
+        "scl_href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/YA/2026/9/S2A_36UYA_20260909_1_L2A/SCL.tif"
+      }
+    ],
+    "scenes_asked": 5,
+    "source": "Copernicus Sentinel-2 Level-2A surface reflectance (bands B04, B03, B02 at 10 m) of tile 36UYA R064, 2026-07-01 to 2026-09-09: per-pixel median of 5 scenes, cloud, cloud-shadow, cirrus, snow and dark/shadow pixels masked by the scene classification (SCL); true colour with one shared 1-99 % linear stretch, gamma 1/1.25, saturation x1.15; resampled from 10 m to 7.25 m (Lanczos-3, not 7.25 m data) with a mild unsharp mask (sigma 1 px, amount 0.5). Scenes: S2A_36UYA_20260701_1_L2A, S2B_36UYA_20260803_0_L2A, S2C_36UYA_20260818_0_L2A, S2B_36UYA_20260823_0_L2A, S2A_36UYA_20260909_1_L2A. Cloud Optimized GeoTIFFs from the AWS Open Data registry (sentinel-cogs), found through Element 84 Earth Search",
+    "source_gsd_m": 10.0,
     "source_window_px": [
-      1005,
-      1005
+      1009,
+      1009
     ],
     "stac_collection": "sentinel-2-l2a",
-    "width_px": 960
+    "tile": "36UYA",
+    "width_px": 1324
   },
   "layers": {
     "areas": 868,
@@ -193,7 +286,7 @@
   },
   "osm_retrieved": "2026-11-29",
   "osm_source": "extract",
-  "pack_bytes": 6076058,
+  "pack_bytes": 8242123,
   "pack_files": 31,
   "pack_id": "ukraine-kharkiv-north",
   "requested_bbox_deg": [

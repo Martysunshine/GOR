@@ -680,21 +680,30 @@ fn offline_with_an_empty_cache_names_the_first_missing_tile() {
 
 #[test]
 fn build_with_imagery_adds_the_satellite_image_to_the_written_pack_and_rebuilds_identically_offline() {
-    use gor_area::imagery::testing::{stac_doc, stac_item, utm_cog};
+    use gor_area::imagery::testing::{s2_scene, stac_doc, stac_item};
     use gor_area::imagery::{DateRange, ImageryParams};
     let dir = tempfile::tempdir().unwrap();
     let f = fetcher(true);
     let frame = Frame::new(ORIGIN.0, ORIGIN.1);
-    // The synthetic area is 2 x 2 chunks from the origin: 0..3840 m in x and y.
-    let cog = utm_cog(&frame, (0.0, 0.0, 3840.0, 3840.0), 32636, 300.0, &|c, r| [80 + (c % 50) as u8, 120, 60 + (r % 50) as u8]);
+    // The synthetic area is 2 x 2 chunks from the origin: 0..3840 m in x and y; one Sentinel-2 scene over it.
+    let (files, _) = s2_scene(
+        &frame,
+        (0.0, 0.0, 3840.0, 3840.0),
+        32636,
+        300.0,
+        &|c, r| [0.04 + f64::from(c % 50) * 0.002, 0.08, 0.03 + f64::from(r % 50) * 0.002],
+        &|_, _| 4,
+    );
     let (w, s) = frame.to_lonlat(0.0, 0.0);
     let (e, n) = frame.to_lonlat(3840.0, 3840.0);
     let ring = [(w - 0.05, s - 0.05), (e + 0.05, s - 0.05), (e + 0.05, n + 0.05), (w - 0.05, n + 0.05)];
     let scene = "S2A_36UUA_20250715_0_L2A";
-    let href = format!("https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/UA/2025/7/{scene}/TCI.tif");
-    f.on("earth-search", vec![ok(&stac_doc(vec![stac_item(scene, "2025-07-15T09:00:00Z", 1.2, 32636, &href, &ring)]))]);
-    f.serve(&format!("{scene}/TCI.tif"), cog.bytes);
-    let params = ImageryParams { max_cloud: 10.0, date_range: Some(DateRange::parse("2025-01-01/2025-12-31").unwrap()) };
+    let dir_url = format!("https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/36/U/UA/2025/7/{scene}");
+    f.on("earth-search", vec![ok(&stac_doc(vec![stac_item(scene, "2025-07-15T09:00:00Z", 1.2, 32636, &dir_url, &ring)]))]);
+    for (name, bytes) in files {
+        f.serve(&format!("{scene}/{name}"), bytes);
+    }
+    let params = ImageryParams { max_cloud: 10.0, date_range: Some(DateRange::parse("2025-01-01/2025-12-31").unwrap()), ..Default::default() };
     let (mut opts, run) = options(dir.path(), "with-imagery", false, false);
     opts.imagery = Some(params.clone());
     let out = do_build(&opts, &f, &Cancel::default(), &VecReporter::default()).expect("build with imagery");
@@ -705,7 +714,7 @@ fn build_with_imagery_adds_the_satellite_image_to_the_written_pack_and_rebuilds_
     assert_eq!(pack.manifest().content_hash, out.content_hash, "the outcome reports the final hash");
     let w = pack.load_world().unwrap();
     let im = w.imagery.as_deref().expect("imagery");
-    assert_eq!((im.meta.scene_id.as_str(), im.width_px, im.height_px), (scene, 384, 384));
+    assert_eq!((im.meta.scene_id.as_str(), im.width_px, im.height_px, im.meta.gsd_mm), (scene, 768, 768, 5_000), "one scene, at 5 m");
     assert!(!w.layers.is_empty());
     let summary: Value = serde_json::from_slice(&std::fs::read(&out.summary_path).unwrap()).unwrap();
     assert_eq!(summary["content_hash"].as_str(), Some(out.content_hash.as_str()));
@@ -728,7 +737,7 @@ fn build_with_imagery_adds_the_satellite_image_to_the_written_pack_and_rebuilds_
     f3.on("earth-search", vec![ok(&stac_doc(vec![]))]);
     let (mut o3, run3) = options(dir.path(), "no-scene", false, false);
     o3.cache_dir = dir.path().join("cache3");
-    o3.imagery = Some(ImageryParams { max_cloud: 10.0, date_range: Some(DateRange::parse("2025-01-01/2025-12-31").unwrap()) });
+    o3.imagery = Some(ImageryParams { max_cloud: 10.0, date_range: Some(DateRange::parse("2025-01-01/2025-12-31").unwrap()), ..Default::default() });
     let err = do_build(&o3, &f3, &Cancel::default(), &VecReporter::default()).unwrap_err();
     assert!(err.message.contains("no Sentinel-2 L2A scene") && err.remedy.contains("gor-area imagery --pack"), "{err}");
     let p3 = ExercisePack::open(&run3.out).unwrap();
